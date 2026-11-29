@@ -616,3 +616,13 @@ Tests after batch 21: life and law pass; the one-day traffic test finished 401 t
 
 Tests after batch 22: life, law, lanes and bridge pass; the one-day traffic test finished 389-410 trips with 1-6 drivers giving up over three runs (before: about 400 and 1-3); the one-day car and walker check shows the same kinds of problems as before, plus at most one or two cars briefly overlapping a cyclist.
 
+Soak test after batch 22: passed at desktop and phone size (this covers batches 20-22).
+
+**Batch 23 (items 80-83): the picture, mist and rain**
+- **80. Ambient occlusion** (high quality setting): the town is now drawn into an off-screen picture first, and a pass works out from its depth where light is boxed in (corners, the feet of walls, under eaves and cars, between trees) and shades it softly, before the picture goes to the screen. Medium and low draw straight to the screen as before (phones keep their speed).
+- **81. Cascaded shadows** (high setting): four shadow maps instead of one: a fine one near the camera and coarser ones further out, so shadows stay sharp up close and still reach the distance. Medium and low keep the single sun shadow.
+- **82. Morning mist.** On still mornings (and after rain) a low patchy mist lies over the land from dawn and burns off by mid morning; the haze closes in while it lasts.
+- **83. Rain.** The rainy days from batch 11 now look rainy: streaks of rain falling round the camera, slanting in the wind; the sky goes grey and the light flat (the sun dims to a quarter, shadows fade); roads, lots and sidewalks go darker and glossy while wet, drying out over a few hours after the rain stops.
+
+Tests after batch 23: life passes; checked in the test browser on the high, medium and low settings.
+

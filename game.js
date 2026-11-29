@@ -2,6 +2,10 @@
 import * as THREE from 'three';
 import { Net, ONEWAY_W, WALK_W, along, halfW } from './net.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
@@ -15,7 +19,7 @@ let titleUp = true;   // the title screen is up (the camera circles the town)
 const SAVE = 'flowtown.save.v2', QKEY = 'flowtown.quality';
 const touch = matchMedia('(pointer: coarse)').matches; if (touch) document.body.classList.add('touch');
 const QS = {
-  high: { pr: 2, shadow: 4096, shadows: 2, treeDetail: 2, peds: 1400, maxCars: 1600 },
+  high: { pr: 2, shadow: 4096, shadows: 2, treeDetail: 2, peds: 1400, maxCars: 1600, post: 1, csm: 1 },
   medium: { pr: 2, shadow: 2048, shadows: 1, treeDetail: 1, peds: 700, maxCars: 1100 },
   low: { pr: 1, shadow: 0, shadows: 0, treeDetail: 1, peds: 300, maxCars: 700 },
 };
@@ -43,6 +47,38 @@ const U = { uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTi
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
+// ---- the picture on the high setting: the scene into an HDR target, ambient occlusion from its depth (soft shade in
+// corners, under eaves, round the feet of walls and parked cars), then out to the screen with the tone mapping ----
+const POST = Q.post ? (() => {
+  const w = Math.floor(innerWidth * renderer.getPixelRatio()), h = Math.floor(innerHeight * renderer.getPixelRatio());
+  const dt = new THREE.DepthTexture(w, h); dt.format = THREE.DepthStencilFormat; dt.type = THREE.UnsignedInt248Type;
+  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true, depthTexture: dt });
+  const out = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
+  const ao = new GTAOPass(scene, camera, w, h); ao.setGBuffer(dt); ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
+  ao.updateGtaoMaterial({ radius: 4, distanceExponent: 1.6, thickness: 2.5, scale: 1.7, samples: 12, distanceFallOff: 1 }); ao.updatePdMaterial({ radius: 6, samples: 12 });
+  const outPass = new OutputPass();
+  return { rt, out, ao, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2, h2); },
+    render() {
+      renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera);
+      ao.render(renderer, out, rt);
+      renderer.setRenderTarget(null); outPass.render(renderer, null, out);
+    } };
+})() : null;
+function draw() { if (csm) { csmSetup(); csm.update(); } if (POST) POST.render(); else renderer.render(scene, camera); }
+// ---- cascaded shadows on the high setting: several shadow maps, a fine one close to the camera and coarser ones further
+// out, so shadows stay sharp up close without losing them in the distance (the one sun light stands in on lower settings) ----
+const csm = Q.csm ? new CSM({ camera, parent: scene, cascades: 4, maxFar: 1800, mode: 'practical', shadowMapSize: 2048, lightDirection: new THREE.Vector3(-1, -1, -1).normalize(), lightIntensity: 2.6, lightNear: 1, lightFar: 5000, lightMargin: 300, shadowBias: -.0003 }) : null;
+if (csm) for (const l of csm.lights) { l.shadow.normalBias = .5; }
+const csmDone = new WeakSet();
+let csmT = 0;
+function csmSetup(force) {   // every lit material in the scene learns the cascades (once each; new ones as they appear)
+  csmT -= 1; if (!force && csmT > 0) return; csmT = 60;
+  scene.traverse(o => { if (!o.material) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+    if (!m || csmDone.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) continue;
+    csmDone.add(m); const old = m.onBeforeCompile; csm.setupMaterial(m); const cb = m.onBeforeCompile;
+    m.onBeforeCompile = function (sh, r) { if (old) old.call(this, sh, r); cb.call(this, sh, r); }; m.needsUpdate = true;
+  } });
+}
 
 // ground: grass in town, rolling cedar hills on the horizon (well beyond the furthest district)
 const texLoad = (f, rep = true) => { const t = new THREE.TextureLoader().load(f, t => { t.colorSpace = THREE.SRGBColorSpace; }); if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
@@ -195,7 +231,7 @@ function placeCamera() {
   scene.fog.near = 500 + cam.dist * .8; scene.fog.far = 2600 + cam.dist * 2.4;
   // depth precision: the near limit follows the camera's height, so far out the roads never flicker with the grass under them
   const near = clamp((camera.position.y - Math.max(0, hillH(camera.position.x, camera.position.z))) * .35, 1, 90);
-  if (Math.abs(camera.near - near) > .05) { camera.near = near; camera.updateProjectionMatrix(); }
+  if (Math.abs(camera.near - near) > .05) { camera.near = near; camera.updateProjectionMatrix(); if (csm) csm.updateFrustums(); }
 }
 // smooth camera moves (flying to a spot, wheel zoom); finger drags move it directly
 let fly = null, zoomTo = null, coast = null;
@@ -1525,16 +1561,17 @@ function lighting(hour, t = performance.now() / 1000) {
   const f = dayF - Math.floor(dayF); let cover = .12 + .72 * (wh(dayF) * (1 - f) + wh(dayF + 1) * f);
   const wx = weatherAt(S ? S.time : 0); WX.rain = wx.rain; WX.wet = wx.wet; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
   U.uCover.value = cover; sky.U.uCloud.value = cover;
-  sun.intensity = (3.7 * Math.pow(sunUp, .3) * (1 - night)) * (1 - .3 * cover * cover) + .9 * night;
+  sun.intensity = ((3.7 * Math.pow(sunUp, .3) * (1 - night)) * (1 - .3 * cover * cover) + .9 * night) * (1 - .72 * Math.max(WX.rain, WX.wet * .35));   // (overcast and raining: hardly any sun)
   const warm = 1 - Math.min(1, Math.max(0, e0) * 3.4);   // (warm light only around sunrise and sunset)
   sun.color.setRGB(1, .97 - warm * .3, .92 - warm * .55).lerp(MOON, night);
   // shadows: never from a sun lower than ~10 degrees (endless shadows); the moon at night
   if (night > .5) lightDir.copy(moonDir); else lightDir.set(sunDir.x, Math.max(.18, sunDir.y), sunDir.z).normalize();
+  if (csm) { csm.lightDirection.copy(lightDir).negate(); for (const l of csm.lights) { l.intensity = sun.intensity; l.color.copy(sun.color); } sun.visible = false; }
   sun.position.set(cam.x + lightDir.x * 700, lightDir.y * 700, cam.z + lightDir.z * 700);
   sun.target.position.set(cam.x, 0, cam.z);
   const S2 = Math.max(160, Math.min(900, cam.dist * 1.1)), sc = sun.shadow.camera;
   if (sc.right !== S2) { sc.left = -S2; sc.right = S2; sc.top = S2; sc.bottom = -S2; sc.near = 10; sc.far = 2400; sc.updateProjectionMatrix(); }
-  hemi.intensity = (.46 + .14 * cover) * (1 - night) + .5 * night; hemi.color.setRGB(.9, .94, 1).lerp(HEMI_NIGHT, night);
+  hemi.intensity = ((.46 + .14 * cover) * (1 - night) + .5 * night) * (1 + .45 * WX.rain); hemi.color.setRGB(.9, .94, 1).lerp(HEMI_NIGHT, night);
   sky.update(sunDir, moonDir, night, t, camera.position, camera.far);
   sky.horizon(cam.x - camera.position.x, cam.z - camera.position.z, scene.fog.color);
   sky.env(scene);
@@ -1542,6 +1579,13 @@ function lighting(hour, t = performance.now() / 1000) {
   renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4;
+  // mist: thicker fog close in, and the low mist sheets
+  mistNow = Math.min(1, mistAt(hour)); mistMat.uniforms.uA.value = mistNow * .24; mistMat.uniforms.uT.value = t; for (const m of mist) m.visible = mistNow > .03;
+  mistMat.uniforms.uC.value.setRGB(.82, .85, .88).lerp(new THREE.Color(.12, .14, .2), night);
+  { const fn = 500 + cam.dist * .8, ff = 2600 + cam.dist * 2.4, k = Math.max(mistNow * .75, WX.rain * .6); scene.fog.near = fn * (1 - .75 * k); scene.fog.far = ff * (1 - .6 * k); scene.fog.color.lerp(mistMat.uniforms.uC.value, mistNow * .5); }
+  // wet streets: darker and glossy, the sidewalks darker too
+  { const w = WX.wet; if (M.asphalt) { M.asphalt.roughness = .9 - .5 * w; M.asphalt.color.setHex(0x9a9a9a).multiplyScalar(1 - .28 * w); }
+    if (M.walk) { M.walk.roughness = .93 - .35 * w; M.walk.color.setHex(0xd6d3cc).multiplyScalar(1 - .22 * w); } if (M.lot) { M.lot.roughness = .9 - .45 * w; M.lot.color.setHex(0xa6a4a0).multiplyScalar(1 - .25 * w); } }
   puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
   bulbMat.color.setRGB(.35 + night * 1.6, .35 + night * 1.6, .35 + night * 1.6); if (holG && holG.userData.pumpkin) holG.userData.pumpkin.emissive.setRGB(night * .5, night * .22, 0);
@@ -1736,6 +1780,38 @@ function buildOpenSigns() {
 const openSignMat = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 56; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 128, 56);
   x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.roundRect(4, 4, 120, 48, 12); x.stroke(); x.fillStyle = '#fff'; x.font = '800 30px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('OPEN', 64, 30);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshBasicMaterial({ map: t, toneMapped: false, transparent: true, alphaTest: .3, blending: THREE.AdditiveBlending, depthWrite: false }); })();
+// ---- rain: streaks falling round the camera, slanting with the wind ----
+const RAIN_N = 4000, rainPos = new Float32Array(RAIN_N * 6), rainSeed = new Float32Array(RAIN_N * 3);
+for (let i = 0; i < RAIN_N; i++) rainSeed.set([Math.random(), Math.random(), Math.random()], i * 3);
+const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainMat = new THREE.LineBasicMaterial({ color: 0xb8c4cf, transparent: true, opacity: .35, depthWrite: false });
+const rainLines = new THREE.LineSegments(rainGeo, rainMat); rainLines.frustumCulled = false; rainLines.visible = false; scene.add(rainLines);
+let rainT = 0;
+function tickRain(dt) {
+  rainLines.visible = WX.rain > .02; if (!rainLines.visible) return;
+  rainT += dt; const box = Math.min(260, 40 + cam.dist * .6), H = Math.min(140, 30 + cam.dist * .35), n = Math.floor(RAIN_N * Math.min(1, WX.rain * 1.2)), L = 1.4 + cam.dist * .004, wx = .18, wz = .08;
+  for (let i = 0; i < RAIN_N; i++) {
+    const k = i * 6; if (i >= n) { rainPos[k + 1] = rainPos[k + 4] = -99; continue; }
+    const a = rainSeed[i * 3], b = rainSeed[i * 3 + 1], c = rainSeed[i * 3 + 2], y = H - ((rainT * (11 + c * 3) + c * H) % H);
+    const x = cam.x + (a - .5) * 2 * box + y * wx, z = cam.z + (b - .5) * 2 * box + y * wz;
+    rainPos[k] = x; rainPos[k + 1] = y; rainPos[k + 2] = z; rainPos[k + 3] = x - wx * L; rainPos[k + 4] = y - L; rainPos[k + 5] = z - wz * L;
+  }
+  rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .18 + .25 * WX.rain;
+}
+// ---- morning mist: on still mornings (and after rain) a low mist lies over the land, burning off by mid morning ----
+const mistMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uA: { value: 0 }, uT: { value: 0 }, uC: { value: new THREE.Color(.82, .85, .88) } },
+  vertexShader: 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float uA; uniform float uT; uniform vec3 uC; varying vec3 vW;
+    float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+    void main() { vec2 p = vW.xz / 90. + vec2(uT * .004, uT * .002); float m = n(p) * .6 + n(p * 2.7 + 5.) * .3 + n(p * 7.1) * .1; float a = smoothstep(.35, .8, m) * uA; if (a < .01) discard; gl_FragColor = vec4(uC, a); }` });
+const mist = []; for (const y of [1.6, 3.8, 6.5]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2).translate(0, y, 0), mistMat); m.renderOrder = 8; m.frustumCulled = false; m.visible = false; scene.add(m); mist.push(m); }
+let mistNow = 0;
+function mistAt(hour) {
+  const day = Math.floor((S ? S.time : 0) / DAY), v = Math.sin(day * 78.233 + ((S && S.seed) || 0) * .17) * 43758.5453, still = v - Math.floor(v) < .4;
+  const morning = Math.max(0, Math.min(1, (hour - 4.8) / 1)) * (1 - Math.max(0, Math.min(1, (hour - 8.2) / 1.6)));
+  return morning * (still ? 1 : .25) + WX.wet * .35 * (1 - Math.min(1, WX.rain * 3));
+}
 // expansion joints on the bridges: a thump when a car goes over one near the camera
 function jointThumps() {
   const J = roadsG && roadsG.userData.joints; if (!J || !J.length || cam.dist > 260) return;
@@ -1951,7 +2027,7 @@ if (S.cam) [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch] = S.cam;
 placeCamera(); setTool(''); S.view = false;
 const startSpeed = S.speed || 1; setSpeed(0); S.lastSpeed = startSpeed; S.titleSpeed = startSpeed;
 titleButtons();
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (POST) POST.resize(); if (csm) csm.updateFrustums(); });
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 setInterval(() => { if (!titleUp) save(); }, 10000);
@@ -1978,7 +2054,7 @@ function frame(now) {
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
-  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); jointThumps();
+  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); jointThumps();
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -1987,7 +2063,7 @@ function frame(now) {
   sound.tick(rdt, net.cars.length, S.meter);
   cursor.material.opacity = .6 + .3 * Math.sin(now / 180);
   if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); camera.near = .1; camera.updateProjectionMatrix(); }   // (test hook: a close-up)
-  renderer.render(scene, camera);
+  draw();
 }
 requestAnimationFrame(frame);
 
@@ -1997,9 +2073,9 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
+  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   closeCam(x, y, z, tx, ty, tz) { closeV = [x, y, z, tx, ty, tz]; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
