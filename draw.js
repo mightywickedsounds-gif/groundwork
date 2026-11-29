@@ -22,6 +22,11 @@ class Geo {
     const i = this.v(a[0], y0, a[1], nx, 0, nz), j = this.v(b[0], y0, b[1], nx, 0, nz), k = this.v(b[0], y1, b[1], nx, 0, nz), l = this.v(a[0], y1, a[1], nx, 0, nz);
     this.i.push(i, k, j, i, l, k); this.i.push(i, j, k, i, k, l);
   }
+  wallY(a, b, y0, ya, yb) {   // a wall whose top runs from height ya at a to yb at b
+    const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = dz / L, nz = -dx / L;
+    const i = this.v(a[0], y0, a[1], nx, 0, nz), j = this.v(b[0], y0, b[1], nx, 0, nz), k = this.v(b[0], yb, b[1], nx, 0, nz), l = this.v(a[0], ya, a[1], nx, 0, nz);
+    this.i.push(i, k, j, i, l, k); this.i.push(i, j, k, i, k, l);
+  }
   fan(c, ring, y) { const ci = this.v(c[0], y, c[1]); const ids = ring.map(p => this.v(p[0], y, p[1])); for (let k = 0; k < ids.length; k++) this.up(ci, ids[k], ids[(k + 1) % ids.length]); }
   // strip between two polylines of equal length
   strip(A, B, y, col) { for (let k = 0; k + 1 < A.length; k++) this.flat(A[k], A[k + 1], B[k + 1], B[k], y, col); }
@@ -137,7 +142,13 @@ export function makeMaterials(maxAniso = 8, U = null) {
          vec2 cc = floor(vPw / 13.), ff = fract(vPw / 13.); float hh = ph1(cc + 4.);
          if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); } }`),
     // sidewalks: poured concrete in 1.5 m panels (tooled joints, broom finish), each panel a slightly different shade, a little dirt
-    walk: patchy(new THREE.MeshStandardMaterial({ map: walkTex(true), roughness: .93, color: 0xd6d3cc }), .16, 11, 'diffuseColor.rgb *= .955 + ph1(floor(vMapUv) + 3.7) * .08;'),
+    walk: patchy(new THREE.MeshStandardMaterial({ map: walkTex(true), roughness: .93, color: 0xd6d3cc }), .16, 11,
+      // each panel its own shade; on some a stain (spilled drinks, rust, oil from a parked bike), on some a crack across
+      `{ vec2 pc = floor(vMapUv), pf = fract(vMapUv); float hh = ph1(pc + 9.1);
+         diffuseColor.rgb *= .94 + ph1(pc + 3.7) * .1;
+         if (hh > .82) { vec2 sc = vec2(ph1(pc + 1.3), ph1(pc + 2.9)) * .5 + .25; float d = length((pf - sc) * vec2(1., 1.3)) + (pn1(vPw * 2.3) - .5) * .12; diffuseColor.rgb *= 1. - (.1 + .1 * ph1(pc + 4.)) * smoothstep(.22, .04, d); }
+         if (hh < .11) { float a = (ph1(pc + 6.) - .5) * 1.4, y = .25 + .5 * ph1(pc + 5.) + (pf.x - .5) * a + (pn1(vPw * 9.) - .5) * .06; diffuseColor.rgb *= 1. - .5 * (1. - smoothstep(.006, .016, abs(pf.y - y))); }
+         if (hh > .11 && hh < .15) { float x = .2 + .6 * ph1(pc + 8.) + (pn1(vPw * 7.) - .5) * .08; diffuseColor.rgb *= 1. - .45 * (1. - smoothstep(.006, .016, abs(pf.x - x))) * step(pf.y, .7); } }`),
     curb: new THREE.MeshStandardMaterial({ color: 0xb4b1a8, roughness: .9 }),
     mark: patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5),   // paint a little worn
     markY: patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5),
@@ -158,7 +169,7 @@ export function makeMaterials(maxAniso = 8, U = null) {
 
 // ---------- roads + junctions + markings ----------
 export function buildRoads(net, M, opt = {}) {
-  let A = new Geo(), W = new Geo(), K = new Geo(), MK = new Geo(), MY = new Geo(), IS = new Geo(), GU = new Geo(), CT = new Geo(), TP = new Geo(), SH = new Geo(), GR = new Geo(), inlets = [], holes = [];
+  let RA = new Geo(), A = new Geo(), W = new Geo(), K = new Geo(), MK = new Geo(), MY = new Geo(), IS = new Geo(), GU = new Geo(), CT = new Geo(), TP = new Geo(), SH = new Geo(), GR = new Geo(), inlets = [], holes = [];
   let bare = false;   // drawing the raised/sunken middle of an over/underpass: road and paint only (no sidewalk, curb or drains)
   const ST = new Geo(true), MASK = new Geo();   // bridge and cutting concrete; the ground cut out over open cuttings
   const GW = .55, CW = .2;   // concrete gutter along every curb, and the curb's own top
@@ -405,19 +416,34 @@ export function buildRoads(net, M, opt = {}) {
         // the other way round and paint sidewalk over the whole junction)
         const cn = normals(cv), mid = cv.length >> 1, out = (cn[mid][0] * (cv[mid][0] - n.x) + cn[mid][1] * (cv[mid][1] - n.z)) >= 0 ? 1 : -1;
         const co = off(cv, cn, out * WALK_W); co[0] = a1; co[co.length - 1] = b1;
-        W.stripUV(cv, co, Y_WALK);
-        for (let k = 0; k + 1 < cv.length; k++) K.wall(cv[k + 1], cv[k], Y_ROAD - .02, Y_WALK);
-        GU.strip(off(cv, cn, -out * GW), cv, Y_ROAD + .006); CT.strip(cv, off(cv, cn, out * CW), Y_WALK + .004);
-        // where a crosswalk meets this corner: a curb ramp with a yellow warning pad (one for each leg's crossing)
+        // where a crosswalk meets this corner: a sloped curb ramp down to the street with a yellow warning pad (one for
+        // each leg's crossing). The sidewalk is cut back over the ramp and the curb drops with it.
+        const RD = 1.5, ramp = new Set();
         if (n.edges.size >= 3 && !n.ring) for (const [Lg, sgn] of [[L, 1], [N, -1]]) {
           if (Lg.e.ring) continue;
           const zc = [Lg.P[0] - Lg.d[0] * 2.1, Lg.P[1] - Lg.d[1] * 2.1];
           let bi = -1, bd = 1e9;
           for (let k = 0; k < cv.length; k++) { const dx = cv[k][0] - zc[0], dz = cv[k][1] - zc[1], along2 = Math.abs(dx * Lg.d[0] + dz * Lg.d[1]), side = (dx * Lg.r[0] + dz * Lg.r[1]) * sgn; if (side > 0 && along2 < bd) { bd = along2; bi = k; } }
           if (bi < 0 || bd > 1.6) continue;
-          const p = cv[bi], nn = [cn[bi][0] * out, cn[bi][1] * out], tg = [-nn[1], nn[0]], c0 = [p[0] + nn[0] * .32, p[1] + nn[1] * .32], c1 = [p[0] + nn[0] * .95, p[1] + nn[1] * .95];
-          TP.flat([c0[0] - tg[0] * .7, c0[1] - tg[1] * .7], [c0[0] + tg[0] * .7, c0[1] + tg[1] * .7], [c1[0] + tg[0] * .7, c1[1] + tg[1] * .7], [c1[0] - tg[0] * .7, c1[1] - tg[1] * .7], Y_WALK + .008);
+          ramp.add(bi);
+          for (const k of [bi - 1, bi + 1]) if (k > 0 && k < cv.length - 1 && Math.hypot(cv[k][0] - cv[bi][0], cv[k][1] - cv[bi][1]) < .95) ramp.add(k);   // (a ramp about 1.8 m wide)
+          const p = cv[bi], nn = [cn[bi][0] * out, cn[bi][1] * out], tg = [-nn[1], nn[0]], yAt = d => Y_ROAD + .014 + (Y_WALK - Y_ROAD) * d / RD + .006;
+          const pd = (d, w) => [p[0] + nn[0] * d + tg[0] * w, p[1] + nn[1] * d + tg[1] * w];
+          const q0 = pd(.25, -.7), q1 = pd(.25, .7), q2 = pd(.9, .7), q3 = pd(.9, -.7);
+          const i0 = TP.v(q0[0], yAt(.25), q0[1]), i1 = TP.v(q1[0], yAt(.25), q1[1]), i2 = TP.v(q2[0], yAt(.9), q2[1]), i3 = TP.v(q3[0], yAt(.9), q3[1]); TP.up(i0, i1, i2); TP.up(i0, i2, i3);
         }
+        const inner = cv.map((q, k) => ramp.has(k) ? [q[0] + cn[k][0] * out * RD, q[1] + cn[k][1] * out * RD] : q);
+        W.stripUV(inner, co, Y_WALK);
+        const yc = k => ramp.has(k) ? Y_ROAD + .014 : Y_WALK;
+        for (let k = 0; k + 1 < cv.length; k++) {
+          if (ramp.has(k) || ramp.has(k + 1)) {
+            // the ramp: concrete sloping from the sidewalk down to the gutter, with flared sides; the curb face drops with it
+            const a = cv[k], b = cv[k + 1], ai = inner[k], bi2 = inner[k + 1];
+            const i = RA.v(a[0], yc(k), a[1]), j = RA.v(b[0], yc(k + 1), b[1]), kk = RA.v(bi2[0], Y_WALK, bi2[1]), mm = RA.v(ai[0], Y_WALK, ai[1]); RA.up(i, j, kk); RA.up(i, kk, mm);
+            K.wallY(b, a, Y_ROAD - .02, yc(k + 1), yc(k));
+          } else { K.wall(cv[k + 1], cv[k], Y_ROAD - .02, Y_WALK); const c2 = off([cv[k], cv[k + 1]], [cn[k], cn[k + 1]], out * CW); CT.flat(cv[k], cv[k + 1], c2[1], c2[0], Y_WALK + .004); }
+        }
+        GU.strip(off(cv, cn, -out * GW), cv, Y_ROAD + .006);
       }
     }
     A.fan([n.x, n.z], ring, Y_ROAD - .004);
@@ -491,6 +517,7 @@ export function buildRoads(net, M, opt = {}) {
       stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilFail: THREE.ReplaceStencilOp })));
     m.renderOrder = -10; m.frustumCulled = false; g.add(m);
   }
+  if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4)));
   add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.mark); add(MY, M.markY); add(IS, M.island);
   add(PW, M.parkway || (M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5)));
   if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6)));

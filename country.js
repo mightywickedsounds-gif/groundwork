@@ -283,7 +283,7 @@ function ribbon(acc, P, cols, yOf, jit = 0, seed = 0) {
     if (!P[k]) { prev = null; continue; }
     const a = P[Math.max(0, k - 1)] || P[k], b = P[Math.min(P.length - 1, k + 1)] || P[k], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
     const [x, z] = P[k], y = yOf(x, z), row = [];
-    cols.forEach(([o, c], m) => { const oo = o + (jit ? (hash(k, m, seed) - .5) * jit : 0), px = x + nx * oo, pz = z + nz * oo; row.push(acc.p.length / 3); acc.p.push(px, y, pz); acc.c.push(...lin(c[0], c[1], c[2]), c[3]); acc.uv.push(px / 2.5, pz / 2.5); });
+    cols.forEach(([o, c], m) => { const oo = o + (jit ? (hash(k, m, seed) - .5) * jit : 0), px = x + nx * oo, pz = z + nz * oo; row.push(acc.p.length / 3); acc.p.push(px, y, pz); acc.c.push(...lin(c[0], c[1], c[2]), c[3]); acc.uv.push(px / 10, pz / 10); });
     if (prev) for (let m = 0; m + 1 < cols.length; m++) acc.i.push(prev[m], row[m + 1], row[m], prev[m], prev[m + 1], row[m + 1]);
     prev = row;
   }
@@ -297,7 +297,7 @@ function ribbonMesh(acc, mat) {
 const groundMat = (k, tex, rep) => {
   if (GEO[k]) return GEO[k];
   const m = GEO[k] = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
-  if (tex) { const t = tex.clone(); t.repeat.set(rep, rep); t.needsUpdate = true; m.map = t; }
+  if (tex) m.map = tex;   // (the ribbons' own texture coordinates are a tenth of a metre)
   return m;
 };
 
@@ -535,7 +535,7 @@ export function buildCountry(net, city, Q, opt = {}) {
     for (let k = 0; k < N; k++) ponds.i.push(ci, ci + 2 + k, ci + 1 + k);
     // the bank: wet mud at the water's edge, dry cracked mud, fading into the grass (cattle trample it bare)
     const b0 = banks.p.length / 3;
-    rim.forEach(([px, pz, a]) => { const dx = Math.cos(a), dz = Math.sin(a); for (const [o, c] of [[-.6, [.55, .45, .35, 1]], [1.6, [.85, .72, .55, 1]], [4.5, [1, .88, .68, .9]], [8, [1, .9, .7, 0]]]) { banks.p.push(px + dx * o, .045, pz + dz * o); banks.c.push(...lin(c[0], c[1], c[2]), c[3]); banks.uv.push((px + dx * o) / 2.5, (pz + dz * o) / 2.5); } });
+    rim.forEach(([px, pz, a]) => { const dx = Math.cos(a), dz = Math.sin(a); for (const [o, c] of [[-.6, [.55, .45, .35, 1]], [1.6, [.85, .72, .55, 1]], [4.5, [1, .88, .68, .9]], [8, [1, .9, .7, 0]]]) { banks.p.push(px + dx * o, .045, pz + dz * o); banks.c.push(...lin(c[0], c[1], c[2]), c[3]); banks.uv.push((px + dx * o) / 10, (pz + dz * o) / 10); } });
     for (let k = 0; k < N; k++) for (let m = 0; m < 3; m++) { const a = b0 + k * 4 + m, b = b0 + (k + 1) * 4 + m; banks.i.push(a, b, a + 1, b, b + 1, a + 1); }
     const wa = hash(i, j, seed + 705) * 6.28, wx = x + Math.cos(wa) * (R + 9), wz = z + Math.sin(wa) * (R + 9);
     if (K.open(wx, wz, 3)) { towers.push([wx, 0, wz, 0, 1]); fans.push({ x: wx, z: wz, y: 9.2, a: hash(i, j, 9) * 6, v: .8 + hash(i, j, 10) * .8 }); tanks.push([wx + 4, 0, wz + 1.5, 0, 1]); }
@@ -575,16 +575,17 @@ export function buildCountry(net, city, Q, opt = {}) {
     for (const side of [-1, 1]) for (let s = 16; s < e.len - 16; s += 22) {
       const q = along(e.pts, e.cum, s), tx = q[2], tz = q[3], nx = -tz * side, nz = tx * side, front = hw + 3.6, D = 26, W = 20;
       const cx = q[0] + nx * (front + D / 2), cz = q[1] + nz * (front + D / 2);
-      if (!K.town(cx, cz) || seen.some(o => Math.hypot(o[0] - cx, o[1] - cz) < 22)) continue;
       const corners = [[-W / 2, 0], [W / 2, 0], [W / 2, D], [-W / 2, D], [0, D / 2]].map(([a, d]) => [q[0] + tx * a + nx * (front + d), q[1] + tz * a + nz * (front + d)]);
+      const inLot = (o, x, z) => { const dx = x - o[0], dz = z - o[1]; return Math.abs(dx * o[2] + dz * o[3]) < W / 2 + 1 && Math.abs(dx * o[4] + dz * o[5]) < D / 2 + 1; };
+      if (!K.town(cx, cz) || seen.some(o => Math.hypot(o[0] - cx, o[1] - cz) < 22 || corners.some(([x, z]) => inLot(o, x, z)) || o[6].some(([x, z]) => inLot([cx, cz, tx, tz, nx, nz], x, z)))) continue;
       if (corners.some(([x, z]) => K.built(x, z, 3) || K.roadD(x, z) < 1.2 || !K.town(x, z))) continue;
       if (K.roadD(cx, cz) < 8) continue;
-      seen.push([cx, cz]);
+      seen.push([cx, cz, tx, tz, nx, nz, corners]);
       const h = hash(e.id, s | 0, side + 11);
       // the lot: a mown band round the edge, rough weeds inside
-      const quad = (a0, a1, d0, d1, col) => { const k = vac.p.length / 3; for (const [a, d] of [[a0, d0], [a1, d0], [a1, d1], [a0, d1]]) { const x = q[0] + tx * a + nx * (front + d), z = q[1] + tz * a + nz * (front + d); vac.p.push(x, .03, z); vac.c.push(...lin(col[0], col[1], col[2]), col[3]); vac.uv.push(x / 2.5, z / 2.5); } vac.i.push(k, k + 2, k + 1, k, k + 3, k + 2); };
-      quad(-W / 2, W / 2, .3, D, [1.25, 1.35, 1.05, .7]);
-      quad(-W / 2 + 2.2, W / 2 - 2.2, 2.6, D - 2.2, [1.5, 1.3, .8, .8]);
+      const quad = (a0, a1, d0, d1, col) => { const k = vac.p.length / 3; for (const [a, d] of [[a0, d0], [a1, d0], [a1, d1], [a0, d1]]) { const x = q[0] + tx * a + nx * (front + d), z = q[1] + tz * a + nz * (front + d); vac.p.push(x, .03, z); vac.c.push(...lin(col[0], col[1], col[2]), col[3]); vac.uv.push(x / 10, z / 10); } vac.i.push(k, k + 2, k + 1, k, k + 3, k + 2); };
+      quad(-W / 2, W / 2, .3, D, [1.05, 1.2, .85, .7]);
+      quad(-W / 2 + 2.2, W / 2 - 2.2, 2.6, D - 2.2, [1.3, 1.18, .78, .85]);
       for (let k = 0; k < 26; k++) { const a = (hash(e.id, k, s | 0) - .5) * (W - 5), d = 3 + hash(s | 0, k, e.id) * (D - 6); tall[k % 2].push([q[0] + tx * a + nx * (front + d), 0, q[1] + tz * a + nz * (front + d), k, .9 + hash(k, s | 0) * .6, 1 + hash(k, e.id) * 1.2, .9 + hash(k, s | 0) * .6]); }
       // tyre tracks: someone drives in now and then
       if (h < .5) for (const o of [-.8, .8]) quad(-3 + o - .25, -3 + o + .25, .3, 9 + h * 8, [.7, .6, .45, .75]);
@@ -599,7 +600,7 @@ export function buildCountry(net, city, Q, opt = {}) {
       }
     }
   }
-  const vm = ribbonMesh(vac, groundMat('vac', opt.tex && opt.tex.grass, .25)); if (vm) G.add(vm);
+  const vm = ribbonMesh(vac, groundMat('vac', opt.tex && opt.tex.dry, .25)); if (vm) G.add(vm);
   const pm = ribbonMesh(paths, groundMat('path', opt.tex && opt.tex.dry, .3)); if (pm) { pm.renderOrder = 0; G.add(pm); }
   tall.forEach((L, v) => inst(G, geo('weed' + v, () => weedGeo(v * 9 + 4, v ? lin(.6, .55, .36) : lin(.42, .46, .26))), L, false));
   if (signs.length && saleMaterial()) { const sg = geo('sale', saleGeo); const b = inst(G, sg.board, signs, sh); if (b) b.material = saleMaterial(); inst(G, sg.posts, signs, false); }

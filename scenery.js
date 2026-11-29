@@ -25,6 +25,17 @@ const PROPS = {
   mailboxes: () => merge([tint(new THREE.BoxGeometry(1.1, .9, .5).translate(0, .95, 0), [.62, .62, .6]), tint(new THREE.BoxGeometry(.1, .5, .1).translate(0, .25, 0), [.3, .3, .3])]),
   bollard: () => tint(new THREE.CylinderGeometry(.11, .11, .9, 8).translate(0, .45, 0), [.85, .72, .1]),
   planter: () => merge([tint(new THREE.BoxGeometry(1.6, .45, .7).translate(0, .22, 0), [.62, .58, .52])]),
+  // downtown: tree grates, round planters with flowers, cafe tables with an umbrella, sandwich boards, bike racks, parking meters
+  grate: () => merge([tint(new THREE.BoxGeometry(1.5, .025, 1.5).translate(0, .012, 0), [.09, .09, .09]), tint(new THREE.CylinderGeometry(.42, .42, .03, 12).translate(0, .02, 0), [.2, .16, .12])]),
+  pot: () => merge([tint(new THREE.CylinderGeometry(.5, .4, .6, 12).translate(0, .3, 0), [.55, .38, .28]), tint(new THREE.SphereGeometry(.48, 8, 5, 0, 6.3, 0, 1.4).translate(0, .6, 0), [.25, .42, .2]),
+    ...[0, 1, 2, 3, 4].map(k => tint(new THREE.SphereGeometry(.1, 5, 4).translate(Math.cos(k * 1.3) * .3, .85, Math.sin(k * 1.3) * .3), k % 2 ? [.85, .2, .35] : [.95, .8, .2]))]),
+  cafe: () => merge([tint(new THREE.CylinderGeometry(.4, .4, .04, 12).translate(0, .74, 0), [.85, .85, .82]), tint(new THREE.CylinderGeometry(.04, .04, .74, 6).translate(0, .37, 0), [.2, .2, .2]),
+    ...[0, 1, 2].map(k => { const a = k * 2.1; return tint(new THREE.BoxGeometry(.42, .05, .42).translate(Math.cos(a) * .7, .45, Math.sin(a) * .7), [.18, .18, .2]); }),
+    ...[0, 1, 2].map(k => { const a = k * 2.1; return tint(new THREE.BoxGeometry(.05, .45, .42).rotateY(-a).translate(Math.cos(a) * .9, .68, Math.sin(a) * .9), [.18, .18, .2]); }),
+    tint(new THREE.CylinderGeometry(.025, .025, 2.3, 5).translate(0, 1.15, 0), [.85, .85, .85]), tint(new THREE.ConeGeometry(1.25, .45, 8, 1, true).translate(0, 2.3, 0), [.75, .2, .15])]),
+  board: () => merge([tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(.22).translate(0, .45, .1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(-.22).translate(0, .45, -.1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.5, .6, .035).rotateX(.22).translate(0, .5, .115), [.15, .25, .18])]),
+  rack: () => merge([0, 1, 2].map(k => tint(new THREE.TorusGeometry(.38, .03, 5, 10, Math.PI).translate(0, .45, (k - 1) * .5), [.35, .36, .38])).concat([0, 1, 2].flatMap(k => [-.38, .38].map(x => tint(new THREE.CylinderGeometry(.03, .03, .45, 5).translate(x, .22, (k - 1) * .5), [.35, .36, .38]))))),
+  meter: () => merge([tint(new THREE.CylinderGeometry(.04, .045, 1.15, 6).translate(0, .57, 0), [.35, .36, .38]), tint(new THREE.BoxGeometry(.22, .32, .18).translate(0, 1.3, 0), [.25, .27, .3]), tint(new THREE.SphereGeometry(.11, 8, 5, 0, 6.3, 0, 1.6).translate(0, 1.46, 0), [.5, .52, .55])]),
 };
 // grass blades and wildflowers: a clump of crossed cards with a painted texture
 function tuftTex() {
@@ -79,7 +90,7 @@ export function driveRects(net, city) {
 }
 export const inRects = (rs, x, z, pad = 0) => rs.some(o => { const c = Math.cos(o.r), s = Math.sin(o.r), dx = x - o.x, dz = z - o.z, lx = dx * c + dz * s, lz = -dx * s + dz * c; return Math.abs(lx) < o.hw + pad && Math.abs(lz) < o.hd + pad; });
 
-export function buildScenery(net, city, life, Q) {
+export function buildScenery(net, city, life, Q, MM = null) {
   const G = new THREE.Group(), dummy = new THREE.Object3D(), trees = [];
   const B = city.buildings;
   // a quick look-up: is a spot free of buildings and lots?
@@ -92,6 +103,7 @@ export function buildScenery(net, city, life, Q) {
   const nearNode = (e, s, m) => { const A = net.nodes.get(e.a), Bn = net.nodes.get(e.b), ta = A && A.edges.size > 1 ? net.trimOf(A) : 0, tb = Bn && Bn.edges.size > 1 ? net.trimOf(Bn) : 0; return s < ta + m || s > e.len - tb - m; };
   const spot = (e, s, side, o) => { const q = along(e.pts, e.cum, s), w = halfW(e) + o; return [q[0] - q[3] * w * side, q[1] + q[2] * w * side, Math.atan2(-q[3] * side, q[2] * side), q]; };
   const P = {}; for (const k of Object.keys(PROPS)) P[k] = [];
+  const lifted = [], paving = [], PKW = 1.45;
   const wires = [];
   for (const e of net.edges.values()) {
     if (e.ring || e.lv || e.len < 20) continue;
@@ -105,6 +117,10 @@ export function buildScenery(net, city, life, Q) {
       if (blocked(x, z, core ? 0 : 1.5)) continue;
       if (!big && !core && hash(e.id, s | 0, 9) < .35) continue;
       trees.push([+x.toFixed(2), +z.toFixed(2), core ? .55 + hash(e.id, s | 0, 3) * .15 : .62 + hash(e.id, s | 0, 3) * .3, hash(e.id, s | 0, 4) * .69]);
+      if (core) P.grate.push([x, z, Math.atan2(-e.pts[1][1] + e.pts[0][1], e.pts[1][0] - e.pts[0][0])]);   // downtown trees stand in iron grates in the sidewalk
+      // tree roots lift a sidewalk slab beside some of them
+      if (hash(e.id, s | 0, 21) < .5) { const o = pk ? PKW + (WALK_W - PKW) / 2 : WALK_W / 2, w = pk ? WALK_W - PKW - .1 : WALK_W - .1, ds = core ? 1.6 : 0, [lx, lz, , q] = spot(e, s + ds, side, o);
+        lifted.push([lx, lz, Math.atan2(-q[3], q[2]), w, (hash(e.id, s | 0, 22) < .5 ? 1 : -1) * side * (.035 + hash(e.id, s | 0, 23) * .03), hash(e.id, s | 0, 24) * .08 - .04]); }
     }
     // power poles down one side, wires between them
     if (inTown || e.kind === 'avenue') {
@@ -118,6 +134,12 @@ export function buildScenery(net, city, life, Q) {
       }
     }
     if (!inTown) continue;
+    // downtown: the sidewalk runs on to the shopfronts, with parking meters at the curb and pots of flowers
+    if (core) for (const side of [1, -1]) {
+      for (let s = 4; s < e.len - 4; s += 1.5) { if (nearNode(e, s, 5)) continue; const [x, z, , q] = spot(e, s, side, WALK_W + 1.25); if (blocked(x, z, -2.2)) continue; paving.push([x, z, Math.atan2(-q[3], q[2])]); }
+      for (let s = 8 + hash(e.id, side, 41) * 4; s < e.len - 8; s += 6.5) { if (nearNode(e, s, 7)) continue; const [x, z, yaw] = spot(e, s, side, .45); if (!blocked(x, z, -1)) P.meter.push([x, z, yaw]); }
+      for (let s = 14 + hash(e.id, side, 42) * 10; s < e.len - 10; s += 24) { if (nearNode(e, s, 8)) continue; const [x, z] = spot(e, s, side, WALK_W - .7); if (!blocked(x, z, -1)) P.pot.push([x, z, s]); }
+    }
     // fire hydrants at the kerb
     for (let s = 20 + hash(e.id, 7) * 30; s < e.len - 10; s += 85) { if (nearNode(e, s, 4)) continue; const [x, z] = spot(e, s, hash(e.id, s | 0) < .5 ? 1 : -1, .6); if (!blocked(x, z, -1)) P.hydrant.push([x, z, hash(e.id, s | 0, 2) * 6]); }
     // speed limit signs on the main roads
@@ -144,6 +166,13 @@ export function buildScenery(net, city, life, Q) {
       if (!blocked(p1[0], p1[1], -1.2)) P.bench.push([p1[0], p1[1], yaw]); if (!blocked(p2[0], p2[1], -1.2)) P.bin.push([p2[0], p2[1], 0]); if (!blocked(p3[0], p3[1], -1.2)) P.planter.push([p3[0], p3[1], yaw]);
     }
     if (b.kind === 'apt') { const p = at(-Math.min(b.w, b.d) * .35, 2.4); if (!blocked(p[0], p[1], -1)) P.mailboxes.push([p[0], p[1], yaw]); }
+    // downtown shopfronts: cafe tables outside the diners and cafes, a sandwich board out front, a bike rack
+    if (b.biz && Math.hypot(b.x, b.z) < (city.coreR || 0)) {
+      const hb = hash(b.id, 51);
+      if (b.biz.t === 'cafe' || b.biz.t === 'diner') for (const a of [-.25, .2]) { const p = at(Math.min(b.w, b.d) * a * 2, 1.6); if (!blocked(p[0], p[1], -1.6)) P.cafe.push([p[0], p[1], hb * 6]); }
+      if (hb < .6) { const p = at(Math.min(b.w, b.d) * .15, 2.8); if (!blocked(p[0], p[1], -1.2)) P.board.push([p[0], p[1], yaw]); }
+      if (hb > .55) { const p = at(-Math.min(b.w, b.d) * .45, 2.6); if (!blocked(p[0], p[1], -1.2)) P.rack.push([p[0], p[1], yaw]); }
+    }
   }
   // instance the props
   for (const [k, list] of Object.entries(P)) {
@@ -151,6 +180,13 @@ export function buildScenery(net, city, life, Q) {
     const geo = MAT['g' + k] || (MAT['g' + k] = PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
     list.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); });
     m.castShadow = k === 'pole' || k === 'shelter' || Q.shadows > 1; m.receiveShadow = true; G.add(m);
+  }
+  // slabs lifted by tree roots, and the wider downtown sidewalk: the same concrete panels as the sidewalk
+  if (MM && MM.walk) for (const [list, mk] of [[lifted, (q, d) => { d.position.set(q[0], .165, q[1]); d.rotation.set(q[4], q[2], q[5], 'YXZ'); d.scale.set(1.45, .06, q[3]); }], [paving, (q, d) => { d.position.set(q[0], .16 - .03, q[1]); d.rotation.set(0, q[2], 0); d.scale.set(1.5, .06, 2.5); }]]) {
+    if (!list.length) continue;
+    const m = new THREE.InstancedMesh(MAT.slabGeo || (MAT.slabGeo = new THREE.BoxGeometry(1, 1, 1)), MM.walk, list.length);
+    list.forEach((q, i) => { mk(q, dummy); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); dummy.scale.set(1, 1, 1);
+    m.receiveShadow = true; G.add(m);
   }
   if (wires.length) {   // wires sag a little between the poles
     const pos = [];
