@@ -530,3 +530,14 @@ Soak test after batch 11: passed at desktop and phone size.
 
 Tests after batch 13: life passes.
 
+Soak test after batch 13: passed at desktop and phone size.
+
+**Batch 14 (items 49, 50, 52, 53): flats, building sites, pole signs, security lights**
+- **49. Garden apartments** now have balconies on every other flat upstairs (front and back), with a railing and a chair, a pot plant or a bike on some; an open steel stair at one end with landings at each floor; carports over the first row of their parking lot; and, where there's room behind, a pool with a concrete deck and a black iron fence round it.
+- **50. Buildings go up in stages.** A new building no longer appears all at once: first a graded dirt pad with a concrete slab and a portable toilet, then a timber frame that climbs floor by floor (with roof rafters on houses and a stack of lumber), and after about two and a half game hours the finished building. People can still move in and businesses still open straight away (only the look is staged). Towns loaded from a save start finished.
+- **52. Pole signs.** Where two or more shops stand together along a main road outside downtown, a tall pole sign by the road lists them (up to four panels with their names, facing the traffic both ways), lit at night.
+- **53. Security lights** high on the side and back walls of shops, offices, big stores and flats, glowing at night.
+- **51. Civic buildings** (and item 26, school crossings) come in the next batch.
+
+Tests after batch 14: life passes.
+

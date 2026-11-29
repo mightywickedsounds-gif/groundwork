@@ -145,6 +145,7 @@ pedLook.setUsage(THREE.DynamicDrawUsage); pedWalk.setUsage(THREE.DynamicDrawUsag
 pedMesh.setColorAt(0, new THREE.Color(1, 1, 1));
 
 function fresh(seed = (Math.random() * 1e6) | 0) {
+  firstCity = true;
   net = new Net(); city = createCity(net, seed); city.coreR = 0;
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
   S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false };
@@ -154,6 +155,7 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
 }
 function load() {
+  firstCity = true;
   try {
     const d = JSON.parse(localStorage.getItem(SAVE)); if (!d || d.v !== 2) return false;
     net = new Net(); net.load(d.net); city = createCity(net, d.city.seed); city.load(d.city); city.sync();
@@ -378,10 +380,16 @@ function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   if (sceneryG && sceneryG.userData.bladeTex) sceneryG.userData.bladeTex.dispose();
+  if (sceneryG && sceneryG.userData.pylonMat) { sceneryG.userData.pylonMat.map.dispose(); sceneryG.userData.pylonMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q, M); scene.add(sceneryG);
   disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat }); scene.add(countryG);
   townMask(city, maskData); maskTex.needsUpdate = true;
-  disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net });
+  // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
+  for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
+  firstCity = false;
+  const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
+  disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide });
+  buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
     const gm = new THREE.InstancedMesh(new THREE.BoxGeometry(.8, .06, .4), lampGlowMat, LL.length), pm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, LL.length);
@@ -412,6 +420,42 @@ function rebuildCity() {
 }
 const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false });
 let leafDecal = null;
+// ---- building sites ----
+const STAGE_T = DAY * 2.5 / 24;   // two and a half game hours from a bare pad to a finished building
+let firstCity = true, siteG = null, siteStage = '', tickSitesT = 0;
+const siteBox = new THREE.BoxGeometry(1, 1, 1), siteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85 });
+function buildSites() {
+  if (siteG) { scene.remove(siteG); siteG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); siteG = null; }
+  const L = [], stages = [];
+  for (const b of city.buildings) {
+    const f = (S.time - b.t0) / STAGE_T; if (f >= 1 || f < 0) continue; const framing = f > .3; stages.push(siteKey(b));
+    const c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0), yaw = -(b.rot || 0), at = (ox, oz) => [b.x + ox * c - oz * sn, b.z + ox * sn + oz * c];
+    const add = (ox, y, oz, w, h, d, rz, rgb, yw = yaw) => { const p = at(ox, oz); L.push([p[0], y, p[1], w, h, d, yw, rz, rgb]); };
+    add(0, .03, 0, b.w + 3, .06, b.d + 3, 0, [.5, .42, .32]);                          // the cleared, graded pad
+    if (!framing) { add(0, .12, 0, b.w, .2, b.d, 0, [.62, .62, .6]); add(b.w / 2 + 3, .7, b.d / 2 - 1, 1.2, 1.4, 1.2, 0, [.1, .3, .7]); continue; }   // a slab poured, a portable toilet
+    add(0, .12, 0, b.w, .2, b.d, 0, [.66, .66, .64]);
+    const H = b.h, WOOD = [.76, .62, .42], fl = Math.max(1, Math.round(H / 3.2)), up = Math.min(1, (f - .3) / .5);   // (the frame climbs as the days go by)
+    for (const [ax, az, len, alongX] of [[0, -b.d / 2, b.w, true], [0, b.d / 2, b.w, true], [-b.w / 2, 0, b.d, false], [b.w / 2, 0, b.d, false]]) {
+      for (let t = -len / 2; t <= len / 2 + .01; t += 1.6) { const ox = alongX ? t : ax, oz = alongX ? az : t; add(ox, H * up / 2 + .2, oz, .14, H * up, .14, 0, WOOD); }
+      for (let k = 1; k <= fl; k++) { const y = Math.min(H * up, k * H / fl) + .2; add(ax, y, az, alongX ? len : .2, .2, alongX ? .2 : len, 0, WOOD); }
+    }
+    if (b.roof && up >= 1) for (let t = -b.w / 2; t <= b.w / 2 + .01; t += 1.2) for (const sd of [-1, 1]) add(t, H + .9 + .2, sd * b.d / 4, .1, .12, b.d / 2 + .3, sd * 0, WOOD);   // roof rafters
+    add(-b.w / 2 - 2, .6, -b.d / 2 - 2, 2.2, 1.2, 1.4, 0, [.6, .62, .6]);                // a stack of lumber
+  }
+  siteStage = stages.join();
+  if (!L.length) return;
+  siteG = new THREE.Group();
+  const m = new THREE.InstancedMesh(siteBox, siteMat, L.length);
+  L.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], q[7]); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(...q[8], THREE.SRGBColorSpace)); });
+  dummy.scale.set(1, 1, 1); m.castShadow = m.receiveShadow = true; siteG.add(m); scene.add(siteG);
+}
+const siteKey = b => { const f = (S.time - b.t0) / STAGE_T; return f < 0 || f >= 1 ? null : b.id + ':' + (f <= .3 ? 0 : 1 + Math.floor((f - .3) / .7 * 5)); };
+function tickSites() {
+  if (!siteStage) return;
+  const keys = city.buildings.map(siteKey).filter(Boolean), was = new Set(siteStage.split(',').map(k => k.split(':')[0]));
+  if (city.buildings.some(b => was.has(String(b.id)) && !siteKey(b))) { city.ver++; return; }   // (one is finished: the real building replaces the site)
+  if (keys.join() !== siteStage) buildSites();
+}
 const leafDecalMat = (() => {   // a scatter of fallen oak leaves, thinning out toward the edge of the crown
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g2 = c.getContext('2d'); let sd = 5; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 900; i++) { const a = r() * 6.28, d = Math.pow(r(), .7) * S * .48, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d, k = r();
@@ -653,7 +697,8 @@ const undoStack = []; let preEdit = null, undoT = 0;
 function snapTown() { return { net: JSON.stringify(net.serialize()), city: JSON.stringify(city.serialize()), staff: city.buildings.filter(b => b.biz).map(b => [b.id, b.biz.staff.slice()]), coins: life.coins }; }
 function undo() {
   const u = undoStack.pop(); if (!u) { toast('Nothing to undo', true); return; }
-  net.restore(JSON.parse(u.net)); city.load(JSON.parse(u.city));
+  const t0s = new Map(city.buildings.map(b => [b.id, b.t0]));
+  net.restore(JSON.parse(u.net)); city.load(JSON.parse(u.city)); for (const b of city.buildings) b.t0 = t0s.get(b.id) ?? -1e9;   // (undo: keep how far each building got)
   for (const [id, st] of u.staff) { const b = city.buildings.find(o => o.id === id); if (b && b.biz) b.biz.staff = st; }
   city.sync(); life.sync(); life.coins = u.coins;
   T.pts = []; T.pend = null; T.bend = null; T.hover = null; previewMesh.visible = false; hint(); hoverUpdate();
@@ -1362,9 +1407,11 @@ function lighting(hour, t = performance.now() / 1000) {
   poolMat.opacity = night * .4;
   puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
+  if (M.packMat) M.packMat.color.setRGB(.33 + night * 1.5, .31 + night * 1.25, .28 + night * .8);
   if (M.canopyGlow) M.canopyGlow.color.setRGB(.75 + night * 1.4, .75 + night * 1.35, .72 + night * 1.2); if (M.priceMat) M.priceMat.emissiveIntensity = night * .8;
   { const k = .55 + night * 2.2; reflMatW.color.setRGB(.6 * k, .62 * k, .64 * k); reflMatY.color.setRGB(.7 * k, .55 * k, .15 * k); }
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
+  if (sceneryG && sceneryG.userData.pylonMat) sceneryG.userData.pylonMat.emissiveIntensity = night * .55;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
   if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;
   if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
@@ -1420,7 +1467,7 @@ function updateOccupancy(force) {
   const slot = Math.floor(S.time / DAY * 24 * 6); if (!force && slot === occT) return; occT = slot;   // (every ten game minutes)
   const h = (S.time / DAY * 24) % 24, home = new Map(), in_ = new Map();
   for (const p of life.people.values()) { home.set(p.home, (home.get(p.home) || 0) + 1); if (p.state === 'in' && p.at === p.home && awake(p, h)) in_.set(p.home, (in_.get(p.home) || 0) + 1); }
-  city.buildings.forEach((b, i) => {
+  (cityG.userData.blist || city.buildings).forEach((b, i) => {
     let v;
     if (b.biz) v = bizOpen(b, h) ? 1 : 0;
     else if (home.get(b.id)) v = (in_.get(b.id) || 0) / home.get(b.id);
@@ -1683,6 +1730,7 @@ function frame(now) {
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
+  if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -1700,7 +1748,7 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },

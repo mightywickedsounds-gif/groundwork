@@ -1011,7 +1011,8 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 }
 
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
-  const g = new THREE.Group(), B = city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();
+  const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
+  g.userData.blist = B;
   const boxesC = [];   // coloured boxes: odds and ends round the buildings and lots
   const T = M.tex;
   // each building's own frame: x axis (cos, sin), front = the side facing its street
@@ -1339,11 +1340,6 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       ...[[-1.15, -2.3], [1.15, -2.3], [-1.15, 2.3], [1.15, 2.3], [-1.15, 0], [1.15, 0]].map(([x, z]) => paint(new THREE.BoxGeometry(.07, 1, .07).translate(x, .5, z), [.6, .62, .64])), paint(new THREE.BoxGeometry(2.36, .06, .06).translate(0, 1, -2.3), [.6, .62, .64]), paint(new THREE.BoxGeometry(2.2, .4, .04).translate(0, 1.3, -2.3), [.12, .3, .62])]));
     const cm = new THREE.InstancedMesh(cg, M.signal, corrals.length); corrals.forEach((q, i) => { dummy.position.set(q[0], .06, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); }); g.add(cm);
   }
-  if (boxesC.length) {   // odds and ends: dock pads, trailers and their cabs, dumpsters, an ice chest and an air pump
-    const xm = new THREE.InstancedMesh(box, M.oddsMat || (M.oddsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .65, metalness: .15 })), boxesC.length);
-    boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
-    dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
-  }
   if (carts.length) {   // shopping carts: a wire basket on a frame and four little wheels
     const kg = M.cartGeo || (M.cartGeo = mergeGeometries([paint(new THREE.BoxGeometry(.85, .45, .5).translate(0, .75, 0), [.7, .72, .74]), paint(new THREE.BoxGeometry(.06, .06, .5).translate(-.5, 1.05, 0), [.75, .12, .1]), paint(new THREE.BoxGeometry(.8, .04, .44).translate(0, .25, 0), [.55, .56, .58]),
       ...[[-.32, -.18], [-.32, .18], [.32, -.18], [.32, .18]].map(([x, z]) => paint(new THREE.CylinderGeometry(.05, .05, .04, 6).rotateX(Math.PI / 2).translate(x, .05, z), [.1, .1, .1]))]));
@@ -1424,6 +1420,63 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       if (rear > 9 && h < .22) { const pw = Math.min(2.2, half - 3), t0 = hf + 2.2, t1 = Math.min(bk - 2, t0 + 6.5), so = (h < .11 ? 1 : -1) * Math.max(0, Math.min(2, half - pw - 3)); if (pw > 1.4 && t1 - t0 > 4) { deck.flat(q(-t0 + 1.2, -pw - 1.2, so), q(-t0 + 1.2, pw + 1.2, so), q(-t1 - 1, pw + 1.2, so), q(-t1 - 1, -pw - 1.2, so), .05); pool.flat(q(-t0, -pw, so), q(-t0, pw, so), q(-t1, pw, so), q(-t1, -pw, so), .065); } }
       else if (rear > 6) deck.flat(q(-hf, -Math.min(hp, 3.5)), q(-hf, Math.min(hp, 3.5)), q(-hf - 3.2, Math.min(hp, 3.5)), q(-hf - 3.2, -Math.min(hp, 3.5)), .05);
     }
+  }
+  // garden apartments: balconies with their clutter, an open stair at one end, carports over the first row of the lot, a fenced pool out back
+  const wallPacks = [];
+  for (const b of B) {
+    if (b.kind !== 'apt' || !b.e) continue;
+    const F = frame(b), hr = k => ((b.tone * 9301 + b.id * 49297 + k * 233) % 1000) / 1000, yawT = Math.atan2(-F.t[1], F.t[0]), floors = Math.max(1, Math.floor(b.h / 3.3 + .2));
+    const P = (n2, t2) => [b.x + F.n[0] * n2 + F.t[0] * t2, b.z + F.n[1] * n2 + F.t[1] * t2];
+    for (const sd of [1, -1]) for (let k = 1; k < floors; k++) for (let u2 = -F.hw + 1.45, j = 0; u2 < F.hw - 1; u2 += 2.9, j++) {
+      if ((j + k) % 2) continue;
+      const y = k * 3.3 + .55, o = sd * (F.hf + .65), c0 = P(o, u2), cr = P(sd * (F.hf + 1.25), u2);
+      boxesC.push([c0[0], y, c0[1], 2.4, .15, 1.3, yawT, .7, .69, .66]);                         // the balcony slab
+      boxesC.push([cr[0], y + .15, cr[1], 2.4, .9, .05, yawT, .16, .16, .17]);                    // its railing
+      const h = hr(100 + k * 31 + j * 7 + (sd > 0 ? 0 : 500));
+      if (h < .4) { const q = P(sd * (F.hf + .55), u2 - .6); boxesC.push([q[0], y + .15, q[1], .5, .45, .5, yawT, .85, .3, .2]); }   // a chair
+      if (h > .3 && h < .7) { const q = P(sd * (F.hf + .5), u2 + .7); boxesC.push([q[0], y + .15, q[1], .35, .55, .35, yawT, .22, .42, .18]); }   // a pot plant
+      if (h > .8) { const q = P(sd * (F.hf + .9), u2); boxesC.push([q[0], y + .15, q[1], 1.5, .7, .1, yawT, .1, .1, .12]); }   // a bike leaning on the rail
+    }
+    // the open stair at one end: landings at each floor, flights of steps between, on steel posts
+    const se = hr(110) < .5 ? 1 : -1, sx = se * (F.hw + 1.5);
+    for (let k = 1; k <= floors - 1; k++) { const q = P(F.hf - 1.6, sx); boxesC.push([q[0], k * 3.3 + .4, q[1], 3, .18, 2.6, yawT, .62, .61, .6]);
+      for (let st = 0; st < 8; st++) { const q2 = P(F.hf - 1.6 - 1.3 + st * 0 , sx), y = (k - 1) * 3.3 + .4 + (st + 1) * 3.3 / 9, q3 = [q2[0] + F.n[0] * (-.2 + st * .32 - 1.2), q2[1] + F.n[1] * (-.2 + st * .32 - 1.2)];
+        boxesC.push([q3[0], y, q3[1], 1.1, .08, .34, yawT, .55, .54, .52]); } }
+    for (const [dn, dt] of [[0, -1.4], [0, 1.4], [-3, -1.4], [-3, 1.4]]) { const q = P(F.hf - .1 + dn, sx + dt); boxesC.push([q[0], 0, q[1], .12, (floors - 1) * 3.3 + 1.4, .12, yawT, .3, .3, .32]); }
+    // carports over the first row of its parking lot
+    const lot = city.lots.find(l => l.bid === b.id && l.k === 'parking');
+    if (lot) { const lay = LAYOUT(lot), W = FR(lot).W, row = lay.rows[0], lr = lot.rot || 0;
+      if (row && row.stalls.length > 2) { const xa = row.stalls[0].x - 1.3, xb = row.stalls[row.stalls.length - 1].x + 1.3, zc = row.z + 2.5, c = W((xa + xb) / 2, zc);
+        boxesC.push([c[0], 2.5, c[1], xb - xa, .14, 5.6, -lr, .42, .4, .38]);
+        for (let x = xa; x <= xb + .01; x += Math.max(3, (xb - xa) / Math.ceil((xb - xa) / 6))) { const pp = W(x, row.flip ? row.z + .3 : row.z + 4.7); boxesC.push([pp[0], 0, pp[1], .14, 2.5, .14, -lr, .3, .3, .32]); } } }
+    // a pool behind, with a concrete deck and an iron fence round it, if there's room
+    const pc = P(-(F.hf + 8), 0), free = !B.some(o => o !== b && Math.hypot(o.x - pc[0], o.z - pc[1]) < Math.hypot(o.w, o.d) / 2 + 8) && !(opt.net && (h2 => h2 && h2.d < halfW(h2.e) + WALK_W + 8)(opt.net.nearestEdge(pc[0], pc[1], 30)));
+    if (free && F.hw > 8) {
+      const R = (n2, t2) => P(-(F.hf + 8) + n2, t2);
+      deck.flat(R(-5, -8), R(-5, 8), R(5, 8), R(5, -8), .05); pool.flat(R(-2.5, -5), R(-2.5, 5), R(2.5, 5), R(2.5, -5), .07);
+      for (const [a2, b2] of [[[-5, -8], [-5, 8]], [[-5, 8], [5, 8]], [[5, 8], [5, -8]], [[5, -8], [-5, -8]]]) { const A2 = R(...a2), B2 = R(...b2), L2 = Math.hypot(B2[0] - A2[0], B2[1] - A2[1]), c = [(A2[0] + B2[0]) / 2, (A2[1] + B2[1]) / 2], yw = Math.atan2(-(B2[1] - A2[1]), B2[0] - A2[0]);
+        boxesC.push([c[0], 1.15, c[1], L2, .05, .05, yw, .08, .08, .09], [c[0], .1, c[1], L2, .05, .05, yw, .08, .08, .09]);
+        for (let f = 0; f <= 1.001; f += 1 / Math.round(L2 / 1.2)) boxesC.push([A2[0] + (B2[0] - A2[0]) * f, 0, A2[1] + (B2[1] - A2[1]) * f, .04, 1.2, .04, yw, .08, .08, .09]); }
+    }
+  }
+  // security lights high on the side and back walls of shops, offices, big stores and flats (they glow at night)
+  for (const b of B) {
+    if (b.kind === 'house' || b.h < 3.5) continue;
+    const F = frame(b), hr = k => ((b.tone * 9301 + b.id * 49297 + k * 233) % 1000) / 1000;
+    for (const [n2, t2, nx, nz] of [[-F.hf - .12, 0, -F.n[0], -F.n[1]], [0, F.hw + .12, F.t[0], F.t[1]], [0, -F.hw - .12, -F.t[0], -F.t[1]]]) {
+      if (hr(120 + Math.round(t2)) < .3) continue;
+      const x = b.x + F.n[0] * n2 + F.t[0] * t2, z = b.z + F.n[1] * n2 + F.t[1] * t2; wallPacks.push([x, Math.min(b.h - .6, 3.6), z, Math.atan2(nx, nz)]);
+    }
+  }
+  g.userData.wallPacks = wallPacks;
+  if (wallPacks.length) {
+    const wm = new THREE.InstancedMesh(M.packGeo || (M.packGeo = new THREE.BoxGeometry(.4, .3, .25).translate(0, 0, .12)), M.packMat || (M.packMat = new THREE.MeshBasicMaterial({ color: 0x555048, toneMapped: false })), wallPacks.length);
+    wallPacks.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); g.add(wm);
+  }
+  if (boxesC.length) {   // odds and ends: dock pads, trailers and their cabs, dumpsters, an ice chest and an air pump
+    const xm = new THREE.InstancedMesh(box, M.oddsMat || (M.oddsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .65, metalness: .15 })), boxesC.length);
+    boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
+    dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
   }
   if (parked.length) {   // in parking lots and on driveways
     const pm = new THREE.InstancedMesh(carGeos.car, M.car, parked.length); pm.castShadow = Q.shadows > 1; pm.receiveShadow = true;

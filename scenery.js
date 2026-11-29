@@ -3,7 +3,7 @@
 // and wildflowers in the open ground. Everything here comes from the street plan and a hash (nothing saved).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { along, halfW, WALK_W } from './net.js';
+import { along, halfW, WALK_W, closestOnPoly } from './net.js';
 import { entries as lotEntries } from './parking.js';
 
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -246,6 +246,44 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: A.t, roughness: .5, emissive: 0xffffff, emissiveMap: A.t, emissiveIntensity: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
     m.userData.signs = true; G.add(m); G.userData.signMat = m.material;
+  }
+  // strip centres: a tall pole sign by the road listing the shops along that stretch, one panel each (lit at night)
+  if (typeof document !== 'undefined') {
+    const shops = B.filter(b => b.biz && b.e && b.kind === 'shop' && Math.hypot(b.x, b.z) >= (city.coreR || 0) && !['police', 'fire', 'hospital', 'gas'].includes(b.biz.t)), used = new Set(), groups = [];
+    for (const b of shops) { if (used.has(b)) continue; const grp = shops.filter(o => !used.has(o) && o.e === b.e && Math.hypot(o.x - b.x, o.z - b.z) < 75); if (grp.length < 2) continue; grp.forEach(o => used.add(o)); groups.push(grp.slice(0, 4)); }
+    if (groups.length) {
+      const names = groups.flatMap(gp => gp.map(o => ({ name: o.biz.name, t: o.biz.t }))).slice(0, 64), A = signAtlas(names), pos = [], uv = [], nor = [], idx = [], posts = [];
+      let ni = 0;
+      for (const gp of groups) {
+        // by the road in front of the first shop, just behind the sidewalk (in the lot's front planting strip)
+        const b = gp[0], cp = closestOnPoly(b.e.pts, b.e.cum, b.x, b.z), q = along(b.e.pts, b.e.cum, Math.min(b.e.len - 4, cp.s + 6)), sd = (b.x - q[0]) * -q[3] + (b.z - q[1]) * q[2] > 0 ? 1 : -1;
+        const fx = -q[3] * sd, fz = q[2] * sd, tx = -fz, tz = fx, o = halfW(b.e) + WALK_W + 1, cx = q[0] + fx * o, cz = q[1] + fz * o;
+        if (B.some(o2 => Math.hypot(o2.x - cx, o2.z - cz) < Math.min(o2.w, o2.d) / 2 + 1.5)) continue;
+        const W2 = 3.2, PH = .8, top = 7.6, n = gp.length, yaw = Math.atan2(tx, tz);
+        posts.push([cx - fx * 1.4, cz - fz * 1.4], [cx + fx * 1.4, cz + fz * 1.4]);
+        const cap = { x: cx, z: cz, tx, tz, y: top + .3 };
+        posts.push(cap);
+        gp.forEach((o, k) => {
+          const i = ni++; if (i >= names.length) return; const y1 = top - k * (PH + .1), y0 = y1 - PH;
+          for (const sg of [1, -1]) {   // both faces
+            // (the faces look up and down the road, at the drivers coming each way)
+            const base = pos.length / 3, ox = tx * .16 * sg, oz = tz * .16 * sg;
+            for (const [a, v] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { pos.push(cx + fx * a * W2 / 2 * sg + ox, v ? y1 : y0, cz + fz * a * W2 / 2 * sg + oz); nor.push(tx * sg, 0, tz * sg); }
+            const u0 = (i % A.cols) / A.cols, u1 = u0 + 1 / A.cols, v1 = 1 - Math.floor(i / A.cols) / A.rows, v0 = v1 - 1 / A.rows;
+            uv.push(u0, v0, u1, v0, u1, v1, u0, v1); idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+          }
+        });
+        cap.y0 = top - n * (PH + .1); void yaw;
+      }
+      if (pos.length) {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+        const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: A.t, roughness: .5, emissive: 0xffffff, emissiveMap: A.t, emissiveIntensity: 0, side: THREE.DoubleSide })); G.add(m); G.userData.pylonMat = m.material;
+        const parts = [];
+        for (const q of posts) if (Array.isArray(q)) parts.push(tint(new THREE.BoxGeometry(.3, 7.9, .3).translate(q[0], 3.95, q[1]), [.55, .53, .5]));
+          else { parts.push(tint(new THREE.BoxGeometry(3.6, .5, .5).rotateY(Math.atan2(q.tz, -q.tx) + Math.PI / 2).translate(q.x, q.y + .1, q.z), [.45, .12, .1])); parts.push(tint(new THREE.BoxGeometry(3.4, q.y - .3 - q.y0 + .1, .26).rotateY(Math.atan2(q.tz, -q.tx) + Math.PI / 2).translate(q.x, (q.y - .3 + q.y0) / 2, q.z), [.18, .18, .2])); }
+        if (parts.length) { const pm = new THREE.Mesh(merge(parts), mat('props', { roughness: .7, metalness: .1 })); pm.castShadow = true; G.add(pm); }
+      }
+    }
   }
   // grass clumps and wildflowers on open ground (not on roads, lots or yards)
   const nT = 0;   // (grass cards looked like cardboard up close: the ground shader does the grass now)
