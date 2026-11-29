@@ -645,3 +645,11 @@ Browser check (play.cjs) after batch 23, on the high setting with the new pictur
 
 Tests after batch 25: life passes; checked in the test browser at night, at golden hour and zoomed far out.
 
+Soak test after batch 25: passed at desktop and phone size.
+
+**Batch 26 (items 91-92): birds and a lake**
+- **91. Birds.** By day, turkey vultures circle slowly high over the countryside on the thermals, wings held in a shallow V; a flock of about forty grackles wheels round town from tree to tree, and at dusk comes down to a power line and sits along it in a row until morning. They stay in when it's pouring.
+- **92. A lake** out in one corner of the countryside (which corner, its size and shape come from the town's number), past the land you can buy and clear of the highway and the ranch road: open water that reflects the sky, with ripples that move faster and grow when it's windy, a pale limestone and gravel shore, tall bald cypresses along the edge, and a wooden dock with a small fishing boat. Fences, power poles, trees, rocks and the rest keep out of the water.
+
+Tests after batch 26: life passes; checked in the test browser.
+

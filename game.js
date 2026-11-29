@@ -442,7 +442,7 @@ function rebuildCity() {
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
-  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
+  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => !countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
@@ -1392,6 +1392,42 @@ function tickSpray(dt) {
   for (let i = 0; i < SP_N; i++) { if (spLife[i] <= 0) { spPos[i * 3 + 1] = -50; continue; } spLife[i] -= dt; spVel[i * 3 + 1] -= 3 * dt; for (let k = 0; k < 3; k++) spPos[i * 3 + k] += spVel[i * 3 + k] * dt; }
   spGeo.attributes.position.needsUpdate = true;
 }
+// ---- birds: turkey vultures circling high over the countryside in the daytime; a flock of grackles wheeling round town that
+// comes down to the power lines at dusk and sits there in a row ----
+const birdGeo = (() => {   // a body and two wings; the wings' tips carry y = 1 so the flap is a scale on y
+  const g = new THREE.BufferGeometry(), P = [0, 0, -.12, .45, 0, 0, 0, 0, .12,   -.1, 0, 0, .1, 1, -1, .2, 0, 0,   -.1, 0, 0, .2, 0, 0, .1, 1, 1];
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); return g;
+})();
+const birdMat = new THREE.MeshBasicMaterial({ color: 0x141210, side: THREE.DoubleSide });
+const VULT = 8, GRACK = 40, birdM = new THREE.InstancedMesh(birdGeo, birdMat, VULT + GRACK); birdM.frustumCulled = false; scene.add(birdM);
+const vultures = Array.from({ length: VULT }, (_, i) => ({ cx: (hsh(i, 1) - .5) * 2400, cz: (hsh(i, 2) - .5) * 2400, r: 40 + hsh(i, 3) * 60, h: 70 + hsh(i, 4) * 80, a: hsh(i, 5) * 6.28, w: .12 + hsh(i, 6) * .08 }));
+const flock = { x: 0, z: 0, tx: 0, tz: 0, t: 0, birds: Array.from({ length: GRACK }, (_, i) => ({ x: 0, y: 20, z: 0, vx: 0, vy: 0, vz: 0, ph: hsh(i, 9) * 6, o: [(hsh(i, 10) - .5) * 14, (hsh(i, 11) - .5) * 5, (hsh(i, 12) - .5) * 14] })) };
+function tickBirds(dt, t) {
+  if (dt <= 0) return;
+  const hour = (S.time / DAY * 24) % 24, day = hour > 7 && hour < 19.5 && WX.rain < .4, roost = hour > 18.6 || hour < 7.2;
+  let n = 0;
+  // vultures: wide slow circles on the thermals, wings held in a shallow V, a little rocking
+  for (const v of vultures) { if (!day) break; v.a += dt * v.w * 4; const x = v.cx + Math.cos(v.a) * v.r, z = v.cz + Math.sin(v.a) * v.r;
+    dummy.position.set(x, v.h + Math.sin(v.a * 2) * 3, z); dummy.rotation.set(Math.sin(t * .7 + v.a) * .15, -v.a - Math.PI / 2, 0); dummy.scale.set(1.8, .35, 1.8); dummy.updateMatrix(); birdM.setMatrixAt(n++, dummy.matrix); }
+  // grackles: the flock moves between spots in town (trees, lot lights); at dusk they settle along a power line
+  const W = sceneryG && sceneryG.userData.wireList; flock.t -= dt;
+  if (flock.t < 0) { flock.t = 15 + Math.random() * 25;
+    if (roost && W && W.length) { const w = W[Math.floor(hsh(Math.floor(S.time / DAY), 3) * W.length)]; flock.tx = w[0]; flock.tz = w[1]; flock.wire = w; }
+    else { const T = city.trees.concat(sceneryG ? sceneryG.userData.trees : []); const q = T[Math.floor(Math.random() * T.length)]; if (q) { flock.tx = q[0]; flock.tz = q[1]; } flock.wire = null; } }
+  flock.x += (flock.tx - flock.x) * Math.min(1, dt * .25); flock.z += (flock.tz - flock.z) * Math.min(1, dt * .25);
+  const there = Math.hypot(flock.tx - flock.x, flock.tz - flock.z) < 3;
+  flock.birds.forEach((b, i) => {
+    let gx, gy, gz;
+    if (there && flock.wire) { const w = flock.wire, f = (i + .5) / GRACK; gx = w[0] + (w[2] - w[0]) * f; gz = w[1] + (w[3] - w[1]) * f; gy = 9.06 - Math.sin(f * Math.PI) * .7 + .08; }   // in a row on the wire
+    else { gx = flock.x + b.o[0] + Math.sin(t * .9 + i) * 4; gy = (there ? 9 : 16) + b.o[1] + Math.sin(t * 1.3 + i * .7) * 2; gz = flock.z + b.o[2] + Math.cos(t * .8 + i * 1.3) * 4; }
+    const k = Math.min(1, dt * 1.6); b.vx += ((gx - b.x) * 2 - b.vx) * k; b.vy += ((gy - b.y) * 2 - b.vy) * k; b.vz += ((gz - b.z) * 2 - b.vz) * k;
+    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; const sp = Math.hypot(b.vx, b.vz), perched = sp < .4 && there && flock.wire;
+    b.ph += dt * (perched ? 0 : 18);
+    dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, perched ? Math.atan2(-(flock.wire[3] - flock.wire[1]), flock.wire[2] - flock.wire[0]) + Math.PI / 2 : Math.atan2(-b.vz, b.vx), 0);
+    dummy.scale.set(.3, perched ? -.1 : Math.sin(b.ph) * .32, .3); dummy.updateMatrix(); birdM.setMatrixAt(n++, dummy.matrix);
+  });
+  dummy.scale.set(1, 1, 1); birdM.count = cam.dist < 900 ? n : 0; birdM.instanceMatrix.needsUpdate = true;
+}
 // ---- skid marks: dark tyre marks laid down when a car brakes hard (or swerves), fading over a few game hours ----
 const SKID_N = 1500, skidMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const skidM = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, .22).rotateX(-Math.PI / 2), skidMat, SKID_N); skidM.count = 0; skidM.frustumCulled = false; scene.add(skidM);
@@ -2111,10 +2147,10 @@ function frame(now) {
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
-  if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
+  if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15), WX.wind, now / 1000);
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
-  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); jointThumps();
+  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -2133,7 +2169,7 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },

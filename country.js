@@ -92,8 +92,13 @@ export function landKit(net, city) {
     return false;
   };
   const town = (x, z) => city.inCity(x, z);
-  const open = (x, z, pad = 4) => !town(x, z) && roadD(x, z) > pad && !built(x, z, pad);
-  return { road, roadD, built, town, open };
+  // the lake: in one corner of the map, past the land you can buy and clear of the highway and the ranch road (from the seed)
+  const sd = city.seed | 0, qx = hash(sd, 951) < .5 ? -1 : 1, qz = hash(sd, 952) < .5 ? -1 : 1;
+  const lake = { x: qx * (1240 + hash(sd, 953) * 160), z: qz * (1200 + hash(sd, 954) * 200), R: 95 + hash(sd, 955) * 35, seed: sd };
+  lake.r = a => lake.R * (.78 + vnoise(Math.cos(a) * 1.6 + 3, Math.sin(a) * 1.6 + sd % 17) * .45);   // the shoreline: its radius at angle a
+  const inLake = (x, z, pad = 0) => { const dx = x - lake.x, dz = z - lake.z, d = Math.hypot(dx, dz); return d < lake.R * 1.25 + pad && d < lake.r(Math.atan2(dz, dx)) + pad; };
+  const open = (x, z, pad = 4) => !town(x, z) && roadD(x, z) > pad && !built(x, z, pad) && !inLake(x, z, pad + 6);
+  return { road, roadD, built, town, open, lake, inLake };
 }
 
 // ---------- geometry ----------
@@ -369,7 +374,7 @@ export function buildCountry(net, city, Q, opt = {}) {
         if (Math.abs((b[0] - a[0]) / L * q[4] + (b[1] - a[1]) / L * q[5]) < .6 && q[3] && (q[3].nl || 1) === 1 && !q[3].tl) cattleGuard(q);
         flush(); continue;
       }   // the fence line meets a road: a cattle guard where it crosses
-      if (K.town(x, z) || K.built(x, z, 1) || d < 2.5 || Math.max(Math.abs(x), Math.abs(z)) > EDGE) { flush(); continue; }
+      if (K.town(x, z) || K.built(x, z, 1) || d < 2.5 || Math.max(Math.abs(x), Math.abs(z)) > EDGE || K.inLake(x, z, 4)) { flush(); continue; }
       // now and then a tube steel gate into the pasture (the fence leaves a gap for it)
       if (side && run.length > 6 && gateS < 0 && hash(id, k, 77) < .012 && k + 2 < P.length) {
         const nx = P[k + 1][0] - x, nz = P[k + 1][1] - z, L = Math.hypot(nx, nz) || 1; run.push([x, z]); flush();
@@ -639,7 +644,7 @@ export function buildCountry(net, city, Q, opt = {}) {
     let last = null;
     for (let k = 0; k < P.length; k++) {
       let [x, z] = P[k]; const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]) + Math.PI / 2;
-      if (K.roadD(x, z) < 8 || K.town(x, z) || K.built(x, z, 6)) { last = null; continue; }   // never in the road or in town (the line just skips a pole)
+      if (K.roadD(x, z) < 8 || K.town(x, z) || K.built(x, z, 6) || K.inLake(x, z, 6)) { last = null; continue; }   // never in the road or in town (the line just skips a pole)
       const y = groundY(x, z), cy = Math.cos(yaw), sy = Math.sin(yaw);
       hf.push([x, y, z, yaw, 1]);
       if (last) {
@@ -717,8 +722,44 @@ export function buildCountry(net, city, Q, opt = {}) {
     const m = new THREE.InstancedMesh(geo('delGlow', () => new THREE.BoxGeometry(.08, .18, .02).translate(0, 1, .04)), GEO.delGlowMat, delGlow.length), d = new THREE.Object3D();
     delGlow.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(0, q[3] - Math.PI / 2, 0); d.updateMatrix(); m.setMatrixAt(i, d.matrix); }); G.add(m); }
   G.userData.glow = n => { if (GEO.delGlowMat) GEO.delGlowMat.color.setRGB(.35 + n * 1.6, .26 + n * 1.1, .08 + n * .3); };
+  // ---- the lake: open water that ripples and reflects the sky, a pale limestone and gravel shore, bald cypresses along
+  // the water, a wooden dock with a fishing boat ----
+  { const L = K.lake, sd = L.seed, N = 64, wp = [L.x, .07, L.z], wi = [], sh = { p: [], c: [], uv: [], i: [] }, cyp = [];
+    for (let k = 0; k <= N; k++) { const a = k / N * 6.2832, r = L.r(a); wp.push(L.x + Math.cos(a) * r, .07, L.z + Math.sin(a) * r); }
+    for (let k = 0; k < N; k++) wi.push(0, k + 2, k + 1);
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3)); wg.setIndex(wi);
+    wg.setAttribute('normal', new THREE.Float32BufferAttribute(wp.map((v, k) => k % 3 === 1 ? 1 : 0), 3));
+    wg.setAttribute('uv', new THREE.Float32BufferAttribute(wp.flatMap((v, k) => k % 3 === 0 ? [v / 7.3] : k % 3 === 2 ? [v / 6.1] : []), 2));
+    if (!GEO.lakeMat) {
+      GEO.lakeMat = new THREE.MeshStandardMaterial({ color: 0x1d3f3c, roughness: .12, metalness: .15, envMapIntensity: .9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+      if (typeof document !== 'undefined') {   // a ripple normal map, scrolled by the wind (see tick)
+        const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const x = cv.getContext('2d'), img = x.createImageData(S, S);
+        const H = (u, v) => Math.sin(u * 6.2832 * 3 + Math.sin(v * 6.2832 * 2) * 1.3) * .5 + Math.sin(v * 6.2832 * 5 + u * 6.2832 * 2) * .3 + Math.sin((u + v) * 6.2832 * 7) * .2;
+        for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const u = i / S, v = j / S, e = 1 / S, dx = (H(u + e, v) - H(u - e, v)) * 1.2, dy = (H(u, v + e) - H(u, v - e)) * 1.2, o = (j * S + i) * 4;
+          img.data[o] = 128 + dx * 60; img.data[o + 1] = 128 + dy * 60; img.data[o + 2] = 255; img.data[o + 3] = 255; }
+        x.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; GEO.lakeMat.normalMap = t; GEO.lakeMat.normalScale = new THREE.Vector2(.35, .35);
+      }
+    }
+    const wm = new THREE.Mesh(wg, GEO.lakeMat); wm.receiveShadow = true; G.add(wm);
+    // the shore: wet dark edge, pale limestone and gravel, fading into the grass
+    let prev = null;
+    for (let k = 0; k <= N; k++) { const a = k / N * 6.2832, r = L.r(a), row = [];
+      for (const [o, c] of [[-2, [.3, .3, .26, 1]], [1, [.62, .6, .54, 1]], [5 + vnoise(a * 4, 3) * 4, [.72, .7, .64, .9]], [12, [.6, .58, .45, 0]]]) { const px = L.x + Math.cos(a) * (r + o), pz = L.z + Math.sin(a) * (r + o); row.push(sh.p.length / 3); sh.p.push(px, .05, pz); sh.c.push(...lin(c[0], c[1], c[2]), c[3]); sh.uv.push(px / 10, pz / 10); }
+      if (prev) for (let m = 0; m < 3; m++) sh.i.push(prev[m], row[m + 1], row[m], prev[m], prev[m + 1], row[m + 1]); prev = row;
+      if (k % 3 === 0 && hash(k, sd, 961) < .7) { const o = 2 + hash(k, sd, 962) * 6; cyp.push([L.x + Math.cos(a) * (r + o), L.z + Math.sin(a) * (r + o)]); }
+    }
+    const sm = ribbonMesh(sh, groundMat('shore', opt.tex && opt.tex.dry, .3)); if (sm) G.add(sm);
+    // bald cypresses: tall, narrow, feathery cones standing at the water's edge, their knees in the shallows
+    inst(G, geo('cypress', () => merge([tint(new THREE.CylinderGeometry(.25, .7, 4, 7).translate(0, 2, 0), lin(.4, .3, .22)), tint(new THREE.ConeGeometry(2.8, 13, 9).translate(0, 10, 0), lin(.24, .3, .17), .3, 3), tint(new THREE.ConeGeometry(2.2, 7, 8).translate(.6, 7, .4), lin(.26, .3, .16), .3, 5)])),
+      cyp.map(([x, z], k) => [x, 0, z, k * 1.3, .8 + hash(k, sd, 963) * .5]), Q.shadows > 0);
+    // a wooden dock out into the water and a small boat tied up beside it
+    { const a = hash(sd, 964) * 6.2832, r = L.r(a), dx = -Math.cos(a), dz = -Math.sin(a), bx = L.x + Math.cos(a) * (r + 3), bz = L.z + Math.sin(a) * (r + 3), yaw = Math.atan2(-dz, dx);
+      inst(G, geo('dock', () => merge([tint(new THREE.BoxGeometry(14, .15, 2.2).translate(7, .55, 0), lin(.5, .4, .3)), ...[0, 3.5, 7, 10.5, 14].flatMap(x => [-1, 1].map(s2 => tint(new THREE.CylinderGeometry(.1, .1, 1.2, 5).translate(x, .1, s2), lin(.35, .28, .2))))])), [[bx, 0, bz, yaw, 1]], Q.shadows > 0);
+      inst(G, geo('boat', () => merge([tint(new THREE.BoxGeometry(4, .5, 1.5).translate(0, .25, 0), lin(.85, .85, .82)), tint(new THREE.BoxGeometry(3.4, .1, 1.2).translate(0, .52, 0), lin(.2, .45, .3)), tint(new THREE.BoxGeometry(.3, .5, .4).translate(-1.9, .55, 0), lin(.1, .1, .1))])), [[bx + dx * 9 - dz * 2, .02, bz + dz * 9 + dx * 2, yaw + .2, 1]], false); }
+    G.userData.lake = L; G.userData.inLake = K.inLake;
+  }
   G.userData.vacant = seen;   // (for the footpaths: where the empty lots are)
   G.userData.animals = beasts.length; G.userData.info = { hf: hf.slice(20, 23).map(t => [t[0] | 0, t[2] | 0]), corr: CORR.map(c => c[Math.min(c.length - 1, 12)].map(v => v | 0)), ponds: towers.map(t => [t[0] | 0, t[2] | 0]), vacant: seen.slice(0, 4).map(v => [v[0] | 0, v[1] | 0]), creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
-  G.userData.tick = dt => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); };
+  G.userData.tick = (dt, wind = .3, t = 0) => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); if (GEO.lakeMat && GEO.lakeMat.normalMap) { const o = GEO.lakeMat.normalMap.offset; o.x = (o.x + dt * (.004 + wind * .02)) % 1; o.y = (o.y + dt * (.002 + wind * .008)) % 1; GEO.lakeMat.normalScale.setScalar(.08 + wind * .22); } };
   return G;
 }

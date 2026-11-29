@@ -222,7 +222,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const pos = [];
     for (const [x0, z0, x1, z1] of wires) { let px = x0, pz = z0, py = 9.06; for (let i = 1; i <= 6; i++) { const t = i / 6, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, y = 9.06 - Math.sin(t * Math.PI) * .7; pos.push(px, py, pz, x, y, z); px = x; py = y; pz = z; } }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const wl = new THREE.LineSegments(g, MAT.wire || (MAT.wire = new THREE.LineBasicMaterial({ color: 0x4a4a48 }))); G.add(wl); G.userData.wires = wl;   // (hidden from far away: a hairline at any distance)
+    const wl = new THREE.LineSegments(g, MAT.wire || (MAT.wire = new THREE.LineBasicMaterial({ color: 0x4a4a48 }))); G.add(wl); G.userData.wires = wl; G.userData.wireList = wires;   // (hidden from far away: a hairline at any distance)
   }
   // shop signs
   const sl = B.filter(b => b.biz && b.e).slice(0, 256);
