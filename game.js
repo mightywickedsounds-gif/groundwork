@@ -32,13 +32,13 @@ let Q = QS[qName] || QS.high;
 // ---------------- renderer + scene ----------------
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, Q.pr));
+renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? Math.min(1.5, Q.pr) : Q.pr));   // (phones start a little lower; govern() moves it with the frame rate)
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = Q.shadows > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-const FOG_DAY = new THREE.Color(0xb9c3c9);
+const FOG_DAY = new THREE.Color(0xb9c3c9), MIST_C = new THREE.Color(), MIST_N = new THREE.Color(.12, .14, .2);
 scene.fog = new THREE.Fog(FOG_DAY.clone(), 900, 4200);
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 2, 9000);
 const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x5b5a4a, .55); scene.add(hemi);
@@ -253,7 +253,7 @@ function placeCamera() {
     cam.pitch += .03;
   }
   camera.lookAt(cam.x, 0, cam.z);
-  scene.fog.near = 500 + cam.dist * .8; scene.fog.far = 2600 + cam.dist * 2.4;
+  scene.fog.near = 700 + cam.dist * .9; scene.fog.far = 3000 + cam.dist * 2.4;
   // depth precision: the near limit follows the camera's height, so far out the roads never flicker with the grass under them
   const near = clamp((camera.position.y - Math.max(0, hillH(camera.position.x, camera.position.z))) * .35, 1, 90);
   if (Math.abs(camera.near - near) > .05) { camera.near = near; camera.updateProjectionMatrix(); if (csm) csm.updateFrustums(); }
@@ -289,6 +289,30 @@ function groundAt(cx, cy) {
 // ---------------- rebuild what's drawn ----------------
 let seenNet = -1, seenCity = -1;
 const dummy = new THREE.Object3D(), col = new THREE.Color();
+// Big instanced batches spread over the whole map (the woods, cactus, rocks, fence posts, flowers) are split into map
+// tiles, so each tile is skipped when it's off screen, and the small things are left out once they're far from where
+// the camera looks (a few pixels each). The tiles hang under the original mesh, so hiding it still hides them all.
+const TILE = 350, _tc = new THREE.Color();
+function tileUp(G, pick, small) {
+  const list = [], lod = G.userData.lodTiles = [];
+  G.traverse(o => { if (o.isInstancedMesh && o.count >= 40 && o.instanceMatrix.usage !== THREE.DynamicDrawUsage && pick(o)) list.push(o); });
+  for (const m of list) {
+    const cells = new Map(), e = m.instanceMatrix.array, ic = m.instanceColor, sm = small(m);
+    for (let i = 0; i < m.count; i++) { const k = Math.floor(e[i * 16 + 12] / TILE) + ',' + Math.floor(e[i * 16 + 14] / TILE); let c = cells.get(k); if (!c) cells.set(k, c = []); c.push(i); }
+    if (cells.size < 2 && !sm) continue;
+    for (const idx of cells.values()) {
+      const t = new THREE.InstancedMesh(m.geometry, m.material, idx.length);
+      idx.forEach((i, j) => { t.instanceMatrix.array.set(e.subarray(i * 16, i * 16 + 16), j * 16); if (ic) t.setColorAt(j, _tc.fromArray(ic.array, i * 3)); });
+      t.castShadow = m.castShadow; t.receiveShadow = m.receiveShadow; t.customDepthMaterial = m.customDepthMaterial; t.renderOrder = m.renderOrder;
+      t.computeBoundingSphere(); m.add(t); if (sm) lod.push(t);
+    }
+    m.count = 0;
+  }
+}
+function tileLOD() {   // small things: only the tiles near where the camera looks
+  const R = 220 + cam.dist * 1.2;
+  if (countryG && countryG.userData.lodTiles) for (const t of countryG.userData.lodTiles) { const c = t.boundingSphere.center; t.visible = Math.hypot(c.x - cam.x, c.z - cam.z) - t.boundingSphere.radius < R; }
+}
 function disposeGroup(g) { if (!g) return; scene.remove(g); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
 let ageDay = 0, youngRoads = false, reflM = [];
@@ -346,7 +370,7 @@ function rebuildRoads() {
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges });
   buildWork(); buildPuddles(); buildSchoolZone();
   if (railG) { disposeGroup(railG.group); railG = null; }
-  if (railP) { railG = buildRail(net, railP, Q, railSt); scene.add(railG.group); }
+  if (railP) { railG = buildRail(net, railP, Q, railSt, undefined, ruralE); scene.add(railG.group); }
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
   // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
   for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
@@ -447,12 +471,14 @@ function rebuildCity() {
   if (sceneryG && sceneryG.userData.pylonMat) { sceneryG.userData.pylonMat.map.dispose(); sceneryG.userData.pylonMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q, M); scene.add(sceneryG);
   disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat, rail: railP }); scene.add(countryG);
+  tileUp(countryG, m => m.userData.still, m => countryG.userData.small && countryG.userData.small.includes(m));
   townMask(city, maskData); maskTex.needsUpdate = true;
   // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
   disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
+  { const own = new Set((cityG.userData.treeLOD || []).map(t => t.m)); tileUp(cityG, m => (m.material === M.leaf || m.material === M.trunk) && !own.has(m), () => false); }
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
@@ -1657,10 +1683,9 @@ function lighting(hour, t = performance.now() / 1000) {
   if (POST) { POST.grade.uniforms.uWarm.value = (1 - night) * Math.max(0, 1 - Math.max(0, e0) * 3.2) * (1 - cover * .6); POST.grade.uniforms.uNight.value = night; POST.bloom.strength = .3 + .35 * night; }
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4; warmPoolMat.opacity = night * .45; tickLampLights(night);
-  // mist: thicker fog close in, and the low mist sheets
-  mistNow = Math.min(1, mistAt(hour)); mistMat.uniforms.uA.value = mistNow * .24; mistMat.uniforms.uT.value = t; for (const m of mist) m.visible = mistNow > .03;
-  mistMat.uniforms.uC.value.setRGB(.82, .85, .88).lerp(new THREE.Color(.12, .14, .2), night);
-  { const fn = 500 + cam.dist * .8, ff = 2600 + cam.dist * 2.4, k = Math.max(mistNow * .75, WX.rain * .6); scene.fog.near = fn * (1 - .75 * k); scene.fog.far = ff * (1 - .6 * k); scene.fog.color.lerp(mistMat.uniforms.uC.value, mistNow * .5); }
+  // haze: the fog closes in a little on misty mornings and in the rain
+  mistNow = Math.min(1, mistAt(hour)); MIST_C.setRGB(.8, .83, .86).lerp(MIST_N, night);
+  { const fn = 700 + cam.dist * .9, ff = 3000 + cam.dist * 2.4, k = Math.max(mistNow * .3, WX.rain * .5); scene.fog.near = fn * (1 - .6 * k); scene.fog.far = ff * (1 - .5 * k); scene.fog.color.lerp(MIST_C, mistNow * .2); }
   // wet streets: darker and glossy, the sidewalks darker too
   { const w = WX.wet; if (M.asphalt) { M.asphalt.roughness = .9 - .5 * w; M.asphalt.color.setHex(0x9a9a9a).multiplyScalar(1 - .28 * w); }
     if (M.walk) { M.walk.roughness = .93 - .35 * w; M.walk.color.setHex(0xd6d3cc).multiplyScalar(1 - .22 * w); } if (M.lot) { M.lot.roughness = .9 - .45 * w; M.lot.color.setHex(0xa6a4a0).multiplyScalar(1 - .25 * w); } }
@@ -1678,7 +1703,8 @@ function lighting(hour, t = performance.now() / 1000) {
   // level of detail: far out, simpler tree crowns, and the small things (hydrants, benches, litter, rocks, cactus, posts) left out
   { const far = cam.dist > 520, vfar = cam.dist > 700;
     if (cityG && cityG.userData.treeLOD) for (const t of cityG.userData.treeLOD) { const want = far ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; }
-    for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar; }
+    for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar;
+    if (!vfar) tileLOD(); }
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
@@ -1907,14 +1933,8 @@ function tickRain(dt) {
   }
   rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .18 + .25 * WX.rain;
 }
-// ---- morning mist: on still mornings (and after rain) a low mist lies over the land, burning off by mid morning ----
-const mistMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uA: { value: 0 }, uT: { value: 0 }, uC: { value: new THREE.Color(.82, .85, .88) } },
-  vertexShader: 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-  fragmentShader: `uniform float uA; uniform float uT; uniform vec3 uC; varying vec3 vW;
-    float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-    void main() { vec2 p = vW.xz / 90. + vec2(uT * .004, uT * .002); float m = n(p) * .6 + n(p * 2.7 + 5.) * .3 + n(p * 7.1) * .1; float a = smoothstep(.35, .8, m) * uA; if (a < .01) discard; gl_FragColor = vec4(uC, a); }` });
-const mist = []; for (const y of [1.6, 3.8, 6.5]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2).translate(0, y, 0), mistMat); m.renderOrder = 8; m.frustumCulled = false; m.visible = false; scene.add(m); mist.push(m); }
+// ---- morning haze: on still mornings (and after rain) the distance closes in a little until mid morning (the fog only:
+// the old drifting mist sheets looked like white blotches and cost a lot to draw) ----
 let mistNow = 0;
 function mistAt(hour) {
   const day = Math.floor((S ? S.time : 0) / DAY), v = Math.sin(day * 78.233 + ((S && S.seed) || 0) * .17) * 43758.5453, still = v - Math.floor(v) < .4;
@@ -2110,9 +2130,22 @@ setInterval(() => { if (!titleUp) save(); }, 10000);
 }
 
 let last = performance.now(), hudT = 0;
+// resolution follows the frame rate: when the device can't keep up (an older phone, a big town) the picture is drawn at a
+// lower resolution, and back up when there's room (checked every 2 s; after stepping down it waits 20 s to step up)
+let ftAvg = 16, ftLast = 0, govT = 0, govHold = 0;
+function govern(now) {
+  const ms = now - ftLast; ftLast = now; if (ms <= 0 || ms > 250 || document.hidden) return;   // (a stall or a hidden tab says nothing)
+  ftAvg += (ms - ftAvg) * .06; if (now - govT < 2000) return; govT = now;
+  const pr = renderer.getPixelRatio(), max = Math.min(devicePixelRatio, Q.pr), min = Math.min(1, max);
+  let want = pr;
+  if (ftAvg > 30 && pr > min) { want = Math.max(min, pr - .25); govHold = now + 20000; }
+  else if (ftAvg < 19 && pr < max && now > govHold) want = Math.min(max, pr + .25);
+  if (want !== pr) { renderer.setPixelRatio(want); renderer.setSize(innerWidth, innerHeight); if (POST) POST.resize(); }
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(.1, (now - last) / 1000); last = now;
+  govern(now);
   if (titleUp) titleCam(rdt); else { keyMove(rdt); camTick(rdt); }
   if (net.ver !== seenNet) rebuildRoads();
   if (city.ver !== seenCity) rebuildCity();
