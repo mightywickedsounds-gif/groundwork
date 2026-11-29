@@ -571,3 +571,13 @@ Soak test after batch 16: passed at desktop and phone size.
 
 Tests after batch 17: life passes.
 
+Soak test after batch 17: passed at desktop and phone size.
+
+**Batch 18 (items 62-65): the finishing touches on houses**
+- **62. Small things.** Every house has an air-conditioning unit on one side, white downspouts at the corners and a green hose reel by the front; about one in five has a basketball hoop at the end of the driveway, and now and then a kid's bike lies on the lawn.
+- **63. Dogs.** About a third of the houses with a fenced back yard have a dog (five coat colours, different sizes). It pads about the yard, lies down for a while, and when someone walks past close by it runs to that side of the fence and barks (you hear it when zoomed in, with the sound on). Wooden privacy fences were already round the back yards.
+- **64. Sprinklers.** On watering days (each house waters about one day in three) the lawn sprinkler comes on in the early morning (5:30 to 7:30, not when the ground is already wet from rain): a fan of water swinging to and fro over the front lawn.
+- **65. House lights** already go on and off with the family (batch 12) and porch lights come on at dusk (batch 16); now some living rooms have the TV on at night, a cool flickering blue glow in the window.
+
+Tests after batch 18: life passes.
+

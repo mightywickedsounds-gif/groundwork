@@ -422,7 +422,7 @@ function rebuildCity() {
   if (porchM) { scene.remove(porchM); porchM.dispose(); porchM = null; }
   const PL = cityG.userData.porchLights || [];
   if (PL.length) { porchM = new THREE.InstancedMesh(porchGeo, porchMat, PL.length); PL.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); porchM.setMatrixAt(i, dummy.matrix); porchM.setColorAt(i, col.setRGB(.2, .18, .15)); }); scene.add(porchM); porchM.userData.list = PL; }
-  scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true); garageOpen.clear(); binKey = ''; holKey = '';
+  scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true); garageOpen.clear(); binKey = ''; holKey = ''; buildDogs();
   buildLamps();
   const b = city.bounds(); camBox = { x0: b.x0 - 250, x1: b.x1 + 250, z0: b.z0 - 250, z1: b.z1 + 250 };
 }
@@ -1552,6 +1552,52 @@ function tickGarages(dt) {
   if (moved) dm.instanceMatrix.needsUpdate = true;
   dummy.scale.set(1, 1, 1);
 }
+// ---- the family dog: about a third of the houses with a fenced back yard have one; it pads about, lies in the shade,
+// and runs to the fence to bark at anyone walking past (the bark comes with the sounds) ----
+let dogM = null, dogs = [];
+function buildDogs() {
+  if (dogM) { scene.remove(dogM); dogM.dispose(); dogM = null; } dogs = [];
+  const Y = (cityG && cityG.userData.yards) || [];
+  for (const y of Y) if (hsh(y.bid, 61) < .33 && y.hw > 2 && y.hd > 2) dogs.push({ y, x: y.x, z: y.z, tx: y.x, tz: y.z, yaw: 0, t: hsh(y.bid, 62) * 10, mode: 0, s: .75 + hsh(y.bid, 63) * .55, c: DOGS[Math.floor(hsh(y.bid, 64) * DOGS.length)], ph: 0, bark: 0 });
+  if (!dogs.length) return;
+  dogM = new THREE.InstancedMesh(EXTRA.dog, extraMat, dogs.length); dogM.castShadow = Q.shadows > 1; dogs.forEach((d, i) => dogM.setColorAt(i, col.setRGB(...d.c, THREE.SRGBColorSpace))); scene.add(dogM);
+}
+function tickDogs(dt) {
+  if (!dogM || cam.dist > 500) return;
+  const inY = (d, x, z) => { const dx = x - d.y.x, dz = z - d.y.z, a = dx * d.y.fx + dz * d.y.fz, b = -dx * d.y.fz + dz * d.y.fx; return Math.abs(a) < d.y.hd && Math.abs(b) < d.y.hw; };
+  dogs.forEach((d, i) => {
+    d.t -= dt; d.bark = Math.max(0, d.bark - dt);
+    if (d.t < 0) {   // a new idea: somewhere else in the yard, or a lie-down
+      const a = Math.random() * 2 - 1, b = Math.random() * 2 - 1, x = d.y.x + d.y.fx * a * d.y.hd - d.y.fz * b * d.y.hw, z = d.y.z + d.y.fz * a * d.y.hd + d.y.fx * b * d.y.hw;
+      d.tx = x; d.tz = z; d.mode = Math.random() < .3 ? 2 : 1; d.t = 4 + Math.random() * 12;
+      // someone walking past close by: run to that side of the fence and bark
+      for (const w of life.walkers) { const q = w._q; if (q && Math.abs(q[0] - d.x) < 25 && Math.abs(q[1] - d.z) < 25) { let px = q[0], pz = q[1]; for (let k = 0; k < 8 && !inY(d, px, pz); k++) { px = (px + d.x) / 2; pz = (pz + d.z) / 2; } if (inY(d, px, pz)) { d.tx = px; d.tz = pz; d.mode = 3; d.t = 5; d.bark = 4; if (sound.bark) sound.bark(d.x, d.z); } break; } }
+    }
+    const dx = d.tx - d.x, dz = d.tz - d.z, L = Math.hypot(dx, dz), v = d.mode === 3 ? 4.5 : 1.3;
+    if (d.mode !== 2 && L > .2) { d.yaw = Math.atan2(-dz, dx); const st = Math.min(L, v * dt); d.x += dx / L * st; d.z += dz / L * st; d.ph += dt * v * 6; }
+    dummy.position.set(d.x, .03 + (d.mode !== 2 && L > .2 ? Math.abs(Math.sin(d.ph)) * .04 : 0), d.z); dummy.rotation.set(0, d.yaw, d.bark > 0 ? Math.sin(performance.now() / 90) * .06 : 0);
+    dummy.scale.set(d.s, d.mode === 2 && L <= .2 ? d.s * .55 : d.s, d.s); dummy.updateMatrix(); dogM.setMatrixAt(i, dummy.matrix);
+  });
+  dummy.scale.set(1, 1, 1); dogM.instanceMatrix.needsUpdate = true;
+}
+// ---- lawn sprinklers in the early morning on watering days: a fan of water drops over the front lawn ----
+const SPR_N = 1600, sprPos = new Float32Array(SPR_N * 3), sprVel = new Float32Array(SPR_N * 3), sprLife = new Float32Array(SPR_N);
+const sprGeo = new THREE.BufferGeometry(); sprGeo.setAttribute('position', new THREE.BufferAttribute(sprPos, 3));
+const sprays = new THREE.Points(sprGeo, new THREE.PointsMaterial({ size: .16, color: 0xe8f1f8, transparent: true, opacity: .85, depthWrite: false })); sprays.frustumCulled = false; scene.add(sprays);
+let sprI = 0;
+function tickSprinklers(dt) {
+  const L = cityG && cityG.userData.lawns; if (!L || dt <= 0) { sprays.visible = false; return; }
+  const h = (S.time / DAY * 24) % 24, day = Math.floor(S.time / DAY), on = h > 5.5 && h < 7.6 && !WX.wet && cam.dist < 220;
+  sprays.visible = on || sprLife.some(v => v > 0);
+  if (on) for (const l of L) {
+    if (hsh(l.bid, day % 3 + 70) > .3 || Math.abs(l.x - cam.x) > cam.dist * 1.4 || Math.abs(l.z - cam.z) > cam.dist * 1.4) continue;
+    const a = Math.sin(performance.now() / 1000 * .9 + l.bid) * 1.2;   // the head swings to and fro
+    for (let k = 0; k < 5; k++) { const i = sprI++ % SPR_N, sp = l.r * (.55 + Math.random() * .45) * 1.6, aa = a + (Math.random() - .5) * .4;
+      sprPos.set([l.x, .35, l.z], i * 3); sprVel.set([Math.cos(aa) * sp, 4 + Math.random() * .8, Math.sin(aa) * sp], i * 3); sprLife[i] = 1; }
+  }
+  for (let i = 0; i < SPR_N; i++) { if (sprLife[i] <= 0) { sprPos[i * 3 + 1] = -50; continue; } sprVel[i * 3 + 1] -= 9.8 * dt; for (let k = 0; k < 3; k++) sprPos[i * 3 + k] += sprVel[i * 3 + k] * dt; if (sprPos[i * 3 + 1] < .05) sprLife[i] = 0; }
+  sprGeo.attributes.position.needsUpdate = true;
+}
 // ---- trash day: each street has its day; the bins go out to the curb the evening before and come back in the evening after ----
 let binM = null, binKey = '';
 const binGeo = (() => { const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
@@ -1744,6 +1790,12 @@ const sound = (() => {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
     o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + 3.7);
   }
+  // a dog barking: two or three short gruff yaps
+  function bark(x, z) {
+    if (!ctx || !on) return; const v = Math.min(1, 120 / (cam.dist + Math.hypot(x - cam.x, z - cam.z))) * .09; if (v < .01) return; const t = ctx.currentTime, n = 2 + (Math.random() * 2 | 0), f0 = 260 + Math.random() * 240;
+    for (let k = 0; k < n; k++) { const t0 = t + k * (.18 + Math.random() * .08), o = ctx.createOscillator(), g = ctx.createGain(), bp = ctx.createBiquadFilter(); o.type = 'sawtooth'; bp.type = 'bandpass'; bp.frequency.value = f0 * 2.2; bp.Q.value = 2;
+      o.frequency.setValueAtTime(f0 * 1.3, t0); o.frequency.exponentialRampToValueAtTime(f0 * .7, t0 + .12); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + .01); g.gain.exponentialRampToValueAtTime(.0001, t0 + .14); o.connect(bp).connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + .16); }
+  }
   // a bridge joint: a low double thump (a heavier one for trucks and buses)
   function thump(v, heavy) {
     if (!ctx || !on || v < .05) return; const t = ctx.currentTime;
@@ -1752,7 +1804,7 @@ const sound = (() => {
   }
   function honk(x, z) { if (!ctx || !on) return; const d = Math.hypot(x - cam.x, z - cam.z), v = Math.min(1, 160 / (cam.dist + d)); if (v > .25) horn(v * 1.4); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); return on; }
-  return { start, tick, magic, coin, siren, honk, thump, toggle, get on() { return on; } };
+  return { start, tick, magic, coin, siren, honk, thump, bark, toggle, get on() { return on; } };
 })();
 
 // ---------------- menus ----------------
@@ -1841,7 +1893,7 @@ function frame(now) {
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
-  tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday();
+  tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
   updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -1859,7 +1911,7 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get binM() { return binM; }, garageOpen, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
