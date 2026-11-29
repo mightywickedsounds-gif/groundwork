@@ -106,7 +106,10 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
       this.musicT -= dt; if (this.musicT < 0) { this.musicT = .45; if (W.downtown > .3 && near > .3 && (W.dow === 4 || W.dow === 5) && (W.hour > 20 || W.hour < 1)) this.music(W.downtown * near); }
       // 97. rain: a hiss on everything plus a low roar in a downpour
       this.rainBed.g.gain.setTargetAtTime(W.rain * .05 * (.6 + .4 * near), t, 1); this.rainLow.g.gain.setTargetAtTime(W.rain * W.rain * .06, t, 1);
+      this.rainBed.f.frequency.setTargetAtTime(1400 + near * W.roofs * 1800, t, 1);   // (close among the houses: the patter on roofs and cars)
+      this.dripT = (this.dripT || 0) - dt; if (this.dripT < 0) { this.dripT = .05 + Math.random() * .15; if (W.rain > .3 && near > .4 && W.roofs > .2) this.drip(near * W.roofs * W.rain); }
     },
+    drip(v) { const t = now(), o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(1800 + Math.random() * 2400, t); o.frequency.exponentialRampToValueAtTime(600, t + .03); env(g, t, .012 * v, .001, .03); o.connect(g); out(g, 'ambience', Math.random() * 1.6 - .8); o.start(t); o.stop(t + .05); },
     cricket(v) {
       const t = now(), f = 4100 + Math.random() * 500, n = 3 + (Math.random() * 3 | 0), pan = Math.random() * 1.6 - .8;
       for (let k = 0; k < n; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; env(g, t + k * .045, .006 * v, .004, .03); o.connect(g); out(g, 'ambience', pan); o.start(t + k * .045); o.stop(t + k * .045 + .05); }
@@ -161,13 +164,45 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 2500; env(g, t, .06 * P.g, .01, .7); s.connect(f).connect(g); out(g, 'traffic', P.pan); s.start(t, Math.random()); s.stop(t + .8);
   }
 
+  // ---- 98. sirens: every unit running with lights and siren has its own siren that follows it: a police wail and yelp,
+  // an ambulance's hi-lo, a fire truck's slow mechanical wail; the pitch bends up as it comes towards you and drops as
+  // it passes (the Doppler effect) and it pans across as it goes by ----
+  const sirenV = new Map();
+  function sirenVoice(kind) {
+    const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    o.type = kind === 'fire' ? 'sawtooth' : 'square'; lp.type = 'lowpass'; lp.frequency.value = 2400; g.gain.value = 0;
+    if (kind === 'ems') { lfo.type = 'square'; lfo.frequency.value = .9; o.frequency.value = 880; lg.gain.value = 140; }            // hi-lo
+    else if (kind === 'fire') { lfo.type = 'sine'; lfo.frequency.value = .22; o.frequency.value = 700; lg.gain.value = 380; }       // slow rising wail
+    else { lfo.type = 'triangle'; lfo.frequency.value = .3; o.frequency.value = 940; lg.gain.value = 330; }                        // wail
+    lfo.connect(lg).connect(o.frequency); o.connect(lp).connect(g); if (p) g.connect(p).connect(B.effects); else g.connect(B.effects); o.start(); lfo.start();
+    return { o, lfo, g, p, kind, yelpT: 0 };
+  }
+  function sirens(list, dt) {
+    const t = now(), c = view(), seen = new Set();
+    for (const u of list.slice(0, 3)) {
+      seen.add(u.id); let v = sirenV.get(u.id); if (!v) { v = sirenVoice(u.type); sirenV.set(u.id, v); }
+      const P = place(u.x, u.z, 160), dx = c.x - u.x, dz = c.z - u.z, L = Math.hypot(dx, dz) || 1, vr = (u.vx * dx + u.vz * dz) / L;   // speed towards the listener
+      v.o.detune.setTargetAtTime(1200 * Math.log2(343 / (343 - clamp(vr, -60, 60))), t, .05);
+      v.g.gain.setTargetAtTime(.035 * P.g, t, .1); if (v.p) v.p.pan.setTargetAtTime(P.pan, t, .1);
+      if (v.kind === 'police') { v.yelpT -= dt; if (v.yelpT < 0) { v.yelpT = 6 + Math.random() * 6; v.lfo.frequency.setValueAtTime(3.2, t); v.lfo.frequency.setValueAtTime(.3, t + 2.2); } }   // a burst of yelp at junctions now and then
+    }
+    for (const [id, v] of sirenV) if (!seen.has(id)) { v.g.gain.setTargetAtTime(0, t, .3); setTimeout(() => { try { v.o.stop(); v.lfo.stop(); } catch (e) { /* stopped */ } }, 1500); sirenV.delete(id); }
+  }
+  // ---- 97. weather: thunder after the lightning (later the further away it struck), rain drumming on the roofs close up ----
+  function thunder(dist) {
+    if (!ctx || !on) return; const t = now() + dist / 343, near = clamp(1 - dist / 2500, .1, 1);
+    if (dist < 900) { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = 1800; env(g, t, .12 * near, .005, .25); s.connect(f).connect(g); out(g, 'ambience', Math.random() * .8 - .4); s.start(t, Math.random()); s.stop(t + .4); }   // the crack of a close one
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), L = 2.5 + Math.random() * 3; s.buffer = brownBuf; s.loop = true; f.type = 'lowpass'; f.frequency.setValueAtTime(260 * near + 80, t); f.frequency.linearRampToValueAtTime(90, t + L);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.35 * near, t + .25 + (1 - near) * .6); for (let k = 1; k < 5; k++) g.gain.linearRampToValueAtTime(.35 * near * (1 - k / 5) * (.6 + Math.random() * .6), t + k * L / 5); g.gain.linearRampToValueAtTime(0, t + L);
+    s.connect(f).connect(g); out(g, 'ambience', Math.random() * .8 - .4); s.start(t); s.stop(t + L + .1);
+  }
   // ---- every frame ----
   function tick(dt, W) {
     if (!ctx || !rumble) return;
     const c = view(), near = Math.min(1, 220 / c.dist), t = now();
     rumble.g.gain.setTargetAtTime(on ? Math.min(.5, .05 + W.cars / 900) * near * .6 : 0, t, .4);
     tyre.g.gain.setTargetAtTime(Math.min(.02, W.cars / 30000) * near * (.4 + W.wet * 2.2), t, .5); tyre.f.frequency.setTargetAtTime(700 + W.wet * 1500, t, .5);
-    engines(c.dist < 260 ? W.near : []);
+    engines(c.dist < 260 ? W.near : []); sirens(W.sirens || [], dt);
     amb.tick(dt, W);
     hornT -= dt;
     if (on && W.jam > .1 && hornT < 0 && near > .3) { hornT = 2 + Math.random() * 8 / (W.jam * 4); horn(near); }
@@ -188,7 +223,7 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     [1318, 1976].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = fr; g.gain.setValueAtTime(0, t + i * .07); g.gain.linearRampToValueAtTime(.06, t + i * .07 + .01); g.gain.exponentialRampToValueAtTime(.0001, t + i * .07 + .35); o.connect(g); out(g, 'effects'); o.start(t + i * .07); o.stop(t + i * .07 + .4); });
   }
   function siren(x, z) {
-    if (!ctx || !on) return; const P = place(x, z, 200), v = P.g * .045; if (v < .004) return;
+    if (!ctx || !on || sirenV.size) return;   // (a unit's own siren is already sounding) const P = place(x, z, 200), v = P.g * .045; if (v < .004) return;
     const t = now(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200;
     o.type = 'sawtooth'; for (let i = 0; i < 4; i++) { o.frequency.setValueAtTime(620, t + i * .9); o.frequency.linearRampToValueAtTime(1250, t + i * .9 + .45); o.frequency.linearRampToValueAtTime(620, t + i * .9 + .9); }
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
@@ -206,5 +241,5 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
   function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
   function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
-  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
 }

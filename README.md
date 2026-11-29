@@ -664,3 +664,9 @@ All the sound now lives in its own file (`sound.js`) and goes through three chan
 
 Tests after batch 27: life passes; in the test browser the audio runs with no errors, and measured levels behave as intended (quiet ambience in town by day, crickets and frogs louder in the country at night, mostly wind when zoomed far out, traffic fading with height). I can't listen in the test browser, so how it actually sounds is unchecked.
 
+**Batch 28 (items 97-98): weather and sirens**
+- **97. Weather sounds.** Rain hisses on everything and roars in a downpour; close in among the houses you hear it pattering on the roofs and cars. Thunder follows each lightning flash, later the further away it struck (sound travels about a kilometre in three seconds): a sharp crack and a long rolling rumble for a close one, a low grumble for a distant one. Wind (from batch 27) gusts with the weather.
+- **98. Sirens with Doppler.** Every police car, ambulance and fire truck running with lights and siren now has its own siren that follows it: a police wail with bursts of yelp, an ambulance's hi-lo, a fire truck's slow wail. The pitch bends up as it comes towards you and drops as it passes, and it pans across the speakers as it goes by. Up to the three nearest are heard at once.
+
+Tests after batch 28: law passes; in the test browser a unit's siren starts and stops with it and thunder rolls and fades as intended (levels measured, not listened to).
+

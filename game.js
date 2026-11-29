@@ -2019,7 +2019,9 @@ function soundWorld() {
   const L = countryG && countryG.userData.lake, water = L ? Math.max(0, Math.hypot(cam.x - L.x, cam.z - L.z) - L.R) : 9999;
   return { hour: h, doy: d.doy, dow: Math.floor(S.time / DAY) % 7, wind: WX.wind, rain: WX.rain, wet: WX.wet, storm: WX.storm, cars: net.cars.length, jam: S.meter,
     near: near.slice(0, 8).map(([, c]) => ({ id: c.id, x: c.x, z: c.z, v: c.v || 0, acc: c._acc || 0, type: LOOK(c) === 'hatch' ? 'hatch' : c.type })),
-    downtown: Math.min(1, (core > 0 && dc < core + 60 ? .6 : 0) + shops * .12), green: dc < core ? .35 : 1, water };
+    downtown: Math.min(1, (core > 0 && dc < core + 60 ? .6 : 0) + shops * .12), green: dc < core ? .35 : 1, water,
+    roofs: Math.min(1, city.buildings.filter(b => Math.abs(b.x - cam.x) < 60 && Math.abs(b.z - cam.z) < 60).length / 6),
+    sirens: net.cars.filter(c => c.siren && !c.hide).map(c => ({ id: c.id, x: c.x, z: c.z, vx: c.hx * (c.v || 0), vz: c.hz * (c.v || 0), type: c.type === 'ems' ? 'ems' : c.type === 'fire' ? 'fire' : 'police', d: (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2 })).sort((a, b) => a.d - b.d) };
 }
 
 // ---------------- menus ----------------
