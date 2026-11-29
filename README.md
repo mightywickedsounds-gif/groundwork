@@ -520,3 +520,13 @@ Tests after batch 11: bridge passes.
 
 Tests after batch 12: life passes.
 
+Soak test after batch 11: passed at desktop and phone size.
+
+**Batch 13 (items 45-48): downtown, big stores, the gas station, parking lots**
+- **45. Old downtown fronts.** In the town centre the buildings are now old brick or limestone, with tall narrow upstairs windows under stone lintels, shops and awnings downstairs (as before), and a false front: the street wall carried up above the roof and stepped up in the middle, with a coping along the top, a different height on each building.
+- **46. Big stores** have a concrete loading dock out back with three dock doors, one or two semi trailers backed up to them (usually with the cab still hooked up), and a pair of green dumpsters, wherever there's room behind. Their lots (and the grocery, market and hardware store lots) have cart corrals and a few shopping carts left out in the stalls.
+- **47. The gas station** has a tall price sign by the road (lit at night), its canopy lights up and throws a pool of light on the forecourt at night, and there's an ice chest by the door and an air pump at the edge of the lot.
+- **48. Parking lots.** Oil stains, tall light poles and concrete curb stops were already there; the stall paint is now scuffed and worn, and the carts above.
+
+Tests after batch 13: life passes.
+

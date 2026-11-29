@@ -400,6 +400,8 @@ function rebuildCity() {
   }
   // people sitting on the benches and at the bus stops, and standing chatting outside the shops
   idleSpots = { seats: sceneryG.userData.seats || [], shops: city.buildings.filter(b => b.biz && b.e && BIZ[b.biz.t] && BIZ[b.biz.t].spend && !BIZ[b.biz.t].svc) };
+  const CP = cityG.userData.canopyPools;   // gas station canopies throw a pool of light on the forecourt at night
+  if (CP && CP.length) { const pm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, CP.length); CP.forEach((q, i) => { dummy.rotation.set(0, 0, 0); dummy.position.set(q[0], .21, q[1]); dummy.scale.set(34, 1, 26); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); }); dummy.scale.set(1, 1, 1); cityG.add(pm); }
   if (contactB) { scene.remove(contactB); contactB.dispose(); }
   contactB = new THREE.InstancedMesh(contactGeo, contactMat, Math.max(1, city.buildings.length)); contactB.renderOrder = 1;
   city.buildings.forEach((b, i) => { dummy.position.set(b.x, b.kind === 'house' ? .09 : .07, b.z); dummy.rotation.set(0, -(b.rot || 0), 0); dummy.scale.set(b.w + 5, 1, b.d + 5); dummy.updateMatrix(); contactB.setMatrixAt(i, dummy.matrix); });
@@ -1360,6 +1362,7 @@ function lighting(hour, t = performance.now() / 1000) {
   poolMat.opacity = night * .4;
   puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
+  if (M.canopyGlow) M.canopyGlow.color.setRGB(.75 + night * 1.4, .75 + night * 1.35, .72 + night * 1.2); if (M.priceMat) M.priceMat.emissiveIntensity = night * .8;
   { const k = .55 + night * 2.2; reflMatW.color.setRGB(.6 * k, .62 * k, .64 * k); reflMatY.color.setRGB(.7 * k, .55 * k, .15 * k); }
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;

@@ -713,6 +713,8 @@ function buildingMaterial(U, T, interior = false) {
         { vec3 n = normalize(vWn); float st = floor(vInfo.x + .5); float H = vInfo.y;
           vec4 vI = vec4(st, H, floor(vInfo.z * 1000. + .5) / 1000., floor(vInfo.w + .5));   // (interpolation noise would scramble the hashes)
           float wallK = floor(vWall + .5);
+          bool old = vInfo.w > .5 && vInfo.w < 1.5 && st < 1.5;   // downtown: old brick and limestone fronts
+          if (old) wallK = h21(vec2(floor(vInfo.z * 61.), 3.)) < .55 ? 1. : 2.;
           fRoof = step(.5, n.y);
           float u = dot(vWp.xz, vec2(-n.z, n.x)); float y = vWp.y;
           // the wall itself: photo brick or limestone, or stucco with a little texture
@@ -740,6 +742,8 @@ function buildingMaterial(U, T, interior = false) {
           else win = step(.4, y) * step(y, 4.2) * step(.44, fract(u / 46.)) * step(fract(u / 46.), .56);                // a big store's entrance
           if (vI.w > 1.5) { win = 0.; trim = 0.; }   // a garage wing
           else if (vI.w > .5 && st < 1.5 && y < 4.2) { win = step(.6, y) * step(.04, fract(u / 4.5)) * step(fract(u / 4.5), .96) * step(y, 3.5); trim = 0.; }   // town centre: shops downstairs
+          else if (old) { vec2 c2 = vec2(u / 2.2, (y - 4.2) / 3.4), g2 = fract(c2); id = floor(c2); g = g2;   // upstairs: tall narrow windows, a stone lintel over each, a sill under
+            win = step(.32, g2.x) * step(g2.x, .68) * step(.18, g2.y) * step(g2.y, .8); trim = step(.27, g2.x) * step(g2.x, .73) * (step(.8, g2.y) * step(g2.y, .9) + step(.12, g2.y) * step(g2.y, .18)); }
           win *= (1. - fRoof) * step(y, H - .9); band *= 1. - fRoof; trim = max(trim, 0.) * (1. - fRoof) * step(y, H - .7);
           float slab = (1. - fRoof) * step(st, .5) * (1. - step(.06, abs(fract((y - .9) / fh + .02) - .02)));
           fWin = win;
@@ -1008,6 +1012,7 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();
+  const boxesC = [];   // coloured boxes: odds and ends round the buildings and lots
   const T = M.tex;
   // each building's own frame: x axis (cos, sin), front = the side facing its street
   const frame = b => {
@@ -1088,6 +1093,28 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
           par.flat(o0, o1, i1, i0, b.h + ph, cc);
         }
       }
+      if (core && ph && F.hw > 3) {   // downtown: an old-style false front, the street wall carried up above the roof, stepped up in the middle
+        const ex = 1 + hr(80) * 1.8, P = u2 => [b.x + F.n[0] * (F.hf + .02) + F.t[0] * u2, b.z + F.n[1] * (F.hf + .02) + F.t[1] * u2], y0 = b.h + ph - .05, mid = F.hw * (.3 + hr(81) * .25);
+        wallQ(par, P(-F.hw - .2), P(F.hw + .2), y0, y0 + ex * .45, pc, 1);
+        wallQ(par, P(-mid), P(mid), y0 + ex * .45 - .01, y0 + ex, pc, 1);
+        const Pb = (u2, d) => [b.x + F.n[0] * (F.hf - d) + F.t[0] * u2, b.z + F.n[1] * (F.hf - d) + F.t[1] * u2];
+        par.flat(Pb(-F.hw - .25, -.12), Pb(F.hw + .25, -.12), Pb(F.hw + .25, .25), Pb(-F.hw - .25, .25), y0 + ex * .45, cc);
+        par.flat(Pb(-mid - .1, -.12), Pb(mid + .1, -.12), Pb(mid + .1, .25), Pb(-mid - .1, .25), y0 + ex, cc);
+        wallQ(par, Pb(-F.hw - .2, .25), Pb(F.hw + .2, .25), y0, y0 + ex * .45, pi, -1); wallQ(par, Pb(-mid, .25), Pb(mid, .25), y0 + ex * .45, y0 + ex, pi, -1);
+      }
+      if (b.kind === 'big') {   // out back: a concrete dock pad, dock doors, a trailer or two backed up, dumpsters
+        const back = u2 => [b.x - F.n[0] * F.hf + F.t[0] * u2, b.z - F.n[1] * F.hf + F.t[1] * u2], yawB = Math.atan2(-F.t[1], F.t[0]);
+        const free = (x, z, r) => { const h = opt.net && opt.net.nearestEdge(x, z, 30); if (h && h.d < halfW(h.e) + WALK_W + r) return false; return !B.some(o => o !== b && Math.abs(x - o.x) < o.w / 2 + o.d / 2 + r && Math.abs(z - o.z) < o.w / 2 + o.d / 2 + r && Math.hypot(x - o.x, z - o.z) < Math.hypot(o.w, o.d) / 2 + r); };
+        const pc2 = back(0), pad = [pc2[0] - F.n[0] * 7, pc2[1] - F.n[1] * 7];
+        if (F.hw > 10 && free(pad[0], pad[1], 8)) {
+          boxesC.push([pad[0], 0, pad[1], 14, .06, F.hw * 1.6, yawB + Math.PI / 2, .62, .61, .58]);
+          for (const u2 of [-7, 0, 7]) { const p = back(u2); doors.push([p[0] - F.n[0] * .04, p[1] - F.n[1] * .04, 3, 3.2, Math.atan2(F.t[1], -F.t[0]), 0]); }
+          for (const u2 of hr(82) < .6 ? [-7, 7] : [0]) { const p = back(u2), tc = [p[0] - F.n[0] * 6.6, p[1] - F.n[1] * 6.6], cab = [p[0] - F.n[0] * 13.8, p[1] - F.n[1] * 13.8], yawT = Math.atan2(F.n[1], -F.n[0]);
+            boxesC.push([tc[0], 1.05, tc[1], 12.2, 2.9, 2.6, yawT, .93, .93, .91], [tc[0], .3, tc[1], 11, .75, 2.2, yawT, .12, .12, .13]);
+            if (hr(83 + u2) < .7) boxesC.push([cab[0], .5, cab[1], 2.6, 2.6, 2.5, yawT, ...[[.65, .1, .08], [.1, .2, .45], [.85, .85, .83], [.15, .15, .16]][Math.floor(hr(84 + u2) * 4)]], [cab[0], .2, cab[1], 3.2, .5, 2.2, yawT, .1, .1, .1]); }
+          for (const u2 of [F.hw - 3, F.hw - 5.6]) { const p = back(u2); boxesC.push([p[0] - F.n[0] * 1.4, 0, p[1] - F.n[1] * 1.4, 1.9, 1.35, 1.5, yawB, .12, .32, .2]); }
+        }
+      }
       if (b.h > 4.5) {   // air-conditioning units, vents; skylights on big stores
         const area = b.w * b.d, n = Math.max(1, Math.min(12, Math.round(area / (b.kind === 'big' ? 700 : 260)))); let s = (b.tone * 1000 + b.id) % 233280 || 1;
         const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
@@ -1146,6 +1173,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   // lots: parking, parks, yards
   const fuel = [], bollards = [];
+  const canopyLit = [], priceSigns = [], corrals = [], carts = [];
+  const bizOfLot = l => { const b = B.find(x => x.id === l.bid); return b && b.biz && b.biz.t; }, bigLot = l => { const b = B.find(x => x.id === l.bid); return b && b.kind === 'big'; };
   const lotG = new Geo(), lines = new Geo(), parks = new Geo(), shore = new Geo(), pond = new Geo(), parked = [], lotLights = [], drive = new Geo(), stains = [], apron = new Geo(), joints = new Geo(), blue = new Geo(), islands = new Geo(), curbs = [], wheelStops = [], accSigns = [], stopSigns = [];
   const islandTrees = opt.more || (opt.more = []);
   // rectangles a back-yard fence must not cross: parking lots and buildings other than houses
@@ -1211,6 +1240,21 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
           for (const sd of [-1, 1]) if (r() < .35) { const p = W(ix + sd * 2.2, zc + (r() - .5) * 1.5); parked.push([p[0], p[1], Math.PI / 2 - lr + (r() < .5 ? 0 : Math.PI), r()]); }
         }
       }
+      if (pz) {   // the canopy lights at night, a price sign out by the road, an ice chest and an air pump by the shop
+        const cw = Math.min(30, l.w - 6), zc = (pz[0] + pz[1]) / 2, cd = Math.min(13, pz[1] - pz[0] - .4), a = W(l.x - cw / 2 + .2, zc - cd / 2 + .2), b2 = W(l.x + cw / 2 - .2, zc - cd / 2 + .2), c2 = W(l.x + cw / 2 - .2, zc + cd / 2 - .2), d2 = W(l.x - cw / 2 + .2, zc + cd / 2 - .2);
+        canopyLit.push([a, b2, c2, d2]);
+        const ps = W(x1 - 2.2, z1 - 1.6); priceSigns.push([ps[0], ps[1], -lr]);
+        const ice = W(x0 + 2.2, z0 + 1.3); boxesC.push([ice[0], .15, ice[1], 1.4, 1.9, .8, -lr, .92, .93, .94]); boxesC.push([ice[0], 1.25, ice[1], 1.1, .35, .82, -lr, .1, .35, .75]);
+        const ap = W(x0 + 1.2, z1 - 3.2); boxesC.push([ap[0], 0, ap[1], .5, 1.3, .4, -lr, .75, .1, .08]); boxesC.push([ap[0], 1.3, ap[1], .2, .2, .2, -lr, .15, .15, .15]);
+      }
+      // shopping carts: in the lots of the groceries, markets and big stores, some in a cart corral, a few left out in the stalls
+      if (dyn && l.bid) { const bz = bizOfLot(l); if (bz && ['grocery', 'market', 'hardware'].includes(bz) || bigLot(l)) {
+        const hh = k => { let v = Math.imul((Math.floor(l.x * 10) | 0) ^ Math.imul(k + 1, 2654435761), 1274126177) ^ (Math.floor(l.z * 10) | 0); v = Math.imul(v ^ (v >>> 15), 2246822519); return ((v ^ (v >>> 13)) >>> 0) / 4294967296; };
+        lay.rows.forEach((row, ri) => { if (!ri || row.stalls.length < 6) return; const st = row.stalls[Math.floor(row.stalls.length / 2)], cz = row.z + 2.5;
+          const p = W(st.x, cz); corrals.push([p[0], p[1], -lr]); for (let k = 0; k < 4; k++) { const q = W(st.x - 1 + (k % 2) * .1, cz - 1.6 + k * .55); carts.push([q[0], q[1], -lr + Math.PI / 2]); } });
+        for (let k = 0; k < 6; k++) { if (hh(k) > .55) continue; const row = lay.rows[Math.floor(hh(k + 10) * lay.rows.length)]; if (!row || !row.stalls.length) continue; const st = row.stalls[Math.floor(hh(k + 20) * row.stalls.length)];
+          const q = W(st.x + (hh(k + 30) - .5) * 2, row.z + 1 + hh(k + 40) * 3); carts.push([q[0], q[1], hh(k + 50) * 6.3]); }
+      } }
       // driveways: from the side of the lot facing the nearest street, across the sidewalk (concrete) and down a curb cut onto the road
       const ents = opt.net ? ENTRIES(l, opt.net) : [];
       for (const en of ents) {
@@ -1272,7 +1316,39 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   if (shore.p.length) { const m = new THREE.Mesh(shore.build(), M.shore || (M.shore = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x8c8a62, roughness: 1 }), .4, 4))); m.receiveShadow = true; g.add(m); }
   if (pond.p.length) { const m = new THREE.Mesh(pond.build(), M.pond || (M.pond = new THREE.MeshStandardMaterial({ color: 0x2f4f4a, roughness: .04, metalness: .1 }))); m.receiveShadow = true; g.add(m); }
   if (lotG.p.length) { const m = new THREE.Mesh(lotG.build(), M.lot); m.receiveShadow = true; g.add(m); }
-  if (lines.p.length) g.add(new THREE.Mesh(lines.build(), M.mark));
+  // the stall paint: scuffed and worn where cars run over it
+  if (lines.p.length) g.add(new THREE.Mesh(lines.build(), M.lotMark || (M.lotMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, roughness: .7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .35, 2.5,
+    '{ float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.3, .3, .31), smoothstep(.6, .66, n) * .85); diffuseColor.rgb *= .88 + .12 * pn1(vPw * .7); }'))));
+  if (canopyLit.length) {   // a gas station canopy's lights: glow at night (the game sets the colour by the hour)
+    const G2 = new Geo(); for (const [a, b2, c2, d2] of canopyLit) G2.flat(a, b2, c2, d2, 5.075);
+    const m = new THREE.Mesh(G2.build(), M.canopyGlow || (M.canopyGlow = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, side: THREE.DoubleSide }))); g.add(m);
+    g.userData.canopyPools = canopyLit.map(([a, , c2]) => [(a[0] + c2[0]) / 2, (a[1] + c2[1]) / 2]);
+  }
+  if (priceSigns.length && typeof document !== 'undefined') {   // the price sign: a tall pylon with a lit panel of prices (no brand)
+    const pole = new THREE.InstancedMesh(M.priceGeo || (M.priceGeo = mergeGeometries([paint(new THREE.BoxGeometry(.35, 5, .35).translate(0, 2.5, 0), [.35, .36, .38]), paint(new THREE.BoxGeometry(2.4, 3.2, .4).translate(0, 6.4, 0), [.2, .2, .22])])), M.signal || (M.signal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: .3 })), priceSigns.length);
+    const face = new THREE.InstancedMesh(M.priceFace || (M.priceFace = mergeGeometries([new THREE.PlaneGeometry(2.2, 3).translate(0, 6.4, .21), new THREE.PlaneGeometry(2.2, 3).rotateY(Math.PI).translate(0, 6.4, -.21)])), M.priceMat || (M.priceMat = (() => {
+      const c = document.createElement('canvas'); c.width = 176; c.height = 240; const x = c.getContext('2d'); x.fillStyle = '#f3f3ef'; x.fillRect(0, 0, 176, 240); x.fillStyle = '#b3241c'; x.fillRect(0, 0, 176, 52);
+      x.fillStyle = '#fff'; x.font = '800 38px Overpass, sans-serif'; x.textAlign = 'center'; x.fillText('FUEL', 88, 40);
+      [['REG', '3.09'], ['PLUS', '3.39'], ['DIESEL', '3.59']].forEach(([k, v], i) => { const y = 70 + i * 58; x.fillStyle = '#111'; x.fillRect(8, y, 160, 50); x.fillStyle = '#ffb020'; x.font = '800 30px Overpass, sans-serif'; x.textAlign = 'right'; x.fillText(v, 160, y + 36); x.fillStyle = '#ddd'; x.font = '700 14px Overpass, sans-serif'; x.textAlign = 'left'; x.fillText(k, 14, y + 32); });
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, roughness: .5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0 }); })()), priceSigns.length);
+    priceSigns.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); pole.setMatrixAt(i, dummy.matrix); face.setMatrixAt(i, dummy.matrix); });
+    pole.castShadow = true; g.add(pole, face);
+  }
+  if (corrals.length) {   // cart corrals: a steel rail frame the size of a stall
+    const cg = M.corralGeo || (M.corralGeo = mergeGeometries([...[-1.15, 1.15].map(x => paint(new THREE.BoxGeometry(.06, .06, 4.6).translate(x, 1, 0), [.6, .62, .64])), ...[-1.15, 1.15].map(x => paint(new THREE.BoxGeometry(.06, .06, 4.6).translate(x, .45, 0), [.6, .62, .64])),
+      ...[[-1.15, -2.3], [1.15, -2.3], [-1.15, 2.3], [1.15, 2.3], [-1.15, 0], [1.15, 0]].map(([x, z]) => paint(new THREE.BoxGeometry(.07, 1, .07).translate(x, .5, z), [.6, .62, .64])), paint(new THREE.BoxGeometry(2.36, .06, .06).translate(0, 1, -2.3), [.6, .62, .64]), paint(new THREE.BoxGeometry(2.2, .4, .04).translate(0, 1.3, -2.3), [.12, .3, .62])]));
+    const cm = new THREE.InstancedMesh(cg, M.signal, corrals.length); corrals.forEach((q, i) => { dummy.position.set(q[0], .06, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); }); g.add(cm);
+  }
+  if (boxesC.length) {   // odds and ends: dock pads, trailers and their cabs, dumpsters, an ice chest and an air pump
+    const xm = new THREE.InstancedMesh(box, M.oddsMat || (M.oddsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .65, metalness: .15 })), boxesC.length);
+    boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
+    dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
+  }
+  if (carts.length) {   // shopping carts: a wire basket on a frame and four little wheels
+    const kg = M.cartGeo || (M.cartGeo = mergeGeometries([paint(new THREE.BoxGeometry(.85, .45, .5).translate(0, .75, 0), [.7, .72, .74]), paint(new THREE.BoxGeometry(.06, .06, .5).translate(-.5, 1.05, 0), [.75, .12, .1]), paint(new THREE.BoxGeometry(.8, .04, .44).translate(0, .25, 0), [.55, .56, .58]),
+      ...[[-.32, -.18], [-.32, .18], [.32, -.18], [.32, .18]].map(([x, z]) => paint(new THREE.CylinderGeometry(.05, .05, .04, 6).rotateX(Math.PI / 2).translate(x, .05, z), [.1, .1, .1]))]));
+    const km = new THREE.InstancedMesh(kg, M.signal, carts.length); carts.forEach((q, i) => { dummy.position.set(q[0], .06, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); km.setMatrixAt(i, dummy.matrix); }); km.castShadow = Q.shadows > 1; g.add(km);
+  }
   if (stains.length) {   // oil drips in the stalls: soft dark irregular spots
     if (!M.stainTex) { const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S; const g2 = cv.getContext('2d'); let s = 7; const rr = () => (s = (s * 16807) % 2147483647) / 2147483647;
       for (let i = 0; i < 26; i++) { const x = S / 2 + (rr() - .5) * S * .45, y = S / 2 + (rr() - .5) * S * .3, rad = 6 + rr() * 22, gr = g2.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, 'rgba(0,0,0,.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g2.fillStyle = gr; g2.fillRect(0, 0, S, S); }
