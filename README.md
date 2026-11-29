@@ -60,6 +60,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `police.js`: police, fire and ambulances; crashes, traffic stops, robberies, carjackings, chases, road rage
 - `country.js`: the land round the town (pasture, limestone rocks and ledges, cactus, ranch fences and cattle guards, and more as the realism list goes on)
 - `sound.js`: every sound, made in code (engines, ambience, downtown, street sounds, weather, sirens), in three channels with their own volumes
+- `rail.js`: the railroad (track, grade crossings with lights and gates, freight trains)
 - `scenery.js`: shop signs with names, street trees, power poles and wires, hydrants, street signs, benches, bus stops, grass and wildflowers
 - `net.js`: the road network and the traffic (lanes, junction rules, lights, roundabouts, route finding, car following)
 - `city.js`: the city (districts, buildings, trips; it lays the roads from the street plan)
@@ -669,4 +670,11 @@ Tests after batch 27: life passes; in the test browser the audio runs with no er
 - **98. Sirens with Doppler.** Every police car, ambulance and fire truck running with lights and siren now has its own siren that follows it: a police wail with bursts of yelp, an ambulance's hi-lo, a fire truck's slow wail. The pitch bends up as it comes towards you and drops as it passes, and it pans across the speakers as it goes by. Up to the three nearest are heard at once.
 
 Tests after batch 28: law passes; in the test browser a unit's siren starts and stops with it and thunder rolls and fades as intended (levels measured, not listened to).
+
+**Batch 29 (items 99-100): the railroad, and the mix**
+- **99. A railroad.** A freight line now runs east-west across the countryside about 1.2 km out from the middle of town (on the side away from the lake; its path comes from the town's number), on a ballast bed with ties and rails, out through the hills both ways. Every few game minutes a freight train passes at about 45 mph: two or three locomotives and 18 to 40 cars (box cars, grain hoppers, tank cars, double-stacked containers). Where the line crosses a road there's a crossing: a concrete panel, crossbuck signals with flashing red lights and gates. About 25 seconds before the train arrives the lights flash and the bells ring, the gates come down, and traffic waits; a car already on the tracks drives off. You hear the train's rumble and the clatter of its wheels over the rail joints, and its horn for each crossing (long, long, short, long).
+- **100. The mix.** Low over the streets you mostly hear the traffic; as you zoom out it falls away and the wind and the land take over. In Settings there are now three volume sliders (Traffic, Town and country, Effects) under the Sound on/off button, saved on the device.
+- **Fixed on the way:** the one-off siren sound had a comment covering half its line, which crashed the game when a police call came in (found by the soak test); a scan found no other line like it.
+
+Tests after batch 29: life and law pass; the one-day traffic test ran as before; in the test browser a train comes, the crossing closes, cars wait behind the gates and none stops on the tracks, and the volume sliders change the channel volumes. Sound levels were measured, not listened to; very short sounds (the bells, barks) can't be measured reliably in the test browser because its audio runs behind, so for those I checked that they fire at the right volume instead.
 

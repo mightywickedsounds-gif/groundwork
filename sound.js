@@ -39,7 +39,11 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     tyre = loopNoise(noiseBuf, 'bandpass', 900, .6, 'traffic');    // tyres on the road (a hiss when it's wet)
     amb.start();
   }
-  function applyVol() { if (!ctx) return; B.master.gain.value = on ? vol.master : 0; B.traffic.gain.value = vol.traffic; B.ambience.gain.value = vol.ambience; B.effects.gain.value = vol.effects; }
+  // 100. the mix follows the camera: low over the streets you mostly hear the traffic; high up it falls away and the wind,
+  // the land and the birds take over (the channel volumes from Settings sit on top of this)
+  let mixT = 0, mixA = 1;
+  function applyVol() { if (!ctx) return; B.master.gain.value = on ? vol.master : 0; B.traffic.gain.value = vol.traffic * mixT; B.ambience.gain.value = vol.ambience * mixA; B.effects.gain.value = vol.effects; }
+  function mix() { const c = view(), h = clamp((c.dist - 60) / 900, 0, 1); mixT = 1 - .75 * h; mixA = .75 + .5 * h; const t = now(); B.traffic.gain.setTargetAtTime(vol.traffic * mixT, t, .3); B.ambience.gain.setTargetAtTime(vol.ambience * mixA, t, .3); }
 
   // ---- 93. engines: the cars nearest the listener each get a voice: an engine note that climbs through the gears with
   // the speed and gets louder pulling away (lower and rougher for trucks and buses) ----
@@ -220,6 +224,7 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
   // ---- every frame ----
   function tick(dt, W) {
     if (!ctx || !rumble) return;
+    mix();
     const c = view(), near = Math.min(1, 220 / c.dist), t = now();
     rumble.g.gain.setTargetAtTime(on ? Math.min(.5, .05 + W.cars / 900) * near * .6 : 0, t, .4);
     tyre.g.gain.setTargetAtTime(Math.min(.02, W.cars / 30000) * near * (.4 + W.wet * 2.2), t, .5); tyre.f.frequency.setTargetAtTime(700 + W.wet * 1500, t, .5);

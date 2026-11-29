@@ -2052,6 +2052,7 @@ const nightTxt = () => { $('nightBtn').textContent = nightOn ? 'Night on' : 'Nig
 soundTxt(); nightTxt();
 $('nightBtn').onclick = () => { nightOn = !nightOn; localStorage.setItem('flowtown.night', nightOn ? '1' : '0'); nightTxt(); };
 $('soundBtn').onclick = () => { sound.toggle(); soundTxt(); };
+for (const r of document.querySelectorAll('#vols input')) { r.value = Math.round((sound.vol[r.dataset.v] ?? .8) * 100); r.oninput = () => { sound.start(); sound.setVol(r.dataset.v, r.value / 100); }; }
 for (const b of document.querySelectorAll('#qRow button')) { b.classList.toggle('on', b.dataset.q === qName); b.onclick = () => { localStorage.setItem(QKEY, b.dataset.q); save(); location.reload(); }; }
 $('resetBtn').onclick = () => { if (confirm('Start a brand new city? This one will be lost.')) { show('settings', false); show('menu', false); newCity(); if (titleUp) play(); } };
 const HOME_CAM = { x: 0, z: 40, dist: 300, yaw: .55, pitch: .72 };

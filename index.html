@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Flowtown</title>
 <meta name="theme-color" content="#101214">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./net.js":"./net.js?v=53","./city.js":"./city.js?v=53","./draw.js":"./draw.js?v=53","./sky.js":"./sky.js?v=53","./life.js":"./life.js?v=53","./police.js":"./police.js?v=53","./scenery.js":"./scenery.js?v=53","./parking.js":"./parking.js?v=53","./layout.js":"./layout.js?v=53","./sound.js":"./sound.js?v=53","./rail.js":"./rail.js?v=53","./country.js":"./country.js?v=53"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./net.js":"./net.js?v=54","./city.js":"./city.js?v=54","./draw.js":"./draw.js?v=54","./sky.js":"./sky.js?v=54","./life.js":"./life.js?v=54","./police.js":"./police.js?v=54","./scenery.js":"./scenery.js?v=54","./parking.js":"./parking.js?v=54","./layout.js":"./layout.js?v=54","./sound.js":"./sound.js?v=54","./rail.js":"./rail.js?v=54","./country.js":"./country.js?v=54"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -131,6 +131,11 @@
   @keyframes pop { from { transform:translateY(14px) scale(.97); } to { transform:none; } }
   .panel.credits .keys { font-size:15px; }
   #settings .seg { margin-bottom:4px; }
+  .vols { display:grid; gap:8px; margin-top:8px; }
+  .vols label { display:grid; grid-template-columns:9.5em 1fr; align-items:center; gap:10px; font-size:13px; font-weight:800; }
+  .vols input { -webkit-appearance:none; appearance:none; height:14px; border-radius:7px; background:var(--tile); margin:0; }
+  .vols input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
+  .vols input::-moz-range-thumb { width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
   @media (max-width:760px) {
     .titleCol { width:auto; padding:max(28px, env(safe-area-inset-top)) 18px max(22px, env(safe-area-inset-bottom)); align-items:stretch; }
     #title .logo { align-self:center; }
@@ -406,6 +411,11 @@
     <div class="seg" id="qRow"><button data-q="high">High</button><button data-q="medium">Medium</button><button data-q="low">Low</button></div>
     <h3>Sound and sky</h3>
     <div class="seg"><button id="soundBtn">Sound on</button><button id="nightBtn">Night on</button></div>
+    <div class="vols" id="vols">
+      <label>Traffic<input type="range" min="0" max="100" data-v="traffic"></label>
+      <label>Town and country<input type="range" min="0" max="100" data-v="ambience"></label>
+      <label>Effects<input type="range" min="0" max="100" data-v="effects"></label>
+    </div>
     <h3>Controls</h3>
     <div class="keys">
       <b>Move</b><span>Drag, or W A S D</span>
@@ -435,6 +445,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=53"></script>
+<script type="module" src="game.js?v=54"></script>
 </body>
 </html>
