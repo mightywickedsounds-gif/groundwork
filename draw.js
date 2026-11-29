@@ -1015,7 +1015,11 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
         diffuseColor.rgb *= (.82 + .4 * lf) * (1. - csh(vLp.xz) * .45);`)
       // far away the texture's smaller mipmaps fade the leaf edges and whole cards would vanish: keep their coverage
       .replace('#include <alphatest_fragment>', `#ifdef USE_MAP
-        { vec2 tx = dFdx(vMapUv * 512.), ty = dFdy(vMapUv * 512.); float mip = max(0., .5 * log2(max(dot(tx, tx), dot(ty, ty)))); diffuseColor.a *= 1. + mip * .32; }
+        // (from the smaller of the two directions: a card seen edge-on is squashed one way only and must not be filled in solid,
+        // which drew dark streaks out of the crowns seen from above; edge-on cards fade out, the solid cores excepted)
+        { vec2 tx = dFdx(vMapUv * 512.), ty = dFdy(vMapUv * 512.); float mip = max(0., .5 * log2(min(dot(tx, tx), dot(ty, ty)))); diffuseColor.a *= 1. + mip * .32;
+          vec3 fn = normalize(cross(dFdx(vLp), dFdy(vLp))), vd = normalize(cameraPosition - vLp);
+          if (vMapUv.x < .87 || vMapUv.y < .87) diffuseColor.a *= smoothstep(.1, .32, abs(dot(fn, vd))); }
         #endif
         #include <alphatest_fragment>`);
   };
@@ -1436,10 +1440,13 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const px = -fzv, pz = fxv, c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0);
     const hf = Math.abs(fxv * c + fzv * sn) * b.w / 2 + Math.abs(-fxv * sn + fzv * c) * b.d / 2;   // half size toward the street
     const hp = Math.abs(px * c + pz * sn) * b.w / 2 + Math.abs(-px * sn + pz * c) * b.d / 2;       // ... and across
-    const edge = (b.e ? hwOf(b.e) : 3.5) + WALK_W, len = L - hf - edge;
+    const edge = (b.e ? hwOf(b.e) : 3.5) + WALK_W; let len = L - hf - edge;
     const q = (t, s2, o = 0) => [b.x + fxv * t + px * (o + s2), b.z + fzv * t + pz * (o + s2)];
     if (len > 1.5) {
       const side = b.tone < .5 ? -1 : 1, o = side * Math.max(0, hp - 2.9), w = 2.6;
+      // a house on a cul-de-sac: the driveway meets the turning circle's curb (not where the straight street would have ended)
+      for (const bl of city.bulbs || []) { if (Math.hypot(bl.x - b.fx, bl.z - b.fz) > bl.R + 20) continue;
+        for (let t = hf; t < hf + len + WALK_W + .5; t += .2) { const pp = q(t, 0, o); if (Math.hypot(pp[0] - bl.x, pp[1] - bl.z) < bl.R) { len = Math.max(1.6, t - WALK_W - hf); break; } } }
       drive.flat(q(hf, -w, o), q(hf, w, o), q(hf + len, w, o), q(hf + len, -w, o), .055);
       // on across the grass strip and the sidewalk to the street, with a cut curb (like the lots' driveways, smaller)
       { const tK = hf + len + WALK_W, prof = [[hf + len, .06, w], [hf + len + .3, .177, w], [tK - .15, .177, w + .7], [tK + .45, .034, w + .7]];
@@ -1649,7 +1656,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   // trees (plus woods on land the city hasn't reached yet) and shrubs
   const leaf = M.leaf || (M.leaf = leafMaterial(U, Q.treeDetail > 1)), wood = M.trunk || (M.trunk = new THREE.MeshStandardMaterial({ color: 0x4a3d31, roughness: .95 }));
-  const ownTrees = opt.more && opt.more.length ? city.trees.concat(opt.more) : city.trees;
+  let ownTrees = opt.more && opt.more.length ? city.trees.concat(opt.more) : city.trees;
+  if (opt.treeOK) ownTrees = ownTrees.filter(opt.treeOK);   // (none standing in a road, a turning circle, a driveway or against a wall)
   for (const [Tr, shadow] of [[ownTrees, true], [opt.wild || [], Q.shadows > 1]]) if (Tr.length) {
     // the woods round the town are mostly seen from afar: simpler crowns there
     const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
@@ -1981,6 +1989,28 @@ export function vehicleMaterial(U, fine = true) {
           + (vec3(1., .06, .03) * b5 * fa + vec3(.12, .3, 1.) * b6 * (1. - fa)) * lt * 9. + (b5 + b6) * .08;`);
   };
   return m;
+}
+// far-off vehicles (a few pixels on screen): the same size and paint as a plain body, a dark glasshouse on the cars, and
+// small head and tail lamps, about a tenth of the triangles of the full models
+export function farVehicleGeos(geos) {
+  const out = {};
+  const box = (x0, x1, y0, y1, z0, z1, rgb, light) => {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); g.deleteAttribute('uv');
+    const n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n).fill(light);
+    for (let i = 0; i < n; i++) c.set(rgb, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    return g;
+  };
+  for (const [k, geo] of Object.entries(geos)) {
+    geo.computeBoundingBox(); const b = geo.boundingBox, L = b.max.x - b.min.x, H = b.max.y, x0 = b.min.x, x1 = b.max.x, z0 = b.min.z * .97, z1 = b.max.z * .97;
+    const car = ['car', 'hatch', 'suv', 'pickup', 'police'].includes(k), top = car ? .3 + (H - .3) * .55 : H, W = [1, 1, 1], G = [.07, .08, .09], D = [.1, .1, .1];
+    const parts = [box(x0, x1, .3, top, z0, z1, W, 0), box(x0 + L * .18, x1 - L * .16, .15, .32, z0 * .9, z1 * .9, D, 7)];   // body, and the dark underside / wheels
+    if (car) parts.push(box(x0 + L * .24, x1 - L * .3, top, H, z0 * .86, z1 * .86, G, 7));   // the glasshouse
+    if (k !== 'trailer') for (const sd of [-1, 1]) { const zz = sd * (z1 - .35); parts.push(box(x1 - .04, x1 + .02, top - .45, top - .25, zz - .18, zz + .18, [1, 1, .9], 1)); }
+    for (const sd of [-1, 1]) { const zz = sd * (z1 - .3); parts.push(box(x0 - .02, x0 + .04, top - .45, top - .25, zz - .16, zz + .16, [.6, .05, .04], 2)); }
+    const g = mergeGeometries(parts); g.computeBoundingSphere(); out[k] = g;
+  }
+  return out;
 }
 // one instanced mesh per vehicle look; aBrake is per instance (brake lights + 2 * blinker: 1 left, 2 right)
 export function makeFleet(geos, mat, max) {

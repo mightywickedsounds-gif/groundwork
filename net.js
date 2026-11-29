@@ -997,6 +997,7 @@ export class Net {
     // a siren behind you: pull over to the right and let it by
     for (const car of this.cars) if (car.siren) for (const o of car.lane.cars) if (o !== car && o.s > car.s && o.s - car.s < 50 && !o.siren && !o.flee && !o.keep) o.yieldT = 2.5;
     const done = [];
+    const PB = this.rail && this.rail.length ? (this.peds || []).concat(this.rail) : this.peds;   // people out in the road (and a train at a railroad crossing)
     for (const car of this.cars) {
       if (car.hold) {   // stopped where it is: a wreck, a car pulled over, a unit on scene
         car.v = Math.max(0, car.v - 12 * dt); car.s = Math.min(car.lane.len, car.s + car.v * dt); car.brake = 1; car.stuck = 0; car.chgTo = null;
@@ -1049,7 +1050,6 @@ export class Net {
         }
       }
       // someone on foot out in the road in front: stop for them (sirens too, just later)
-      const PB = this.rail && this.rail.length ? (this.peds || []).concat(this.rail) : this.peds;   // (and a train at a railroad crossing)
       if (PB && PB.length) {
         const fx = car.x + car.hx * car.len / 2, fz = car.z + car.hz * car.len / 2, look = 6 + car.v * car.v / 3;
         for (const p of PB) {
