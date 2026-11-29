@@ -149,14 +149,15 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
   S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false };
   law = createLaw(net, city, life); life.onCarOut = c => law.carOut(c);
-  life.T = S.time; life.startTown(); city.sync(); life.sync(); lifeVer = city.ver;
+  life.T = S.time; net.day = S.time / DAY; life.startTown(); for (const e of net.edges.values()) e.born = -40;   // (the town's own roads are old)
+  city.sync(); life.sync(); lifeVer = city.ver;
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
 }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(SAVE)); if (!d || d.v !== 2) return false;
     net = new Net(); net.load(d.net); city = createCity(net, d.city.seed); city.load(d.city); city.sync();
-    S = Object.assign({ speed: 1, over: false, flow: 1 }, d.s); S.over = false;
+    S = Object.assign({ speed: 1, over: false, flow: 1 }, d.s); S.over = false; net.day = S.time / DAY;
     if (city.ensureLots()) city.sync();   // towns from before parking lots get them now
     life = createLife(net, city, d.city.seed); net.onDone = c => life.carDone(c); life.T = S.time; life.load(d.life); lifeVer = city.ver;
     law = createLaw(net, city, life); life.onCarOut = c => law.carOut(c);
@@ -227,11 +228,18 @@ let seenNet = -1, seenCity = -1;
 const dummy = new THREE.Object3D(), col = new THREE.Color();
 function disposeGroup(g) { if (!g) return; scene.remove(g); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
+let ageDay = 0, youngRoads = false, reflM = [];
+const reflGeo = new THREE.BoxGeometry(.11, .025, .11), reflMatW = new THREE.MeshBasicMaterial({ color: 0xcfd3d6, toneMapped: false }), reflMatY = new THREE.MeshBasicMaterial({ color: 0xd8b23a, toneMapped: false });
 const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
-  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE }); scene.add(roadsG);
+  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0 });
+  ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
+  // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
+  for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
+  for (const yel of [0, 1]) { const L = roadsG.userData.reflectors.filter(q => q[2] === yel); if (!L.length) continue;
+    const m = new THREE.InstancedMesh(reflGeo, yel ? reflMatY : reflMatW, L.length); L.forEach((q, i) => { dummy.position.set(q[0], .05, q[1]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); scene.add(m); reflM.push(m); } scene.add(roadsG);
   // street lights
   buildLamps();
   // traffic lights and stop signs
@@ -1081,7 +1089,8 @@ function hud() {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
-  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time;
+  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY;
+  if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;   // (new roads weather a little each day: redraw them)
   city.release(dt, Q.maxCars);
   net.step(dt);
   life.step(dt);
@@ -1294,6 +1303,7 @@ function lighting(hour, t = performance.now() / 1000) {
   renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4;
+  { const k = .55 + night * 2.2; reflMatW.color.setRGB(.6 * k, .62 * k, .64 * k); reflMatY.color.setRGB(.7 * k, .55 * k, .15 * k); }
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
   if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;

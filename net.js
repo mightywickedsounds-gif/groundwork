@@ -168,7 +168,8 @@ export class Net {
     for (const id of this.nodes.get(a).edges) { const f = this.edges.get(id); if ((f.a === a && f.b === b) || (f.a === b && f.b === a)) return null; }
     const A = this.nodes.get(a), B = this.nodes.get(b);
     if (cx == null) { cx = (A.x + B.x) / 2; cz = (A.z + B.z) / 2; }
-    const e = { id: this.eid++, a, b, cx, cz, oneway: o.oneway || 0, ring: o.ring || 0, kind: o.kind || 'street', nl: o.nl || 1, tl: o.tl || 0, lv: o.lv || 0, lanes: [] };
+    const e = { id: this.eid++, a, b, cx, cz, oneway: o.oneway || 0, ring: o.ring || 0, kind: o.kind || 'street', nl: o.nl || 1, tl: o.tl || 0, lv: o.lv || 0, lanes: [],
+      born: o.born ?? this.day ?? -99, wid: o.wid ?? null, oldHw: o.oldHw || 0 };   // (born / wid: the game day it was laid / last widened: the asphalt ages)
     this.edgeGeom(e); if (e.len < 4) return null;
     this.edges.set(e.id, e); A.edges.add(e.id); B.edges.add(e.id);
     return e;
@@ -182,7 +183,7 @@ export class Net {
   splitEdge(e, t, at) {
     const A = this.nodes.get(e.a), B = this.nodes.get(e.b), a = [A.x, A.z], c = [e.cx, e.cz], b = [B.x, B.z];
     const q0 = lerp2(a, c, t), q1 = lerp2(c, b, t), m = at || lerp2(q0, q1, t);
-    const n = this.addNode(m[0], m[1]); const o = { oneway: e.oneway, ring: e.ring, kind: e.kind, nl: e.nl, tl: e.tl, lv: e.lv };
+    const n = this.addNode(m[0], m[1]); const o = { oneway: e.oneway, ring: e.ring, kind: e.kind, nl: e.nl, tl: e.tl, lv: e.lv, born: e.born, wid: e.wid, oldHw: e.oldHw };
     this.delEdge(e.id);
     if (!this.nodes.has(A.id)) this.nodes.set(A.id, A);
     if (!this.nodes.has(B.id)) this.nodes.set(B.id, B);
@@ -417,7 +418,7 @@ export class Net {
   cycleLanes(eid, maxHW = Infinity) {
     const e = this.edges.get(eid); if (!e || e.ring) return null;
     const [nl, tl] = this.nextLanes(e, maxHW), chain = this.roadChain(e);
-    for (const f of chain) { f.nl = nl; f.tl = tl; }
+    for (const f of chain) { const w0 = halfW(f); f.nl = nl; f.tl = tl; const w1 = halfW(f); if (w1 > w0 + .1) { if (!(f.wid != null && f.oldHw)) f.oldHw = w0; f.wid = this.day ?? 0; } else if (w1 < w0 - .1) { f.wid = null; f.oldHw = 0; } }   // (new asphalt on the widened part)
     // a roundabout at either end gets a second lane when a wide road now comes in
     for (const f of chain) for (const nid of [f.a, f.b]) {
       const n = this.nodes.get(nid); if (!n || !n.ring) continue;
@@ -541,14 +542,14 @@ export class Net {
   }
   serialize() {
     return { nodes: [...this.nodes.values()].map(n => [n.id, +n.x.toFixed(2), +n.z.toFixed(2), n.sig ? 1 : 0, n.ring, n.rc || 0]),
-      edges: [...this.edges.values()].map(e => [e.id, e.a, e.b, +e.cx.toFixed(2), +e.cz.toFixed(2), e.oneway, e.ring, e.kind, e.nl || 1, e.tl || 0, e.lv || 0]), nid: this.nid, eid: this.eid, rid: this.rid };
+      edges: [...this.edges.values()].map(e => [e.id, e.a, e.b, +e.cx.toFixed(2), +e.cz.toFixed(2), e.oneway, e.ring, e.kind, e.nl || 1, e.tl || 0, e.lv || 0, +(e.born ?? -99).toFixed(2), e.wid == null ? null : +e.wid.toFixed(2), +(e.oldHw || 0).toFixed(2)]), nid: this.nid, eid: this.eid, rid: this.rid };
   }
   load(d) {
     this.nodes.clear(); this.edges.clear(); this.cars = []; this.blocks = new Set();
     for (const [id, x, z, sig, ring, rc] of d.nodes) this.nodes.set(id, { id, x, z, sig: sig ? { phase: 0, t: 0, st: 'g' } : null, ring, rc: rc || null, edges: new Set() });
-    for (const [id, a, b, cx, cz, oneway, ring, kind, nl, tl, lv] of d.edges) {
+    for (const [id, a, b, cx, cz, oneway, ring, kind, nl, tl, lv, born, wid, oldHw] of d.edges) {
       if (!this.nodes.has(a) || !this.nodes.has(b)) continue;
-      const e = { id, a, b, cx, cz, oneway, ring, kind, nl: nl || 1, tl: tl || 0, lv: lv || 0, lanes: [] }; this.edgeGeom(e); this.edges.set(id, e);
+      const e = { id, a, b, cx, cz, oneway, ring, kind, nl: nl || 1, tl: tl || 0, lv: lv || 0, lanes: [], born: born ?? -99, wid: wid ?? null, oldHw: oldHw || 0 }; this.edgeGeom(e); this.edges.set(id, e);
       this.nodes.get(a).edges.add(id); this.nodes.get(b).edges.add(id);
     }
     for (const n of [...this.nodes.values()]) if (!n.edges.size) this.nodes.delete(n.id);

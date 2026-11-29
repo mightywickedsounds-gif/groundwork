@@ -478,3 +478,13 @@ Tests after batch 6: life, law, lanes and sim pass (sim with lights on every jun
 - **25. People sitting and chatting.** In the daytime people sit on the benches in front of the shops and wait at the bus shelters, and small groups of two or three stand chatting outside shops that are open, one of them talking with their hands. They come and go every few minutes, fewer early and late, nobody overnight, and only when you're zoomed in close enough to see them. (They're scenery: they aren't townspeople from the people list.)
 - **26. School crossings** need schools, which the town doesn't have yet: they come with item 51 (civic buildings), and the school zone crossing and crossing guard will be done then.
 
+Soak test after batch 7: passed at desktop and phone size (no page errors, nothing broken, GPU objects flat).
+
+**Batch 8 (items 27-30): roads that wear**
+- **27. Asphalt ages.** Each road now remembers the game day it was laid (saved with the town; roads in older saves count as old). A new road starts near black and greys over about 12 game days, and when you widen a road the new outer lanes are dark against the grey middle until they weather too. The roads a new town starts with are already old.
+- **28. Tyre wear and oil.** Darker tracks run down the wheel paths of every lane, a blotchy oil line down the middle of each lane, and darker oily patches where cars wait at junctions. They build up as the road ages.
+- **29. Worn paint.** Road paint is bright and whole on a new road; on an old one it's dimmer and chipped, and the crosswalk bars are worn through where the tyres run over them.
+- **30. Raised reflectors** sit on the lane lines of the main roads and country highways (yellow on the centre line, white between lanes): little bumps by day, bright points at night.
+
+Tests after batch 8: bridge, build (0 roads crossing without a junction) and lanes pass.
+

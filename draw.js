@@ -10,8 +10,9 @@ export const hwOf = halfW;
 
 // ---------- geometry builder ----------
 class Geo {
-  constructor(color = false) { this.p = []; this.n = []; this.uv = []; this.c = color ? [] : null; this.i = []; }
-  v(x, y, z, nx = 0, ny = 1, nz = 0, u = x / 10, w = z / 10, col) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, w); if (this.c) this.c.push(...(col || [1, 1, 1])); return this.p.length / 3 - 1; }
+  // color: per-vertex colours (col, else this.cur); aux: a road attribute per vertex (this.curX: age, lane layout, near a stop line)
+  constructor(color = false, aux = false) { this.p = []; this.n = []; this.uv = []; this.c = color ? [] : null; this.x = aux ? [] : null; this.i = []; this.cur = null; this.curX = [1, 0, 0]; }
+  v(x, y, z, nx = 0, ny = 1, nz = 0, u = x / 10, w = z / 10, col) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.uv.push(u, w); if (this.c) this.c.push(...(col || this.cur || [1, 1, 1])); if (this.x) this.x.push(...this.curX); return this.p.length / 3 - 1; }
   tri(a, b, c) { this.i.push(a, b, c); }
   // flat quad on the ground, points [x,z]; winding fixed so it faces up
   flat(a, b, c, d, y, col) { const i = this.v(a[0], y, a[1], 0, 1, 0, undefined, undefined, col), j = this.v(b[0], y, b[1], 0, 1, 0, undefined, undefined, col), k = this.v(c[0], y, c[1], 0, 1, 0, undefined, undefined, col), l = this.v(d[0], y, d[1], 0, 1, 0, undefined, undefined, col); this.up(i, j, k); this.up(i, k, l); }
@@ -40,11 +41,12 @@ class Geo {
       this.up(i, j, l); this.up(i, l, m); u += du;
     }
   }
-  append(o) { const k = this.p.length / 3; this.p.push(...o.p); this.n.push(...o.n); this.uv.push(...o.uv); if (this.c) this.c.push(...(o.c || o.p.map(() => 1))); for (const i of o.i) this.i.push(i + k); }
+  append(o) { const k = this.p.length / 3; this.p.push(...o.p); this.n.push(...o.n); this.uv.push(...o.uv); if (this.c) this.c.push(...(o.c || o.p.map(() => 1))); if (this.x) this.x.push(...(o.x || o.p.map((_, j) => j % 3 ? 0 : 1))); for (const i of o.i) this.i.push(i + k); }
   build() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     if (this.c) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    if (this.x) g.setAttribute('aRoad', new THREE.Float32BufferAttribute(this.x, 3));
     g.setIndex(this.i); return g;
   }
 }
@@ -157,6 +159,29 @@ export function makeMaterials(maxAniso = 8, U = null) {
     pole: new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: .5, metalness: .6 }),
     tex: { brick: photo('brick', A), stone: photo('stone', A), stucco: photo('stucco', A), gravel: photo('gravel', A), shingle: photo('shingle', A), lawn: photo('lawn', A) },
   };
+  // road paint: its vertex colour says how worn it is (new: bright and whole; old: dimmer, chipped and worn through in places)
+  const WEAR = `{ float wear = clamp((1. - vColor.r) * 4.2, 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
+     float chip = smoothstep(.7 - wear * .34, .76 - wear * .34, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
+  M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
+  M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
+  // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
+  { const pa = M.asphalt.onBeforeCompile;
+    M.asphalt.onBeforeCompile = sh => { pa(sh);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vRoad;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vRoad = aRoad;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoad;').replace('#include <color_fragment>', `#include <color_fragment>
+        { float ageF = vRoad.x, mode = vRoad.y;
+          diffuseColor.rgb *= mix(.5, 1., ageF);
+          if (mode > .1 && mode < .9) {
+            float lat = vMapUv.y / .085, x;   // metres across (the texture repeats .85 times every 10 m)
+            if (mode < .35) x = mod(abs(lat), 3.5) - 1.75;
+            else if (mode < .6) x = abs(lat) < 1.75 ? 9. : mod(abs(lat) - 1.75, 3.5) - 1.75;
+            else x = mod(lat, 3.5) - 1.75;
+            float wt = (1. - smoothstep(.14, .42, abs(abs(x) - .86))) * (.6 + .4 * pn1(vPw * .7));
+            float od = (1. - smoothstep(.08, .36, abs(x))) * smoothstep(.35, .75, pn1(vPw * 1.9) * .6 + pn1(vPw * 5.) * .4);
+            diffuseColor.rgb *= (1. - .11 * wt * (.3 + .7 * ageF)) * (1. - .2 * od * ageF) * (1. - .3 * vRoad.z * (1. - smoothstep(.3, 1.4, abs(x))) * smoothstep(.3, .7, pn1(vPw * 1.3)) * (.3 + .7 * ageF));
+          } }`);
+    };
+    M.asphalt.customProgramCacheKey = () => 'asphalt-aged'; }
   // the same concrete for slabs laid out in world space (house driveways, decks), and a plain one with no joints (gutters, curbs)
   M.slab = patchy(new THREE.MeshStandardMaterial({ map: (() => { const t = M.walk.map.clone(); t.repeat.set(10 / 1.5, 10 / 1.5); t.needsUpdate = true; return t; })(), roughness: .93, color: 0xd6d3cc }), .2, 9);
   M.plainMap = walkTex(false);
@@ -169,14 +194,17 @@ export function makeMaterials(maxAniso = 8, U = null) {
 
 // ---------- roads + junctions + markings ----------
 export function buildRoads(net, M, opt = {}) {
-  let RA = new Geo(), A = new Geo(), W = new Geo(), K = new Geo(), MK = new Geo(), MY = new Geo(), IS = new Geo(), GU = new Geo(), CT = new Geo(), TP = new Geo(), SH = new Geo(), GR = new Geo(), inlets = [], holes = [];
+  let RA = new Geo(), A = new Geo(false, true), W = new Geo(), K = new Geo(), MK = new Geo(true), MY = new Geo(true), IS = new Geo(), GU = new Geo(), CT = new Geo(), TP = new Geo(), SH = new Geo(), GR = new Geo(), inlets = [], holes = [];
   let bare = false;   // drawing the raised/sunken middle of an over/underpass: road and paint only (no sidewalk, curb or drains)
   const ST = new Geo(true), MASK = new Geo();   // bridge and cutting concrete; the ground cut out over open cuttings
   const GW = .55, CW = .2;   // concrete gutter along every curb, and the curb's own top
   const PKW = 1.45, PW = new Geo(), parkway = e => e.kind === 'street' && (e.nl || 1) === 1 && !e.tl && !e.ring && !e.oneway && Math.hypot(e.cx, e.cz) > (opt.coreR || 0);
   const nodes = net.nodes, ringCenters = new Map(), deco = [];
   for (const n of nodes.values()) if (n.ring && !ringCenters.has(n.ring)) ringCenters.set(n.ring, net.ringCenter(n.ring));
-  const lamps = [];
+  const lamps = [], reflectors = [];
+  const day = opt.day ?? 0, ageOf = b => b == null || b < -50 ? 1 : Math.max(0, Math.min(1, (day - b) / 12));   // 0 brand new .. 1 weathered (12 days)
+  // how close a point is to where cars stop for a junction (oil drips, darker asphalt)
+  const stopNear = (e, x, z) => { let f = 0; for (const nid of [e.a, e.b]) { const n = nodes.get(nid); if (!n || n.edges.size < 3) continue; const d = Math.hypot(x - n.x, z - n.z) - (n.trim || 0); f = Math.max(f, 1 - Math.max(0, d) / 16); } return f; };
   // one stretch of road along centreline c: asphalt, sidewalks, curbs, markings, lights
   // a painted line at offset o (right of a->b) between arc lengths s0..s1 of polyline m
   function seg(G, m, cm, o, s0, s1, w = .13, dashed = false) {
@@ -196,7 +224,27 @@ export function buildRoads(net, M, opt = {}) {
     if (c.length < 2) return;
     const nr = normals(c);
     if (ends) for (const [i, t] of [[0, ends[0]], [c.length - 1, ends[1]]]) { const L = Math.hypot(t[0], t[1]); if (L > 1e-6) nr[i] = [-t[1] / L, t[0] / L]; }   // exact ends: no slivers where pieces meet
-    A.strip(off(c, nr, -hw - (bare ? .12 : 0)), off(c, nr, hw + (bare ? .12 : 0)), Y_ROAD);
+    {   // the asphalt: dark when new, greying over the days; a widened road's new outer lanes are darker than the old middle.
+        // Its texture coordinates run along and across the road (tens of metres) so the shader can find the wheel paths
+      const aB = ageOf(e.born), aW = e.wid != null && e.oldHw && e.oldHw < hw - .2 ? ageOf(e.wid) : aB, mode = e.ring ? 1 : e.oneway ? .75 : e.tl ? .5 : .25, cc = cumOf(c);
+      const ow = aW !== aB ? e.oldHw : -1, wE = hw + (bare ? .12 : 0), cuts = ow > 0 ? [-wE, -ow, ow, wE] : [-wE, wE];
+      for (let j = 0; j + 1 < cuts.length; j++) {
+        const age = ow > 0 && j !== 1 ? aW : aB, ids = [];
+        for (let k = 0; k < c.length; k++) for (const o of [cuts[j], cuts[j + 1]]) {
+          const x = c[k][0] + nr[k][0] * o, z = c[k][1] + nr[k][1] * o; A.curX = [age, mode, stopNear(e, x, z)];
+          ids.push(A.v(x, Y_ROAD, z, 0, 1, 0, cc[k] / 10, (mode === .75 ? o + hw : o) / 10));
+        }
+        for (let k = 0; k + 1 < c.length; k++) { A.up(ids[2 * k], ids[2 * k + 2], ids[2 * k + 3]); A.up(ids[2 * k], ids[2 * k + 3], ids[2 * k + 1]); }
+      }
+      A.curX = [aB, 0, 0];
+      const pk2 = 1 - .14 * aB; MK.cur = MY.cur = [pk2, pk2, pk2];   // paint: bright when new, dimmer and chipped as it wears
+      // raised reflectors down the lane lines of the main roads and highways (they catch the headlights at night)
+      if (!bare && !e.ring && (e.kind === 'avenue' || (e.nl || 1) > 1 || (opt.rural && opt.rural(e)))) {
+        const L = cc.at(-1), offs = e.oneway ? [] : [[0, 1]];
+        for (let i = 0; i + 1 < (e.nl || 1); i++) { const o = (laneOff(e, i) + laneOff(e, i + 1)) / 2; offs.push([o, 0]); if (!e.oneway) offs.push([-o, 0]); }
+        for (let s0 = 6; s0 < L - 6; s0 += 12) { const p = along(c, cc, s0); for (const [o, y] of offs) reflectors.push([p[0] - p[3] * o, p[1] + p[2] * o, y]); }
+      }
+    }
     const rural = !bare && opt.rural && opt.rural(e);   // out of town: a country road (gravel shoulders, no curb, no sidewalk)
     if (rural) for (const sg of [-1, 1]) {
       SH.strip(off(c, nr, sg * hw), off(c, nr, sg * (hw + 1.8)), Y_ROAD - .012);
@@ -269,7 +317,7 @@ export function buildRoads(net, M, opt = {}) {
     if (F0 > tA + .3) piece(cutPts(e.pts, e.cum, tA, F0), e, hw, 0, lights, [e.pk ? e.pk[0] : 0, 0], [hd(tA), hd(F0)]);
     if (F1 < e.len - tB - .3) piece(cutPts(e.pts, e.cum, F1, e.len - tB), e, hw, 0, lights, [0, e.pk ? e.pk[1] : 0], [hd(F1), hd(e.len - tB)]);
     // the middle: road and paint into their own pieces, lifted onto the height profile, then added in
-    const keep = [A, MK, MY]; A = new Geo(); MK = new Geo(); MY = new Geo(); bare = true;
+    const keep = [A, MK, MY]; A = new Geo(false, true); MK = new Geo(true); MY = new Geo(true); bare = true;
     const c = cutPts(e.pts, e.cum, F0, F1);
     piece(c, e, hw, 0, false, [0, 0], [hd(F0), hd(F1)]);
     bare = false;
@@ -361,12 +409,13 @@ export function buildRoads(net, M, opt = {}) {
     if (x && x[0] > 0 && x[1] > 0 && x[0] < lim && x[1] < lim) ctl = [P1[0] + d1[0] * x[0], P1[1] + d1[1] * x[0]];
     else if (!x || d1[0] * d2[0] + d1[1] * d2[1] < -.98) ctl = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];   // straight on
     const into = (e1.oneway === 1 && e1.b === n.id) || (e1.oneway === -1 && e1.a === n.id);
-    piece(quad(P1, ctl, P2, Math.max(6, Math.ceil(n.trim * 1.6))), { oneway: e1.oneway ? (into ? 1 : -1) : 0, kind: e1.kind, nl: e1.nl, tl: e1.tl, cx: e1.cx, cz: e1.cz, pts: e1.pts, id: e1.id }, hwOf(e1), 0, false, [0, 0], [d1, [-d2[0], -d2[1]]]);
+    piece(quad(P1, ctl, P2, Math.max(6, Math.ceil(n.trim * 1.6))), { oneway: e1.oneway ? (into ? 1 : -1) : 0, kind: e1.kind, nl: e1.nl, tl: e1.tl, cx: e1.cx, cz: e1.cz, pts: e1.pts, id: e1.id, born: Math.max(e1.born ?? -99, e2.born ?? -99) }, hwOf(e1), 0, false, [0, 0], [d1, [-d2[0], -d2[1]]]);
     elbow.add(n.id);
   }
   // junction patches
   for (const n of nodes.values()) {
     if (elbow.has(n.id)) continue;
+    const aJ = Math.min(...[...n.edges].map(id => ageOf(net.edges.get(id).born))), pj = 1 - .14 * aJ; A.curX = [aJ, 0, 0]; MK.cur = MY.cur = [pj, pj, pj];
     const legs = [];
     for (const id of n.edges) {
       const e = net.edges.get(id), hw = hwOf(e), t = n.edges.size > 1 || n.bulb ? n.trim : 0;
@@ -462,7 +511,10 @@ export function buildRoads(net, M, opt = {}) {
         } else stop(MK, p0, p1, L.d);
       }
       if (!n.ring) {   // zebra just inside the junction mouth
+        const tracks = []; for (let i = 0; i < (L.e.nl || 1) + (L.e.tl ? 1 : 0); i++) { const c0 = laneOff(L.e, i); for (const sg of L.e.oneway ? [1, -1] : [1, -1]) for (const w of [-.85, .85]) tracks.push(sg * c0 + w); }
         for (let o = -L.hw + .5; o < L.hw - .3; o += 1.1) {
+          const worn = Math.min(...tracks.map(t => Math.abs(o + .275 - t))) < .42;   // the bars wear through where the tyres run
+          MK.cur = worn ? [pj - .1 - .14 * aJ, pj - .1 - .14 * aJ, pj - .1 - .14 * aJ] : [pj, pj, pj];
           const q = [L.P[0] + L.r[0] * o - L.d[0] * 3.4, L.P[1] + L.r[1] * o - L.d[1] * 3.4];
           const q2 = [q[0] + L.r[0] * .55, q[1] + L.r[1] * .55];
           MK.flat(q, q2, [q2[0] + L.d[0] * 2.6, q2[1] + L.d[1] * 2.6], [q[0] + L.d[0] * 2.6, q[1] + L.d[1] * 2.6], Y_MARK);
@@ -518,7 +570,8 @@ export function buildRoads(net, M, opt = {}) {
     m.renderOrder = -10; m.frustumCulled = false; g.add(m);
   }
   if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4)));
-  add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.mark); add(MY, M.markY); add(IS, M.island);
+  g.userData.reflectors = reflectors;
+  add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.roadMark); add(MY, M.roadMarkY); add(IS, M.island);
   add(PW, M.parkway || (M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5)));
   if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6)));
   if (GR.p.length) add(GR, M.gravelEdge || (M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3)));
