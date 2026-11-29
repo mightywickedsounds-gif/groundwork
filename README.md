@@ -550,3 +550,13 @@ Soak test after batch 14: passed at desktop and phone size.
 
 Tests after batch 15: life and law pass; a separate check put a school and a church in the starting town and saw all 11 of its children at school at once in the morning.
 
+Soak test after batch 15: passed at desktop and phone size.
+
+**Batch 16 (items 54-57): houses that differ, porches, yards**
+- **54. More kinds of house.** About a quarter of houses are now two storeys, and about four in ten have a gable roof (the end walls carried up to the ridge) instead of a hip roof, some of those in grey metal. Picked by each house's own number, so saved towns don't change underneath you.
+- **55. Front porches** on about half the houses: a concrete slab with a step, a shed roof on white posts, and a chair or a porch swing; every front door has a porch light that comes on at dusk while the family is home and awake (left on all night at about one house in six).
+- **56. Front yards.** Most lawns are watered and green, about a quarter are going brown in the heat, and a few have been dug up for a xeriscape yard (mulch and gravel with spiky plants).
+- **57. Back yards** now have things in them: a grill and a patio table with an umbrella on the patio, a shed in a back corner, and here and there a trampoline, a swing set, raised vegetable beds or a clothesline with washing on it (pools were already there).
+
+Tests after batch 16: life passes.
+

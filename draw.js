@@ -833,6 +833,11 @@ function roofMaterial(T) {
   };
   return m;
 }
+function gableGeo() {   // gable roof: base 1x1 at y=0, ridge the full length along x at y=1 (the triangular ends are wall: drawn with the walls)
+  const P = [], add = (...v) => P.push(...v), b0 = [-.5, 0, -.5], b1 = [.5, 0, -.5], b2 = [.5, 0, .5], b3 = [-.5, 0, .5], r0 = [-.5, 1, 0], r1 = [.5, 1, 0];
+  add(...b0, ...r1, ...b1, ...b0, ...r0, ...r1); add(...b2, ...r0, ...b3, ...b2, ...r1, ...r0); add(...b0, ...b1, ...b2, ...b0, ...b2, ...b3);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); return g;
+}
 function roofGeo() {   // hip roof: base 1x1 at y=0, short ridge along x at y=1, sloping on all four sides
   const k = .22, P = [], add = (...v) => P.push(...v);
   const b0 = [-.5, 0, -.5], b1 = [.5, 0, -.5], b2 = [.5, 0, .5], b3 = [-.5, 0, .5], r0 = [-k, 1, 0], r1 = [k, 1, 0];
@@ -1016,7 +1021,7 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
   g.userData.blist = B;
-  const boxesC = [], spires = [];   // coloured boxes: odds and ends round the buildings and lots
+  const boxesC = [], spires = [], porchLights = [], yard = { grill: [], table: [], tramp: [], swing: [], shed: [], bed: [], line: [], gnome: [] };   // coloured boxes: odds and ends round the buildings and lots
   const T = M.tex;
   // each building's own frame: x axis (cos, sin), front = the side facing its street
   const frame = b => {
@@ -1044,7 +1049,12 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const bits = [], awn = [], signs = [], doors = [], chim = [], shrubs = [], mulchBeds = [], mulch = new Geo(), par = new Geo(true), dishes = [];
   let ri = 0;
   const AWN = [[.24, .2, .17], [.12, .25, .2], [.36, .12, .1], [.12, .16, .26], [.55, .45, .3], [.2, .2, .2]];
-  B.forEach((b, i) => {
+  // some houses are two storeys (picked by their id: nothing saved changes)
+  const tall = b => b.kind === 'house' && b.roof && ((b.id * 2654435761) >>> 0) % 100 < 26;
+  const gable = b => b.kind === 'house' && b.roof && ((b.id * 40503 + 17) >>> 0) % 100 < 42;
+  const gm = new THREE.InstancedMesh(gableGeo(), M.roof || (M.roof = roofMaterial(T)), Math.max(1, houses.length)); let gi = 0; gm.castShadow = gm.receiveShadow = true;
+  B.forEach((b0, i) => {
+    const b = tall(b0) ? { ...b0, h: b0.h + 2.7 } : b0;
     const ry = -(b.rot || 0), bc = Math.cos(b.rot || 0), bs = Math.sin(b.rot || 0);   // b.rot turns its own x axis to (cos, sin) on the ground
     const at = (ox, oz) => [b.x + ox * bc - oz * bs, b.z + ox * bs + oz * bc];
     dummy.position.set(b.x, 0, b.z); dummy.rotation.set(0, ry, 0); dummy.scale.set(b.w, b.h, b.d); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix);
@@ -1055,8 +1065,14 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const F = frame(b), hr = (k) => ((b.tone * 9301 + b.id * 49297 + k * 233) % 1000) / 1000;
     if (b.roof) {
       const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3;
-      dummy.position.set(b.x, b.h, b.z); dummy.rotation.set(0, ry + (along ? 0 : Math.PI / 2), 0); dummy.scale.set((along ? b.w : b.d) + .9, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix(); rm.setMatrixAt(ri, dummy.matrix);
-      const rc = [[.34, .33, .32], [.44, .38, .32], [.55, .53, .5], [.4, .34, .28], [.6, .57, .52], [.36, .36, .38]][Math.floor(b.tone * 97) % 6]; col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace); rm.setColorAt(ri++, col);   // composition shingles
+      dummy.position.set(b.x, b.h, b.z); dummy.rotation.set(0, ry + (along ? 0 : Math.PI / 2), 0); dummy.scale.set((along ? b.w : b.d) + .9, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix();
+      const isG = gable(b); if (isG) { dummy.scale.set((along ? b.w : b.d) + .5, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix(); gm.setMatrixAt(gi, dummy.matrix); }   // a gable roof: the ends are wall
+      else rm.setMatrixAt(ri, dummy.matrix);
+      if (isG) { const c0 = facadeOf(b), pc0 = [c0[0] * .97, c0[1] * .97, c0[2] * .97], L0 = (along ? b.w : b.d) / 2, D0 = (along ? b.d : b.w) / 2 + .45, ax = along ? [bc, bs] : [-bs, bc], ay = along ? [-bs, bc] : [bc, bs];
+        for (const sd of [-1, 1]) { const e0 = [b.x + ax[0] * L0 * sd + ay[0] * -D0, b.z + ax[1] * L0 * sd + ay[1] * -D0], e1 = [b.x + ax[0] * L0 * sd + ay[0] * D0, b.z + ax[1] * L0 * sd + ay[1] * D0], top = [b.x + ax[0] * L0 * sd, b.z + ax[1] * L0 * sd];
+          const nx = ax[0] * sd, nz = ax[1] * sd, k0 = par.v(e0[0], b.h, e0[1], nx, 0, nz, 0, 0, pc0), k1 = par.v(e1[0], b.h, e1[1], nx, 0, nz, 0, 0, pc0), k2 = par.v(top[0], b.h + rh, top[1], nx, 0, nz, 0, 0, pc0); par.i.push(k0, k1, k2, k0, k2, k1); } }
+      const rc = [[.34, .33, .32], [.44, .38, .32], [.55, .53, .5], [.4, .34, .28], [.6, .57, .52], [.36, .36, .38]][Math.floor(b.tone * 97) % 6]; col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace); if (isG) gm.setColorAt(gi++, col); else rm.setColorAt(ri++, col);   // composition shingles (a metal roof on some gables)
+      if (isG && hr(92) < .3) gm.setColorAt(gi - 1, col.setRGB(.62, .64, .66, THREE.SRGBColorSpace));
       if (b.kind === 'house') {
         // garage door on the driveway side, front door on the other; a chimney on some
         const side = b.tone < .5 ? -1 : 1, o = side * Math.max(0, F.hw - 2.9), go = Math.max(-F.hw + 2.6, Math.min(F.hw - 2.6, o));
@@ -1072,6 +1088,16 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         if (F.hw > 3.2) doors.push([b.x + F.n[0] * (F.hf + wf + .04) + F.t[0] * go, b.z + F.n[1] * (F.hf + wf + .04) + F.t[1] * go, 4.8, 2.25, Math.atan2(-F.t[1], F.t[0]), 0]);
         const fo = -side * Math.min(F.hw - 1, Math.max(1.5, F.hw * .35));
         doors.push([b.x + F.n[0] * (F.hf + .04) + F.t[0] * fo, b.z + F.n[1] * (F.hf + .04) + F.t[1] * fo, 1.05, 2.15, Math.atan2(-F.t[1], F.t[0]), 1]);
+        // a front porch on about half the houses: a slab and a step, a shed roof on white posts, a chair or a swing, a light by the door
+        if (hr(93) < .55) { const pw = Math.min(F.hw - 1, 3.2 + hr(94) * 2.5), pd = 2.2, yawP = Math.atan2(-F.t[1], F.t[0]), Q2 = (n2, t2) => [b.x + F.n[0] * n2 + F.t[0] * t2, b.z + F.n[1] * n2 + F.t[1] * t2];
+          const pc2 = Q2(F.hf + pd / 2, fo); boxesC.push([pc2[0], 0, pc2[1], pw * 2, .32, pd, yawP, .72, .71, .68]);
+          const st = Q2(F.hf + pd + .3, fo); boxesC.push([st[0], 0, st[1], 1.4, .16, .6, yawP, .72, .71, .68]);
+          const rf = Q2(F.hf + pd / 2 + .1, fo); boxesC.push([rf[0], 2.75, rf[1], pw * 2 + .4, .14, pd + .5, yawP, rc[0] * .9, rc[1] * .9, rc[2] * .9]);
+          for (const t2 of [-pw + .25, pw - .25, ...(pw > 4 ? [0] : [])]) { const pp = Q2(F.hf + pd - .2, fo + t2); boxesC.push([pp[0], .32, pp[1], .18, 2.45, .18, yawP, .95, .95, .93]); }
+          if (hr(95) < .5) { const ch = Q2(F.hf + .8, fo + pw * .55); boxesC.push([ch[0], .32, ch[1], .6, .5, .6, yawP, .42, .3, .2], [ch[0], .82, ch[1], .6, .55, .08, yawP, .42, .3, .2]); }
+          else { const sw = Q2(F.hf + .6, fo - pw * .45); boxesC.push([sw[0], .75, sw[1], 1.6, .12, .5, yawP, .82, .8, .74], [sw[0], 1.75, sw[1], .03, 1, .03, yawP, .2, .2, .2]); }
+        }
+        { const lp = [b.x + F.n[0] * (F.hf + .1) + F.t[0] * (fo + .8), b.z + F.n[1] * (F.hf + .1) + F.t[1] * (fo + .8)]; porchLights.push([lp[0], 1.95, lp[1], Math.atan2(F.n[0], F.n[1]), b.id]); }
         if (hr(6) < .3) { const p = at(-F.n[0] * 0 + (along ? 0 : 0), 0), bx = b.x - F.n[0] * (F.hf - .6) + F.t[0] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1), bz = b.z - F.n[1] * (F.hf - .6) + F.t[1] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1); void p; dishes.push([bx, b.h + .3, bz, Math.atan2(F.n[1], -F.n[0]) + 2.4, .8]); }   // a satellite dish at the back
         if (hr(1) < .35) { const ex = (along ? b.w : b.d) / 2 - .5, p = along ? at(ex * (hr(2) < .5 ? 1 : -1), 0) : at(0, ex * (hr(2) < .5 ? 1 : -1)); chim.push([p[0], p[1], 1.3, b.h + rh * .75 + .9, 1.1, ry, hr(3)]); }
         // foundation shrubs along the front
@@ -1141,7 +1167,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       }
     }
   });
-  bm.count = bi; rm.count = ri;
+  bm.count = bi; rm.count = ri; gm.count = gi; if (gi) g.add(gm);
   if (bm.instanceColor) bm.instanceColor.needsUpdate = true; if (rm.instanceColor) rm.instanceColor.needsUpdate = true;
   g.add(bm); if (ri) g.add(rm);
   if (par.p.length) { const m = new THREE.Mesh(par.build(), M.parapet || (M.parapet = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }))); m.castShadow = m.receiveShadow = true; g.add(m); }
@@ -1383,7 +1409,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   if (parks.p.length) { const m = new THREE.Mesh(parks.build(), M.park || (M.park = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x9cb46a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), .35, 8, 'diffuseColor.rgb *= .94 + .1 * smoothstep(.45, .55, abs(fract(vPw.x / 6.) - .5) * 2.);'))); m.receiveShadow = true; g.add(m); }
   // houses: a lawn, a concrete driveway to the street, a wooden privacy fence round the back yard, sometimes a pool
-  const lawn = new Geo(), pool = new Geo(), deck = new Geo(), fence = [], boxes = [], postBoxes = [];
+  const lawn = new Geo(true), pool = new Geo(), deck = new Geo(), fence = [], boxes = [], postBoxes = [];
   for (const m of mulchBeds) mulch.flat(m[0], m[1], m[2], m[3], .045);
   for (const b of B) {
     if (b.kind !== 'house') continue;
@@ -1406,7 +1432,11 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     }
     if (b.lw > 0) {   // fence: along the back lot line and down both sides to the house
       const rear = Math.max(4, Math.min(16, (b.ld || 30) - 7 - hf * 2)), bk = hf + rear, half = b.lw / 2;
-      lawn.flat(q(-bk, -half), q(-bk, half), q(hf + Math.max(0, len), half), q(hf + Math.max(0, len), -half), .03);
+      // the lawn: most watered and green, some going brown in the heat, a few dug up for a xeriscape front yard (gravel, agave, yucca)
+      const lh = ((b.id * 2246822519) >>> 0) % 100, lc = lh < 62 ? [1, 1, 1] : lh < 86 ? [1.18, 1.06, .72] : [1.3, 1.12, .62];
+      lawn.flat(q(-bk, -half), q(-bk, half), q(hf + Math.max(0, len), half), q(hf + Math.max(0, len), -half), .03, lc);
+      if (lh >= 93 && len > 3) { mulch.flat(q(hf + .3, -half + .5), q(hf + .3, half - .5), q(hf + len - .4, half - .5), q(hf + len - .4, -half + .5), .046);
+        for (let k = 0; k < 4; k++) { const p2 = q(hf + 1 + (k % 2) * (len - 2) * .6, (k - 1.5) * half * .45); yard.gnome.push([p2[0], p2[1], k * 1.3, 1]); } }
       // (a fence stops short of any road built across the yard since: it never runs over a sidewalk or into a bridge wall)
       // (...or across a parking lot or another building put up next door)
       const clearOf = (x, z) => { const h = opt.net && opt.net.nearestEdge(x, z, 30); if (h && h.d <= halfW(h.e) + WALK_W + .4) return false; return !solids.some(q => inRect(q, x, z)); };
@@ -1423,6 +1453,15 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       const h = ((b.id * 7919 + Math.floor(b.tone * 1000)) % 100) / 100;
       if (rear > 9 && h < .22) { const pw = Math.min(2.2, half - 3), t0 = hf + 2.2, t1 = Math.min(bk - 2, t0 + 6.5), so = (h < .11 ? 1 : -1) * Math.max(0, Math.min(2, half - pw - 3)); if (pw > 1.4 && t1 - t0 > 4) { deck.flat(q(-t0 + 1.2, -pw - 1.2, so), q(-t0 + 1.2, pw + 1.2, so), q(-t1 - 1, pw + 1.2, so), q(-t1 - 1, -pw - 1.2, so), .05); pool.flat(q(-t0, -pw, so), q(-t0, pw, so), q(-t1, pw, so), q(-t1, -pw, so), .065); } }
       else if (rear > 6) deck.flat(q(-hf, -Math.min(hp, 3.5)), q(-hf, Math.min(hp, 3.5)), q(-hf - 3.2, Math.min(hp, 3.5)), q(-hf - 3.2, -Math.min(hp, 3.5)), .05);
+      // what's in the back yard: a grill and a patio table on the patio, a shed in a back corner, and now and then a trampoline,
+      // a swing set, raised garden beds or a clothesline
+      { const yh = k => (((b.id + 7) * 2654435761 ^ k * 40503) >>> 0) % 1000 / 1000, ang = Math.atan2(-fzv, fxv), pool2 = rear > 9 && h < .22;
+        if (rear > 6) { const gp = q(-hf - 1.2, Math.min(hp, 3.5) - .6); yard.grill.push([gp[0], gp[1], ang, 1]); const tp = q(-hf - 1.7, -.6); yard.table.push([tp[0], tp[1], ang, 1]); }
+        if (rear > 8 && half > 6 && yh(1) < .7) { const sp = q(-bk + 1.6, (yh(2) < .5 ? 1 : -1) * (half - 1.8)); yard.shed.push([sp[0], sp[1], ang, 1]); }
+        if (rear > 11 && !pool2 && yh(3) < .3) { const t2 = q(-bk + 4.5, (yh(4) < .5 ? -1 : 1) * Math.max(0, half - 4.5)); yard.tramp.push([t2[0], t2[1], 0, 1]); }
+        else if (rear > 10 && !pool2 && yh(3) < .5) { const t2 = q(-bk + 3.5, (yh(4) < .5 ? -1 : 1) * Math.max(0, half - 4)); yard.swing.push([t2[0], t2[1], ang, 1]); }
+        if (rear > 9 && yh(5) < .35) for (let k = 0; k < 2; k++) { const t2 = q(-bk + 1.4, -1.5 + k * 3 - (yh(2) < .5 ? 3 : -3)); yard.bed.push([t2[0], t2[1], ang, 1]); }
+        if (rear > 8 && yh(6) < .2) { const t2 = q(-(hf + bk) / 2 - 1, 0); yard.line.push([t2[0], t2[1], ang, 1]); } }
     }
   }
   // garden apartments: balconies with their clutter, an open stair at one end, carports over the first row of the lot, a fenced pool out back
@@ -1513,6 +1552,25 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const wm = new THREE.InstancedMesh(M.packGeo || (M.packGeo = new THREE.BoxGeometry(.4, .3, .25).translate(0, 0, .12)), M.packMat || (M.packMat = new THREE.MeshBasicMaterial({ color: 0x555048, toneMapped: false })), wallPacks.length);
     wallPacks.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); g.add(wm);
   }
+  // back-yard things
+  const YG = M.yardGeos || (M.yardGeos = {
+    grill: mergeGeometries([paint(new THREE.CylinderGeometry(.32, .3, .35, 10).rotateZ(Math.PI / 2).scale(1, 1, .8).translate(0, .95, 0), [.08, .08, .09]), ...[-.25, .25].map(x => paint(new THREE.BoxGeometry(.04, .8, .04).translate(x, .4, 0), [.2, .2, .2])), paint(new THREE.BoxGeometry(.4, .03, .4).translate(.55, .85, 0), [.4, .4, .42])]),
+    table: mergeGeometries([paint(new THREE.CylinderGeometry(.55, .55, .04, 12).translate(0, .74, 0), [.9, .9, .88]), paint(new THREE.CylinderGeometry(.04, .04, .74, 6).translate(0, .37, 0), [.2, .2, .2]), paint(new THREE.CylinderGeometry(.02, .02, 2.2, 5).translate(0, 1.1, 0), [.85, .85, .85]), paint(new THREE.ConeGeometry(1.25, .4, 8, 1, true).translate(0, 2.2, 0), [.12, .35, .55]),
+      ...[0, 1, 2, 3].map(k => paint(new THREE.BoxGeometry(.45, .05, .45).translate(Math.cos(k * 1.57) * .85, .45, Math.sin(k * 1.57) * .85), [.85, .85, .82]))]),
+    tramp: mergeGeometries([paint(new THREE.CylinderGeometry(1.8, 1.8, .06, 20).translate(0, .9, 0), [.07, .07, .08]), paint(new THREE.TorusGeometry(1.85, .07, 4, 24).rotateX(Math.PI / 2).translate(0, .9, 0), [.15, .4, .7]), ...[0, 1, 2, 3, 4, 5].map(k => paint(new THREE.BoxGeometry(.05, .9, .05).translate(Math.cos(k * 1.05) * 1.8, .45, Math.sin(k * 1.05) * 1.8), [.5, .5, .52]))]),
+    swing: mergeGeometries([paint(new THREE.CylinderGeometry(.05, .05, 3.2, 6).rotateZ(Math.PI / 2).translate(0, 2.2, 0), [.25, .45, .3]), ...[[-1.5, -.7], [-1.5, .7], [1.5, -.7], [1.5, .7]].map(([x, z]) => paint(new THREE.CylinderGeometry(.04, .04, 2.35, 5).rotateX(z * .35).translate(x, 1.1, z * .2), [.25, .45, .3])),
+      ...[-.6, .6].map(x => paint(new THREE.BoxGeometry(.45, .04, .2).translate(x, .5, 0), [.75, .15, .12])), ...[-.82, -.38, .38, .82].map(x => paint(new THREE.BoxGeometry(.02, 1.7, .02).translate(x, 1.35, 0), [.3, .3, .3]))]),
+    shed: mergeGeometries([paint(new THREE.BoxGeometry(2.4, 2, 1.8).translate(0, 1, 0), [.72, .62, .48]), paint(new THREE.BoxGeometry(2.6, .1, 2.1).rotateX(.18).translate(0, 2.15, 0), [.32, .32, .34]), paint(new THREE.BoxGeometry(1, 1.7, .04).translate(0, .85, .91), [.55, .47, .36])]),
+    bed: mergeGeometries([paint(new THREE.BoxGeometry(2.4, .35, 1).translate(0, .17, 0), [.5, .38, .26]), paint(new THREE.BoxGeometry(2.3, .04, .9).translate(0, .35, 0), [.2, .14, .1]), ...[0, 1, 2, 3, 4].map(k => paint(new THREE.SphereGeometry(.22, 6, 4).translate(-.9 + k * .45, .45, 0), [.22, .45, .18]))]),
+    line: mergeGeometries([...[-2, 2].map(x => paint(new THREE.BoxGeometry(.06, 1.9, .06).translate(x, .95, 0), [.55, .55, .55])), paint(new THREE.BoxGeometry(4, .01, .01).translate(0, 1.85, 0), [.8, .8, .8]),
+      ...[[-1.3, [.85, .2, .2]], [-.5, [.95, .95, .95]], [.3, [.2, .35, .7]], [1.2, [.95, .85, .3]]].map(([x, c]) => paint(new THREE.BoxGeometry(.55, .6, .01).translate(x, 1.55, 0), c))]),
+    gnome: mergeGeometries([paint(new THREE.SphereGeometry(.4, 6, 4).scale(1, .5, 1).translate(0, .1, 0), [.78, .74, .66]), ...[0, 1, 2].map(k => paint(new THREE.ConeGeometry(.04, .5, 3).rotateZ((k - 1) * .5).translate((k - 1) * .12, .45, 0), [.45, .55, .5]))]),
+  });
+  for (const [k, list] of Object.entries(yard)) {
+    if (!list.length) continue; const ym = new THREE.InstancedMesh(YG[k], M.signal || (M.signal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: .3 })), list.length);
+    list.forEach((q, i) => { dummy.position.set(q[0], .03, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); ym.setMatrixAt(i, dummy.matrix); }); ym.castShadow = Q.shadows > 1; ym.receiveShadow = true; g.add(ym);
+  }
+  g.userData.porchLights = porchLights;
   if (boxesC.length) {   // odds and ends: dock pads, trailers and their cabs, dumpsters, an ice chest and an air pump
     const xm = new THREE.InstancedMesh(box, M.oddsMat || (M.oddsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .65, metalness: .15 })), boxesC.length);
     boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
@@ -1524,7 +1582,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     g.add(pm);
   }
   if (mulch.p.length) { const m = new THREE.Mesh(mulch.build(), M.mulch || (M.mulch = patchy(new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), .5, 1.5))); m.receiveShadow = true; g.add(m); }
-  if (lawn.p.length) { const m = new THREE.Mesh(lawn.build(), M.lawn || (M.lawn = patchy(new THREE.MeshStandardMaterial({ map: T.grass, color: 0xb6c88e, roughness: 1 }), .22, 7))); m.receiveShadow = true; g.add(m); }
+  if (lawn.p.length) { const m = new THREE.Mesh(lawn.build(), M.lawn || (M.lawn = patchy(new THREE.MeshStandardMaterial({ map: T.grass, color: 0xb6c88e, vertexColors: true, roughness: 1 }), .22, 7))); m.receiveShadow = true; g.add(m); }
   if (drive.p.length) { const m = new THREE.Mesh(drive.build(), M.slab); m.receiveShadow = true; g.add(m); }
   if (deck.p.length) { const m = new THREE.Mesh(deck.build(), M.slab); m.receiveShadow = true; g.add(m); }
   if (boxes.length) {

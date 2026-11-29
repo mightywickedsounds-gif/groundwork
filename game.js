@@ -418,6 +418,10 @@ function rebuildCity() {
   contactB = new THREE.InstancedMesh(contactGeo, contactMat, Math.max(1, city.buildings.length)); contactB.renderOrder = 1;
   city.buildings.forEach((b, i) => { dummy.position.set(b.x, b.kind === 'house' ? .09 : .07, b.z); dummy.rotation.set(0, -(b.rot || 0), 0); dummy.scale.set(b.w + 5, 1, b.d + 5); dummy.updateMatrix(); contactB.setMatrixAt(i, dummy.matrix); });
   dummy.scale.set(1, 1, 1); scene.add(contactB);
+  // porch lights: a small lamp by each front door
+  if (porchM) { scene.remove(porchM); porchM.dispose(); porchM = null; }
+  const PL = cityG.userData.porchLights || [];
+  if (PL.length) { porchM = new THREE.InstancedMesh(porchGeo, porchMat, PL.length); PL.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); porchM.setMatrixAt(i, dummy.matrix); porchM.setColorAt(i, col.setRGB(.2, .18, .15)); }); scene.add(porchM); porchM.userData.list = PL; }
   scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true);
   buildLamps();
   const b = city.bounds(); camBox = { x0: b.x0 - 250, x1: b.x1 + 250, z0: b.z0 - 250, z1: b.z1 + 250 };
@@ -1523,10 +1527,14 @@ function updateOccupancy(force) {
     A.setX(i, v);
   });
   A.needsUpdate = true;
+  // porch lights on from dusk until the family goes to bed (left on all night at about one house in six), off by day
+  if (porchM) { const dark = h > 19.2 || h < 6.3; porchM.userData.list.forEach((q, i) => { const fam = home.get(q[4]) || 0, up = (in_.get(q[4]) || 0) > 0, allNight = hsh(q[4], 41) < .17;
+      porchM.setColorAt(i, dark && fam && (up || allNight) ? col.setRGB(2.4, 1.7, .9) : col.setRGB(.2, .18, .15)); }); porchM.instanceColor.needsUpdate = true; }
   if (openSigns) openSigns.forEach((q, i) => openMesh.setColorAt(i, bizOpen(q.b, h) ? col.setRGB(1.6, .12, .1) : col.setRGB(.12, .03, .03))), openMesh && openMesh.instanceColor && (openMesh.instanceColor.needsUpdate = true);
 }
 // OPEN signs in the shop windows: lit red while the shop is open
-let openSigns = null, openMesh = null;
+let openSigns = null, openMesh = null, porchM = null;
+const porchGeo = new THREE.BoxGeometry(.16, .26, .14).translate(0, 0, .07), porchMat = new THREE.MeshBasicMaterial({ toneMapped: false });
 function buildOpenSigns() {
   if (openMesh) { scene.remove(openMesh); openMesh.dispose(); openMesh = null; } openSigns = [];
   for (const b of city.buildings) {
