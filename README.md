@@ -448,3 +448,9 @@ The owner sent a list of 100 things to make the town and the land round it look 
 
 Tests after batches 1-2: life passes, and the soak test (the game playing itself at desktop and phone size, 30 actions each) passes with no page errors and no GPU objects piling up. The browser check (play.cjs) has one failure that was already there before this round: "traffic runs" sees no finished trips in the first 2 minutes of a new town (since round 25, trips end only once the car has stopped). (Batches 1 and 2 went into one commit: the first soak run was cut short.)
 
+**Batch 3 (items 9-12): ponds, empty lots and mowing**
+- **9. Stock ponds.** Up to six ponds in the pastures: brown-green water that reflects the sky, in an uneven hollow with wet mud at the edge and dry, trampled mud round it. Beside each one stands an old steel farm windmill with its wheel turning (slowly, even when the game is paused) and a round galvanized stock tank.
+- **10. Vacant lots look vacant.** Gaps in town where nothing has been built yet (about 20 m by 26 m of street frontage) now show a mown band round the edge, tall straw-coloured weeds in the middle, tyre tracks in from the street on about half of them, and a red and white "For Sale" sign on about a third. When a building goes up there, the lot is gone.
+- **11. Mowing.** Park lawns have mowing stripes. Along the country roads a mown strip runs beside the gravel shoulder (a light pass and a dark pass of the mower, ragged at the outer edge), and beyond it the pasture is left rough, with tall tufts of bunchgrass.
+- **12. Worn footpaths.** Where an empty lot sits on a corner or backs onto another street, a dirt path is worn across it the way people would cut through. (It's drawn only: people on foot still keep to the sidewalks and crosswalks.)
+

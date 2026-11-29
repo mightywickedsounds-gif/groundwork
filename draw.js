@@ -1108,7 +1108,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     if (!list.length) continue; const im = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((q, i) => { dummy.position.set(q[0], .05, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); }); im.castShadow = Q.shadows > 1; g.add(im);
   }
-  if (parks.p.length) { const m = new THREE.Mesh(parks.build(), M.park || (M.park = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x9cb46a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), .35, 8))); m.receiveShadow = true; g.add(m); }
+  if (parks.p.length) { const m = new THREE.Mesh(parks.build(), M.park || (M.park = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x9cb46a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), .35, 8, 'diffuseColor.rgb *= .94 + .1 * smoothstep(.45, .55, abs(fract(vPw.x / 6.) - .5) * 2.);'))); m.receiveShadow = true; g.add(m); }
   // houses: a lawn, a concrete driveway to the street, a wooden privacy fence round the back yard, sometimes a pool
   const lawn = new Geo(), pool = new Geo(), deck = new Geo(), fence = [], boxes = [];
   for (const m of mulchBeds) mulch.flat(m[0], m[1], m[2], m[3], .045);

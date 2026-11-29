@@ -254,7 +254,7 @@ function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q); scene.add(sceneryG);
-  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE }); scene.add(countryG);
+  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex } }); scene.add(countryG);
   townMask(city, maskData); maskTex.needsUpdate = true;
   disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net });
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
@@ -1360,7 +1360,7 @@ function frame(now) {
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
-  if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : 0));
+  if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);

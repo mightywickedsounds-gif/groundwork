@@ -172,6 +172,50 @@ function flowerGeo(rgb, seed, spike) {
   return merge(parts);
 }
 const gaugeGeo = () => merge([tint(new THREE.BoxGeometry(.12, 1.6, .06).translate(0, .8, 0), lin(.92, .92, .9)), ...[.3, .7, 1.1, 1.5].map(y => tint(new THREE.BoxGeometry(.125, .05, .065).translate(0, y, 0), [.03, .03, .03]))]);
+// an old farm windmill: a steel lattice tower, a platform, the fan wheel (drawn on its own so it can turn) and a tail vane
+function towerGeo() {
+  const S = lin(.55, .56, .57), parts = [], H = 9;
+  for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {   // legs: from the corners of a 2 m square up to a 0.2 m one
+    const d = new THREE.Vector3(-a * .9, H, -b * .9), g = new THREE.CylinderGeometry(.05, .06, d.length(), 4).translate(0, d.length() / 2, 0);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())); g.translate(a, 0, b); parts.push(tint(g, S));
+  }
+  for (let k = 1; k < 5; k++) { const y = k * 1.8, w = 2 * (1 - y / H * .9) + .1; for (const [rx, x, z] of [[0, 0, w / 2], [0, 0, -w / 2], [1, w / 2, 0], [1, -w / 2, 0]]) { const g = new THREE.BoxGeometry(w, .04, .04); if (rx) g.rotateY(Math.PI / 2); parts.push(tint(g.translate(x, y, z), S)); } }
+  parts.push(tint(new THREE.BoxGeometry(.9, .06, .9).translate(0, H - .3, 0), lin(.45, .4, .34)));
+  parts.push(tint(new THREE.CylinderGeometry(.04, .04, 1.6, 5).rotateX(Math.PI / 2).translate(0, H + .2, -.7), S));
+  parts.push(tint(new THREE.BoxGeometry(.03, .9, 1.4).translate(0, H + .3, -1.9), lin(.75, .74, .7)));   // tail vane
+  parts.push(tint(new THREE.CylinderGeometry(.04, .04, H, 4).translate(.15, H / 2, .15), S));           // pump rod
+  return merge(parts);
+}
+function fanGeo() {   // the wheel, facing +z, centred on its hub
+  const parts = [tint(new THREE.CylinderGeometry(.18, .18, .25, 8).rotateX(Math.PI / 2), lin(.3, .3, .3))];
+  for (let k = 0; k < 18; k++) { const a = k / 18 * 6.283; parts.push(tint(new THREE.BoxGeometry(.24, 1.25, .02).translate(0, 1.15, 0).rotateY(.35).rotateZ(a), lin(.78, .78, .76))); }
+  for (const r of [.6, 1.75]) parts.push(tint(new THREE.TorusGeometry(r, .025, 4, 24), lin(.5, .5, .5)));
+  return merge(parts);
+}
+const tankGeo = () => merge([tint(new THREE.CylinderGeometry(2.4, 2.4, .8, 20, 1, true).translate(0, .4, 0), lin(.68, .7, .7)), tint(new THREE.CylinderGeometry(2.38, 2.38, .02, 20).translate(0, .62, 0), lin(.2, .26, .22))]);
+// tall rough bunchgrass and weeds: a tuft of thin leaning blades
+function weedGeo(seed, rgb) {
+  const parts = [];
+  for (let k = 0; k < 16; k++) { const a = hash(seed, k) * 6.28, h = .35 + hash(seed, k, 2) * .55, lean = .15 + hash(seed, k, 3) * .45, r = hash(seed, k, 4) * .25;
+    parts.push(tint(new THREE.ConeGeometry(.035, h, 3).translate(0, h / 2, 0).rotateZ(lean).rotateY(a).translate(Math.cos(a) * r, 0, Math.sin(a) * r), rgb, .3, seed + k)); }
+  return merge(parts);
+}
+// a "For Sale" sign on two posts
+let saleTex = null;
+function saleGeo() {
+  const g = new THREE.BoxGeometry(1.2, .8, .04); g.translate(0, 1.15, 0);
+  const posts = merge([tint(new THREE.BoxGeometry(.08, 1.5, .08).translate(-.5, .75, -.05), lin(.85, .85, .82)), tint(new THREE.BoxGeometry(.08, 1.5, .08).translate(.5, .75, -.05), lin(.85, .85, .82))]);
+  return { board: g, posts };
+}
+function saleMaterial() {
+  if (saleTex || typeof document === 'undefined') return saleTex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 170; const x = c.getContext('2d');
+  x.fillStyle = '#f4f2ec'; x.fillRect(0, 0, 256, 170); x.fillStyle = '#b3241c'; x.fillRect(0, 0, 256, 60); x.fillRect(0, 150, 256, 20);
+  x.fillStyle = '#fff'; x.font = '800 40px Overpass, sans-serif'; x.textAlign = 'center'; x.fillText('FOR SALE', 128, 45);
+  x.fillStyle = '#222'; x.font = '700 26px Overpass, sans-serif'; x.fillText('LAND', 128, 100); x.font = '600 20px Overpass, sans-serif'; x.fillText('555-0142', 128, 135);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  saleTex = new THREE.MeshStandardMaterial({ map: t, roughness: .6 }); return saleTex;
+}
 let TEXL = null;
 const GEO = {}, geo = (k, f) => GEO[k] || (GEO[k] = f());
 let MAT = null;
@@ -183,6 +227,31 @@ function inst(G, g, list, shadow, recv = true) {
   list.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(q[7] || 0, q[3], q[8] || 0); d.scale.set(q[4], q[5] ?? q[4], q[6] ?? q[4]); d.updateMatrix(); m.setMatrixAt(i, d.matrix); });
   m.castShadow = shadow; m.receiveShadow = recv; G.add(m); return m;
 }
+
+// a flat ribbon on the ground with vertex colours and alpha: cols = [[offset, [r,g,b,a]], ...] across it, P = centre points
+function ribbon(acc, P, cols, yOf, jit = 0, seed = 0) {
+  let prev = null;
+  for (let k = 0; k < P.length; k++) {
+    if (!P[k]) { prev = null; continue; }
+    const a = P[Math.max(0, k - 1)] || P[k], b = P[Math.min(P.length - 1, k + 1)] || P[k], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
+    const [x, z] = P[k], y = yOf(x, z), row = [];
+    cols.forEach(([o, c], m) => { const oo = o + (jit ? (hash(k, m, seed) - .5) * jit : 0), px = x + nx * oo, pz = z + nz * oo; row.push(acc.p.length / 3); acc.p.push(px, y, pz); acc.c.push(...lin(c[0], c[1], c[2]), c[3]); acc.uv.push(px / 2.5, pz / 2.5); });
+    if (prev) for (let m = 0; m + 1 < cols.length; m++) acc.i.push(prev[m], row[m + 1], row[m], prev[m], prev[m + 1], row[m + 1]);
+    prev = row;
+  }
+}
+function ribbonMesh(acc, mat) {
+  if (!acc.i.length) return null;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(acc.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(acc.c, 4)); g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2)); g.setIndex(acc.i);
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.p.map((v, k) => k % 3 === 1 ? 1 : 0), 3));
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.renderOrder = -1; return m;
+}
+const groundMat = (k, tex, rep) => {
+  if (GEO[k]) return GEO[k];
+  const m = GEO[k] = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  if (tex) { const t = tex.clone(); t.repeat.set(rep, rep); t.needsUpdate = true; m.map = t; }
+  return m;
+};
 
 export function buildCountry(net, city, Q, opt = {}) {
   const G = new THREE.Group(), seed = city.seed | 0, K = landKit(net, city), rural = opt.rural || (() => false);
@@ -403,7 +472,90 @@ export function buildCountry(net, city, Q, opt = {}) {
     }
   }
   tickBeasts(0);
-  G.userData.animals = beasts.length; G.userData.info = { creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
-  G.userData.tick = dt => { if (dt > 0) tickBeasts(Math.min(dt, .5)); };
+  // ---- stock ponds: brown-green water in a scraped hollow, muddy banks, an old windmill and a round stock tank ----
+  const ponds = { p: [], c: [], uv: [], i: [] }, banks = { p: [], c: [], uv: [], i: [] }, towers = [], fans = [], tanks = [];
+  for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
+    if (towers.length >= 6) break;
+    const x = i * 260 + hash(i, j, seed + 701) * 180, z = j * 260 + hash(i, j, seed + 702) * 180;
+    if (hash(i, j, seed + 703) > .3 || Math.max(Math.abs(x), Math.abs(z)) > EDGE - 40 || !K.open(x, z, 34)) continue;
+    const R = 9 + hash(i, j, seed + 704) * 8, N = 28, ci = ponds.p.length / 3;
+    ponds.p.push(x, .06, z); ponds.c.push(...lin(.2, .24, .17), 1); ponds.uv.push(0, 0);
+    const rim = [];
+    for (let k = 0; k <= N; k++) { const a = k / N * 6.283, r = R * (.78 + vnoise(Math.cos(a) * 2 + i * 3, Math.sin(a) * 2 + j * 3) * .45); rim.push([x + Math.cos(a) * r, z + Math.sin(a) * r, a]); }
+    rim.forEach(([px, pz]) => { ponds.p.push(px, .06, pz); ponds.c.push(...lin(.24, .26, .19), 1); ponds.uv.push(0, 0); });
+    for (let k = 0; k < N; k++) ponds.i.push(ci, ci + 2 + k, ci + 1 + k);
+    // the bank: wet mud at the water's edge, dry cracked mud, fading into the grass (cattle trample it bare)
+    const b0 = banks.p.length / 3;
+    rim.forEach(([px, pz, a]) => { const dx = Math.cos(a), dz = Math.sin(a); for (const [o, c] of [[-.6, [.55, .45, .35, 1]], [1.6, [.85, .72, .55, 1]], [4.5, [1, .88, .68, .9]], [8, [1, .9, .7, 0]]]) { banks.p.push(px + dx * o, .045, pz + dz * o); banks.c.push(...lin(c[0], c[1], c[2]), c[3]); banks.uv.push((px + dx * o) / 2.5, (pz + dz * o) / 2.5); } });
+    for (let k = 0; k < N; k++) for (let m = 0; m < 3; m++) { const a = b0 + k * 4 + m, b = b0 + (k + 1) * 4 + m; banks.i.push(a, b, a + 1, b, b + 1, a + 1); }
+    const wa = hash(i, j, seed + 705) * 6.28, wx = x + Math.cos(wa) * (R + 9), wz = z + Math.sin(wa) * (R + 9);
+    if (K.open(wx, wz, 3)) { towers.push([wx, 0, wz, 0, 1]); fans.push({ x: wx, z: wz, y: 9.2, a: hash(i, j, 9) * 6, v: .8 + hash(i, j, 10) * .8 }); tanks.push([wx + 4, 0, wz + 1.5, 0, 1]); }
+  }
+  if (ponds.i.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ponds.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(ponds.c, 4)); g.setIndex(ponds.i);
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(ponds.p.map((v, k) => k % 3 === 1 ? 1 : 0), 3));
+    const m = new THREE.Mesh(g, GEO.pondMat || (GEO.pondMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .12, metalness: .05, envMapIntensity: .9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })));
+    m.receiveShadow = true; G.add(m);
+  }
+  const bm = ribbonMesh(banks, groundMat('mud', opt.tex && opt.tex.dry, .5)); if (bm) G.add(bm);
+  inst(G, geo('tower', towerGeo), towers, Q.shadows > 0); inst(G, geo('tank', tankGeo), tanks, sh);
+  const fanM = fans.length ? new THREE.InstancedMesh(geo('fan', fanGeo), material(), fans.length) : null;
+  if (fanM) { fanM.castShadow = Q.shadows > 0; G.add(fanM); }
+  const fd = new THREE.Object3D();
+  const tickFans = dt => { if (!fanM) return; fans.forEach((f, i) => { f.a += dt * f.v * 2; fd.position.set(f.x, f.y, f.z + .05); fd.rotation.set(0, 0, f.a); fd.updateMatrix(); fanM.setMatrixAt(i, fd.matrix); }); fanM.instanceMatrix.needsUpdate = true; };
+  tickFans(0);
+  // ---- mown strips along the country roads (stripes from the mower), rough tall grass beyond ----
+  const mown = { p: [], c: [], uv: [], i: [] }, tall = [[], []];
+  for (const e of net.edges.values()) {
+    if (!rural(e) || e.lv || e.ring || e.len < 30) continue;
+    const hw = halfW(e);
+    for (const side of [-1, 1]) {
+      const P = [];
+      for (let s = 6; s < e.len - 6; s += 3) { const q = along(e.pts, e.cum, s), x = q[0] - q[3] * (hw + 6) * side, z = q[1] + q[2] * (hw + 6) * side; P.push(K.town(x, z) || K.built(x, z, 2) || K.roadD(x, z) < hw + 2 ? null : [x, z]); }
+      // two passes of the mower: a light band and a dark band, the outer edge ragged
+      ribbon(mown, side > 0 ? P : P.slice().reverse(), [[-2.8, [1, 1.05, .8, 0]], [-2.6, [1, 1.05, .8, .6]], [0, [1, 1.05, .8, .6]], [.05, [.8, .9, .66, .6]], [2.4, [.8, .9, .66, .55]], [3, [.8, .9, .66, 0]]], hillH, .5, e.id);
+      for (let s = 8; s < e.len - 8; s += 2.5) { const h = hash(e.id, s * 10 | 0, side + 3); if (h > .45) continue; const q = along(e.pts, e.cum, s), o = hw + 9.3 + h * 6, x = q[0] - q[3] * o * side, z = q[1] + q[2] * o * side; if (K.open(x, z, 1)) tall[h < .2 ? 0 : 1].push([x, hillH(x, z), z, h * 60, .8 + h, .8 + h * 1.4, .8 + h]); }
+    }
+  }
+  const mm = ribbonMesh(mown, groundMat('mown', opt.tex && opt.tex.grass, .25)); if (mm) G.add(mm);
+  // ---- vacant lots in town: a mown edge, tall weeds in the middle, tyre tracks in, a For Sale sign on some, worn footpaths ----
+  const vac = { p: [], c: [], uv: [], i: [] }, paths = { p: [], c: [], uv: [], i: [] }, signs = [], seen = [];
+  for (const e of net.edges.values()) {
+    if (e.lv || e.ring || e.len < 30 || !K.town(e.cx, e.cz)) continue;
+    const hw = halfW(e);
+    for (const side of [-1, 1]) for (let s = 16; s < e.len - 16; s += 22) {
+      const q = along(e.pts, e.cum, s), tx = q[2], tz = q[3], nx = -tz * side, nz = tx * side, front = hw + 3.6, D = 26, W = 20;
+      const cx = q[0] + nx * (front + D / 2), cz = q[1] + nz * (front + D / 2);
+      if (!K.town(cx, cz) || seen.some(o => Math.hypot(o[0] - cx, o[1] - cz) < 22)) continue;
+      const corners = [[-W / 2, 0], [W / 2, 0], [W / 2, D], [-W / 2, D], [0, D / 2]].map(([a, d]) => [q[0] + tx * a + nx * (front + d), q[1] + tz * a + nz * (front + d)]);
+      if (corners.some(([x, z]) => K.built(x, z, 3) || K.roadD(x, z) < 1.2 || !K.town(x, z))) continue;
+      if (K.roadD(cx, cz) < 8) continue;
+      seen.push([cx, cz]);
+      const h = hash(e.id, s | 0, side + 11);
+      // the lot: a mown band round the edge, rough weeds inside
+      const quad = (a0, a1, d0, d1, col) => { const k = vac.p.length / 3; for (const [a, d] of [[a0, d0], [a1, d0], [a1, d1], [a0, d1]]) { const x = q[0] + tx * a + nx * (front + d), z = q[1] + tz * a + nz * (front + d); vac.p.push(x, .03, z); vac.c.push(...lin(col[0], col[1], col[2]), col[3]); vac.uv.push(x / 2.5, z / 2.5); } vac.i.push(k, k + 2, k + 1, k, k + 3, k + 2); };
+      quad(-W / 2, W / 2, .3, D, [1.25, 1.35, 1.05, .7]);
+      quad(-W / 2 + 2.2, W / 2 - 2.2, 2.6, D - 2.2, [1.5, 1.3, .8, .8]);
+      for (let k = 0; k < 26; k++) { const a = (hash(e.id, k, s | 0) - .5) * (W - 5), d = 3 + hash(s | 0, k, e.id) * (D - 6); tall[k % 2].push([q[0] + tx * a + nx * (front + d), 0, q[1] + tz * a + nz * (front + d), k, .9 + hash(k, s | 0) * .6, 1 + hash(k, e.id) * 1.2, .9 + hash(k, s | 0) * .6]); }
+      // tyre tracks: someone drives in now and then
+      if (h < .5) for (const o of [-.8, .8]) quad(-3 + o - .25, -3 + o + .25, .3, 9 + h * 8, [.7, .6, .45, .75]);
+      if (h > .65) { const x = q[0] + tx * (W / 2 - 2) + nx * (front + 1.2), z = q[1] + tz * (W / 2 - 2) + nz * (front + 1.2); signs.push([x, 0, z, Math.atan2(nx, nz), 1]); }
+      // a worn footpath where people cut across: corner to corner when the lot backs onto another street
+      const back = [q[0] + nx * (front + D + 6), q[1] + nz * (front + D + 6)], sideP = [q[0] + tx * (W / 2 + 6) + nx * (front + D / 2), q[1] + tz * (W / 2 + 6) + nz * (front + D / 2)];
+      const to = K.roadD(back[0], back[1]) < 6 ? [W * (h - .5) * .6, D] : K.roadD(sideP[0], sideP[1]) < 6 ? [W / 2, D * .6] : null;
+      if (to) {
+        const P = [], a0 = -W * .3, bend = (h - .5) * 5;
+        for (let k = 0; k <= 12; k++) { const t = k / 12, a = a0 + (to[0] - a0) * t + Math.sin(t * Math.PI) * bend, d = .3 + (to[1] - .3) * t; P.push([q[0] + tx * a + nx * (front + d), q[1] + tz * a + nz * (front + d)]); }
+        ribbon(paths, P, [[-1, [1.1, .95, .75, 0]], [-.35, [1.15, 1, .78, .75]], [.35, [1.15, 1, .78, .75]], [1, [1.1, .95, .75, 0]]], () => .036, .3, e.id + s);
+      }
+    }
+  }
+  const vm = ribbonMesh(vac, groundMat('vac', opt.tex && opt.tex.grass, .25)); if (vm) G.add(vm);
+  const pm = ribbonMesh(paths, groundMat('path', opt.tex && opt.tex.dry, .3)); if (pm) { pm.renderOrder = 0; G.add(pm); }
+  tall.forEach((L, v) => inst(G, geo('weed' + v, () => weedGeo(v * 9 + 4, v ? lin(.6, .55, .36) : lin(.42, .46, .26))), L, false));
+  if (signs.length && saleMaterial()) { const sg = geo('sale', saleGeo); const b = inst(G, sg.board, signs, sh); if (b) b.material = saleMaterial(); inst(G, sg.posts, signs, false); }
+  G.userData.vacant = seen;   // (for the footpaths: where the empty lots are)
+  G.userData.animals = beasts.length; G.userData.info = { ponds: towers.map(t => [t[0] | 0, t[2] | 0]), vacant: seen.slice(0, 4).map(v => [v[0] | 0, v[1] | 0]), creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
+  G.userData.tick = dt => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); };
   return G;
 }
