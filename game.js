@@ -7,7 +7,7 @@ import { createLaw, aCar } from './police.js';
 import { makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
-import { buildCountry, hillH, HILL0, townMask, MASK_N, MASK_R } from './country.js';
+import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
 
 const $ = id => document.getElementById(id);
 let titleUp = true;   // the title screen is up (the camera circles the town)
@@ -46,8 +46,24 @@ const sky = makeSky(renderer); scene.add(sky.mesh);
 // ground: grass in town, rolling cedar hills on the horizon (well beyond the furthest district)
 const texLoad = (f, rep = true) => { const t = new THREE.TextureLoader().load(f, t => { t.colorSpace = THREE.SRGBColorSpace; }); if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
 const grassTex = texLoad('assets/grass.jpg'), dryTex = texLoad('assets/tex/lawn.jpg');
-const groundGeo = new THREE.PlaneGeometry(12000, 12000, 160, 160).rotateX(-Math.PI / 2);
-{ const p = groundGeo.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, hillH(p.getX(i), p.getZ(i))); groundGeo.computeVertexNormals(); }
+const groundGeo = new THREE.PlaneGeometry(GRID.S, GRID.S, GRID.N, GRID.N).rotateX(-Math.PI / 2);
+function shapeGround() { const p = groundGeo.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, hillCoarse(p.getX(i), p.getZ(i))); p.needsUpdate = true; groundGeo.computeVertexNormals(); groundGeo.computeBoundingSphere(); }
+shapeGround();
+// the roads out of town (dead ends far out) carry on through the hills: find them and cut the hills for them
+let corrKey = '';
+function roadsOut() {
+  const out = [];
+  for (const n of net.nodes.values()) {
+    if (n.edges.size !== 1 || Math.max(Math.abs(n.x), Math.abs(n.z)) < 1150) continue;
+    const e = net.edges.get([...n.edges][0]); if (!e || e.lv) continue;
+    const q = along(e.pts, e.cum, e.a === n.id ? 0 : e.len), dx = e.a === n.id ? -q[2] : q[2], dz = e.a === n.id ? -q[3] : q[3];
+    const P = [[n.x, n.z]]; let x = n.x, z = n.z, hd = Math.atan2(dz, dx);
+    for (let k = 1; k <= 40; k++) { hd += (Math.sin(k * .7 + n.x * .01) * .5 + Math.sin(k * .23 + n.z * .02)) * .03; x += Math.cos(hd) * 80; z += Math.sin(hd) * 80; P.push([x, z]); if (Math.max(Math.abs(x), Math.abs(z)) > 4600) break; }
+    out.push(P);
+  }
+  return out;
+}
+function updateCorridors() { const c = roadsOut(), k = JSON.stringify(c.map(p => p[0])); if (k === corrKey) return; corrKey = k; setCorridors(c); shapeGround(); }
 const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0xb4bd8a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 ,
   // (not drawn where an underpass's cutting opens: draw.js marks those pixels in the stencil buffer first)
   stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });   // (pushed back: roads and lots always draw over it)   // drier Hill Country grass
@@ -101,9 +117,13 @@ ${CLOUD}`)
       float hm = max(abs(gw.x), abs(gw.y)), hk = smoothstep(${HILL0 - 150}., ${HILL0 + 350}., hm);
       if (hk > 0.) {
         float ced = smoothstep(.5, .62, gn(gw / 38.) * .6 + gn(gw / 9.) * .4);
-        float rock = smoothstep(.72, .8, gn(gw / 17. + 11.)) * (.4 + .6 * smoothstep(.97, .85, vGny));
-        vec3 hc = mix(dr.rgb * vec3(1.1, 1.02, .82), vec3(.16, .2, .12), ced * .85);
-        hc = mix(hc, vec3(.62, .6, .55), rock * .6);
+        float rock = smoothstep(.72, .8, gn(gw / 17. + 11.)) * (.1 + .9 * smoothstep(.97, .85, vGny));
+        // stepped ledges: pale bands of limestone where the slope steepens (the hillside's layers), bare rock in steep cuts
+        float lay = fract(vGw.y / 3.4 + gn(gw / 40.) * .6), step = smoothstep(.8, .9, lay) * smoothstep(.985, .9, vGny);
+        float cut = smoothstep(.86, .7, vGny);
+        rock = max(rock, max(step * .9, cut));
+        vec3 hc = mix(dr.rgb * vec3(1.1, 1.02, .82), vec3(.16, .2, .12), ced * .45);   // (the cedars themselves stand on the hills now)
+        hc = mix(hc, vec3(.62, .6, .55) * (.85 + .25 * gn(vec2(gw.x + gw.y, vGw.y * 3.))) * (.9 + .15 * smoothstep(.4, .6, fract(vGw.y / 1.1))), rock * .75);
         gc = mix(gc, hc, hk);
       }
       diffuseColor.rgb *= gc * (1. - csh(gw) * .45);`);
@@ -209,6 +229,7 @@ let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
 const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
+  updateCorridors();
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE }); scene.add(roadsG);
   // street lights
   buildLamps();
@@ -254,7 +275,7 @@ function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q); scene.add(sceneryG);
-  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex } }); scene.add(countryG);
+  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat }); scene.add(countryG);
   townMask(city, maskData); maskTex.needsUpdate = true;
   disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net });
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
@@ -1136,6 +1157,7 @@ function lighting(hour, t = performance.now() / 1000) {
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
   if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;
+  if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
   beamMat.opacity = night * .5;
   for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);

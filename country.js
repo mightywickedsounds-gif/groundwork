@@ -13,12 +13,49 @@ export function vnoise(x, z) {
   const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
   return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
 }
-export function hillH(x, z) {
+// the roads out of town carry on through the hills (looks only): where one runs, the hill is cut down to its grade
+let CORR = [];
+export function setCorridors(list) { CORR = list; }
+export const corridors = () => CORR;
+function hillRaw(x, z) {
   const m = Math.max(Math.abs(x), Math.abs(z)), t = Math.max(0, Math.min(1, (m - HILL0) / (HILL1 - HILL0)));
   if (t <= 0) return 0;
   const k = t * t * (3 - 2 * t);
   const n = vnoise(x / 900, z / 900) * .6 + vnoise(x / 380 + 7, z / 380 + 3) * .3 + vnoise(x / 150 + 2, z / 150 + 9) * .1;
   return k * (25 + n * n * 190);
+}
+const roadGrade = (x, z) => { const m = Math.max(Math.abs(x), Math.abs(z)), t = Math.max(0, Math.min(1, (m - HILL0) / (HILL1 - HILL0))); return t * t * (3 - 2 * t) * 22; };
+export function corrDist(x, z) {
+  let d = 1e9;
+  for (const c of CORR) for (let k = 0; k + 1 < c.length; k++) {
+    const a = c[k], b = c[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+    d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t));
+  }
+  return d;
+}
+export const CUT_BAND = 90;   // the fine strip of hillside drawn along each road through the hills reaches this far out
+export function hillH(x, z) {
+  const h = hillRaw(x, z); if (!CORR.length || h <= 0) return h;
+  const d = corrDist(x, z); if (d > 70) return h;
+  const g = Math.min(h, roadGrade(x, z)), cut = h - g;
+  // flat for the road and its shoulders, then a steep cut face (limestone shows in it), easing back to the hillside
+  const w = d < 9 ? 0 : Math.min(1, (d - 9) / (4 + cut * .25));
+  return g + (h - g) * w * w * (3 - 2 * w);
+}
+// the big ground mesh (75 m squares) can't show a road cut: near a road it's kept a little lower, and the fine strip covers it
+export function hillCoarse(x, z) {
+  const h = hillH(x, z); if (!CORR.length || h <= 0) return h;
+  const d = corrDist(x, z); return d > CUT_BAND - 2 ? h : h - 6 * Math.min(1, (CUT_BAND - 2 - d) / 12);
+}
+// the height of the big ground mesh as drawn (its own triangles), so things stand on it
+export const GRID = { S: 12000, N: 160 };
+export function groundY(x, z) {
+  if (Math.max(Math.abs(x), Math.abs(z)) < HILL0 - 80) return 0;
+  if (CORR.length && corrDist(x, z) < CUT_BAND - 2) return hillH(x, z);   // (on the fine strip by a road)
+  const sg = GRID.S / GRID.N, fx = (x + GRID.S / 2) / sg, fz = (z + GRID.S / 2) / sg, ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz;
+  const P = (i, j) => hillCoarse(i * sg - GRID.S / 2, j * sg - GRID.S / 2);
+  const ha = P(ix, iz), hb = P(ix, iz + 1), hc = P(ix + 1, iz + 1), hd = P(ix + 1, iz);
+  return u + v <= 1 ? ha + (hd - ha) * u + (hb - ha) * v : hc + (hb - hc) * (1 - u) + (hd - hc) * (1 - v);
 }
 export const slopeAt = (x, z) => Math.hypot(hillH(x + 4, z) - hillH(x - 4, z), hillH(x, z + 4) - hillH(x, z - 4)) / 8;
 // how dry the open land is here (0 green swale .. 1 bare dry rise): changes slowly across the map
@@ -38,6 +75,7 @@ export function landKit(net, city) {
   const put = (m, x, z, o) => { const k = key(Math.floor(x / RC), Math.floor(z / RC)); let L = m.get(k); if (!L) m.set(k, L = []); L.push(o); };
   for (const e of net.edges.values()) { const hw = halfW(e); for (let s = 0; s <= e.len + 3.9; s += 4) { const q = along(e.pts, e.cum, Math.min(s, e.len)); put(rg, q[0], q[1], [q[0], q[1], hw, e, q[2], q[3]]); } }
   for (const b of city.bulbs || []) put(rg, b.x, b.z, [b.x, b.z, b.R, null, 1, 0]);
+  for (const c of CORR) for (let k = 0; k + 1 < c.length; k++) { const a = c[k], b = c[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t <= L; t += 4) put(rg, a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, [a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, 4, null, (b[0] - a[0]) / L, (b[1] - a[1]) / L]); }
   // nearest road: [distance from its edge, the point] (60 = nothing within 40 m)
   const road = (x, z) => {
     const ci = Math.floor(x / RC), cj = Math.floor(z / RC); let best = 60, hit = null;
@@ -216,6 +254,16 @@ function saleMaterial() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   saleTex = new THREE.MeshStandardMaterial({ map: t, roughness: .6 }); return saleTex;
 }
+// a high-voltage H-frame: two tall wooden poles, a crossarm, X bracing and three strings of insulators
+function hframeGeo() {
+  const W = lin(.4, .34, .27), parts = [];
+  for (const s of [-1, 1]) parts.push(tint(new THREE.CylinderGeometry(.17, .23, 17, 7).translate(s * 2.8, 8.5, 0), W));
+  parts.push(tint(new THREE.BoxGeometry(8.4, .32, .26).translate(0, 15.2, 0), W));
+  for (const s of [-1, 1]) { const g = new THREE.BoxGeometry(.1, 7.6, .1).rotateZ(s * .66).translate(0, 11, .2); parts.push(tint(g, W)); }
+  for (const x of [-3.6, 0, 3.6]) parts.push(tint(new THREE.CylinderGeometry(.11, .11, 1.3, 6).translate(x, 14.4, 0), lin(.55, .6, .55)));
+  for (const s of [-1, 1]) parts.push(tint(new THREE.CylinderGeometry(.04, .04, 1, 4).translate(s * 2.8, 17.4, 0), lin(.5, .5, .5)));
+  return merge(parts);
+}
 let TEXL = null;
 const GEO = {}, geo = (k, f) => GEO[k] || (GEO[k] = f());
 let MAT = null;
@@ -266,12 +314,13 @@ export function buildCountry(net, city, Q, opt = {}) {
     if (h > pr) continue;
     const x = x0 + hash(i, j, seed + 102) * 30, z = z0 + hash(i, j, seed + 103) * 30;
     if (!hills && !K.open(x, z, 5)) continue;
+    if (hills && K.roadD(x, z) < 10) continue;
     const ledge = hash(i, j, seed + 104) < (hills ? .25 + slope : .18);
-    if (ledge) { const s = 1.2 + hash(i, j, seed + 105) * 1.8, y = hillH(x, z) - .15; ledges[hash(i, j, seed + 106) < .5 ? 0 : 1].push([x, y, z, hash(i, j, seed + 107) * 6.28, s * (1.2 + hash(i, j, 9)), s * .45, s * .8]); }
+    if (ledge) { const s = 1.2 + hash(i, j, seed + 105) * 1.8, y = groundY(x, z) - .15; ledges[hash(i, j, seed + 106) < .5 ? 0 : 1].push([x, y, z, hash(i, j, seed + 107) * 6.28, s * (1.2 + hash(i, j, 9)), s * .45, s * .8]); }
     const n = 1 + Math.floor(hash(i, j, seed + 108) * 4);
     for (let k = 0; k < n; k++) {
       const a = hash(i, j, seed + 110 + k) * 6.28, r = k ? 1 + hash(i, j, seed + 120 + k) * 4 : 0, bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r, s = (k ? .25 : .45) + hash(i, j, seed + 130 + k) * (k ? .5 : .9);
-      rocks[(((i + j + k) % 3) + 3) % 3].push([bx, hillH(bx, bz) - s * .12, bz, a * 3, s, s * (.7 + hash(i, j, k) * .5), s * (.8 + hash(j, i, k) * .4)]);
+      rocks[(((i + j + k) % 3) + 3) % 3].push([bx, groundY(bx, bz) - s * .12, bz, a * 3, s, s * (.7 + hash(i, j, k) * .5), s * (.8 + hash(j, i, k) * .4)]);
     }
   }
   rocks.forEach((L, v) => inst(G, geo('rock' + v, () => rockGeo(v * 13 + 5)), L, sh));
@@ -284,7 +333,7 @@ export function buildCountry(net, city, Q, opt = {}) {
     if (dry < .42 || h > (dry - .38) * .9 * rich) continue;
     const x = x0 + hash(i, j, seed + 202) * 16, z = z0 + hash(i, j, seed + 203) * 16;
     if (!K.open(x, z, 3.5)) continue;
-    const t = hash(i, j, seed + 204), s = .7 + hash(i, j, seed + 205) * .7, y = hillH(x, z);
+    const t = hash(i, j, seed + 204), s = .7 + hash(i, j, seed + 205) * .7, y = groundY(x, z);
     if (t < .55) { const n = 1 + Math.floor(hash(i, j, seed + 206) * 3); for (let k = 0; k < n; k++) { const a = hash(i, j, 210 + k) * 6.28, r = k * 1.3; PL[k % 2 ? 'pear1' : 'pear0'].push([x + Math.cos(a) * r, y, z + Math.sin(a) * r, a, s * (.8 + k * .1)]); } }
     else if (t < .8) PL[hash(i, j, seed + 207) < .3 ? 'yuccaF' : 'yucca'].push([x, y, z, t * 40, s * 1.1]);
     else PL.agave.push([x, y, z, t * 40, s]);
@@ -375,7 +424,7 @@ export function buildCountry(net, city, Q, opt = {}) {
         prev = null; continue;
       }
       if (d < w0 + 1 || K.town(x0, z0) || K.built(x0, z0, w0)) { prev = null; continue; }
-      const y = hillH(x0, z0) + .022, row = [], j = q => (hash(k, c, q) - .5) * 1.4;
+      const y = groundY(x0, z0) + .022, row = [], j = q => (hash(k, c, q) - .5) * 1.4;
       // across the bed: grass bank fading in, a muddy edge, pale gravel in the middle (a darker, damper channel down it)
       const BANK = [.3, .28, .18, 0], MUD = [.32, .27, .2, .95], GRAV = [.86, .84, .78, 1], CH = [.66, .64, .58, 1];
       for (const [o, col] of [[-w0 - 3 + j(1), BANK], [-w0 + j(2) * .5, MUD], [-w0 * .55 + j(3) * .4, GRAV], [-w0 * .1 + j(4) * .5, CH], [w0 * .2 + j(5) * .5, GRAV], [w0 + j(6) * .5, MUD], [w0 + 3 + j(7), BANK]]) {
@@ -554,8 +603,69 @@ export function buildCountry(net, city, Q, opt = {}) {
   const pm = ribbonMesh(paths, groundMat('path', opt.tex && opt.tex.dry, .3)); if (pm) { pm.renderOrder = 0; G.add(pm); }
   tall.forEach((L, v) => inst(G, geo('weed' + v, () => weedGeo(v * 9 + 4, v ? lin(.6, .55, .36) : lin(.42, .46, .26))), L, false));
   if (signs.length && saleMaterial()) { const sg = geo('sale', saleGeo); const b = inst(G, sg.board, signs, sh); if (b) b.material = saleMaterial(); inst(G, sg.posts, signs, false); }
+  // ---- the roads out of town carry on over the hills to the horizon (two lanes, gravel shoulders, through rock cuts) ----
+  const far = { p: [], c: [], uv: [], i: [] }, farLine = { p: [], c: [], uv: [], i: [] };
+  for (const c of CORR) {
+    const P = []; for (let k = 0; k + 1 < c.length; k++) { const a = c[k], b = c[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t < L; t += 6) P.push([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L]); } P.push(c.at(-1));
+    ribbon(far, P, [[-6.5, [.5, .47, .4, 0]], [-5.2, [.52, .49, .42, 1]], [-3.6, [.24, .24, .25, 1]], [3.6, [.24, .24, .25, 1]], [5.2, [.52, .49, .42, 1]], [6.5, [.5, .47, .4, 0]]], (x, z) => hillH(x, z) + .05);
+    const D = []; for (let k = 0; k < P.length; k++) D.push(k % 2 ? P[k] : null);   // dashed yellow down the middle
+    ribbon(farLine, D.map((p, k) => p || (D[k + 1] ? P[k] : null)), [[-.08, [.85, .65, .1, 1]], [.08, [.85, .65, .1, 1]]], (x, z) => hillH(x, z) + .07);
+  }
+  // the fine strip of hillside along each road through the hills: the road cut with its rock faces (drawn with the ground's own look)
+  if (opt.groundMat) for (const c of CORR) {
+    const P = []; for (let k = 0; k + 1 < c.length; k++) { const a = c[k], b = c[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t < L; t += 5) P.push([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L]); }
+    const OFF = [-CUT_BAND, -70, -55, -42, -32, -25, -20, -16, -13, -11, -9.5, -8, -5, 0, 5, 8, 9.5, 11, 13, 16, 20, 25, 32, 42, 55, 70, CUT_BAND];
+    const pos = [], idx = []; let rows = 0;
+    for (let k = 0; k < P.length; k++) {
+      const [x, z] = P[k]; if (Math.max(Math.abs(x), Math.abs(z)) < HILL0 - 120) continue;
+      const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
+      for (const o of OFF) { const px = x + nx * o, pz = z + nz * o; pos.push(px, hillH(px, pz), pz); }
+      if (rows) { const r0 = (rows - 1) * OFF.length, r1 = rows * OFF.length; for (let m = 0; m + 1 < OFF.length; m++) idx.push(r0 + m, r1 + m, r1 + m + 1, r0 + m, r1 + m + 1, r0 + m + 1); }
+      rows++;
+    }
+    if (rows > 1) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2)); g.setIndex(idx); g.computeVertexNormals(); const m = new THREE.Mesh(g, opt.groundMat); m.receiveShadow = true; G.add(m); }
+  }
+  const fmat = GEO.farMat || (GEO.farMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: .9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+  const fr = ribbonMesh(far, fmat), fl = ribbonMesh(farLine, fmat); if (fr) G.add(fr); if (fl) { fl.renderOrder = 0; G.add(fl); }
+  // ---- a high-voltage line across the countryside: H-frame poles every 140 m, three sagging conductors and two shield wires ----
+  const hf = [], hw = [];
+  {
+    const side = Math.floor(hash(seed, 801) * 4), off = 1250 + hash(seed, 802) * 220, P = [];
+    for (let t = -3200; t <= 3200; t += 140) { const w = off + (vnoise(t / 900, seed % 31) - .5) * 160, x = side < 2 ? t : (side === 2 ? -w : w), z = side < 2 ? (side ? -w : w) : t; P.push([x, z]); }
+    let last = null;
+    for (let k = 0; k < P.length; k++) {
+      let [x, z] = P[k]; const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]) + Math.PI / 2;
+      if (K.roadD(x, z) < 8 || K.town(x, z) || K.built(x, z, 6)) { last = null; continue; }   // never in the road or in town (the line just skips a pole)
+      const y = groundY(x, z), cy = Math.cos(yaw), sy = Math.sin(yaw);
+      hf.push([x, y, z, yaw, 1]);
+      if (last) {
+        const arms = [[-3.6, 13.75, .025], [0, 13.75, .025], [3.6, 13.75, .025], [-2.8, 17.9, .012], [2.8, 17.9, .012]];
+        for (const [o, h] of arms) {
+          const x0 = last.x + last.cy * o, z0 = last.z - last.sy * o, y0 = last.y + h, x1 = x + cy * o, z1 = z - sy * o, y1 = y + h, L = Math.hypot(x1 - x0, z1 - z0), sag = L * .03;
+          let px = x0, py = y0, pz = z0;
+          for (let i = 1; i <= 10; i++) { const t = i / 10, nx = x0 + (x1 - x0) * t, ny = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * sag * (h > 15 ? .8 : 1), nz = z0 + (z1 - z0) * t; hw.push(px, py, pz, nx, ny, nz); px = nx; py = ny; pz = nz; }
+        }
+      }
+      last = { x, y, z, cy, sy };
+    }
+  }
+  inst(G, geo('hframe', hframeGeo), hf, Q.shadows > 0);
+  if (hw.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(hw, 3)); const wl = new THREE.LineSegments(g, GEO.hvMat || (GEO.hvMat = new THREE.LineBasicMaterial({ color: 0x3e3f40 }))); G.add(wl); G.userData.hv = wl; }
+  // ---- cedar-covered hill slopes (thick on the steep ground), a few oaks in the hollows ----
+  const hillTrees = [];
+  for (let i = -75; i <= 75; i++) for (let j = -75; j <= 75; j++) {
+    const x = i * 34 + hash(i, j, seed + 901) * 30, z = j * 34 + hash(i, j, seed + 902) * 30, m = Math.max(Math.abs(x), Math.abs(z));
+    if (m < HILL0 - 20 || m > 2550) continue;
+    const brake = vnoise(x / 160 + 5, z / 160) * .7 + slopeAt(x, z) * 1.2, h = hash(i, j, seed + 903);
+    if (h > (brake - .05) * rich * 1.3 || K.roadD(x, z) < 12) continue;
+    const y = hillH(x, z), n = 1 + Math.floor(hash(i, j, seed + 904) * 3);
+    for (let k = 0; k < n; k++) { const tx = x + (hash(i, j, 910 + k) - .5) * 14, tz = z + (hash(j, i, 910 + k) - .5) * 14; hillTrees.push([tx, tz, .8 + hash(i, j, 920 + k) * .5, .72 + hash(i, k, 921) * .27, undefined, groundY(tx, tz) - .2]); }
+    if (hash(i, j, 930) < .08) hillTrees.push([x + 6, z - 4, 1, hash(i, j, 931) * .6, undefined, groundY(x + 6, z - 4) - .2]);
+  }
+  const cap = Q.shadows > 0 ? 9000 : 3500, every = Math.max(1, hillTrees.length / cap);   // (thinned evenly all the way round)
+  G.userData.trees = G.userData.trees.concat(hillTrees.filter((_, k) => Math.floor(k / every) !== Math.floor((k - 1) / every)));
   G.userData.vacant = seen;   // (for the footpaths: where the empty lots are)
-  G.userData.animals = beasts.length; G.userData.info = { ponds: towers.map(t => [t[0] | 0, t[2] | 0]), vacant: seen.slice(0, 4).map(v => [v[0] | 0, v[1] | 0]), creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
+  G.userData.animals = beasts.length; G.userData.info = { hf: hf.slice(20, 23).map(t => [t[0] | 0, t[2] | 0]), corr: CORR.map(c => c[Math.min(c.length - 1, 12)].map(v => v | 0)), ponds: towers.map(t => [t[0] | 0, t[2] | 0]), vacant: seen.slice(0, 4).map(v => [v[0] | 0, v[1] | 0]), creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
   G.userData.tick = dt => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); };
   return G;
 }

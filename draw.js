@@ -1193,7 +1193,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     for (const t of Tr) {
       const v = pick(t), s = t[2], k = (t[3] * 7.13) % 1, i = used[v]++;
       const sc = v < 3 || v === 5 || v === 6 ? [s * .88, s * .9 + .1, s * .88] : v > 6 ? [s, s * .8, s] : [s * .9, s * 1.05, s * .9];
-      dummy.position.set(t[0], 0, t[1]); dummy.rotation.set(0, t[3] * 6.28 * 7, 0); dummy.scale.set(...sc); dummy.updateMatrix();
+      dummy.position.set(t[0], t[5] || 0, t[1]); dummy.rotation.set(0, t[3] * 6.28 * 7, 0); dummy.scale.set(...sc); dummy.updateMatrix();   // (t[5]: ground height, for trees on the hills)
       cm[v].setMatrixAt(i, dummy.matrix); wm[v].setMatrixAt(i, dummy.matrix);
       if (v === 5 || v === 6) col.setRGB(.4 + k * .07, .45 + k * .06, .2 + k * .03, THREE.SRGBColorSpace);   // mesquite: light yellow-green
       else if (v > 6) col.setRGB(.27 + k * .07, .32 + k * .06, .19 + k * .04, THREE.SRGBColorSpace);    // scrub: dusty sage
