@@ -13,6 +13,7 @@ import { createLaw, aCar } from './police.js';
 import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
+import { createSound } from './sound.js';
 import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
 
 const $ = id => document.getElementById(id);
@@ -420,6 +421,7 @@ function drawPedHeads(t) {
   pedHeads.forEach((h, i) => {
     const L = h.n.ins && h.n.ins.find(l => l.edge.id === h.eid); let c = 2;
     if (L && h.n.sig) { const ph = net.pedPhase(h.n, L.sg); c = ph.st === 'walk' ? 0 : ph.st === 'flash' ? (t % 1 < .55 ? (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 1) : (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 2)) : 1; }
+    if (c === 0 && h._c !== 0 && cam.dist < 150 && Math.abs(h.x - cam.x) < 60 && Math.abs(h.z - cam.z) < 60) sound.chirp(h.x, h.z); h._c = c;
     pedCell.setX(i, c);
   });
   pedCell.needsUpdate = true;
@@ -1372,6 +1374,7 @@ function drawDoors() {
   let n = 0; const T = S.time;
   for (const d of life.doors || []) {
     const age = (T - d.t) / DAY * 24 * 60; if (age < 0 || age > 2.4) continue;   // (game minutes: open for about two)
+    if (!d.heard && age > .3) { d.heard = 1; sound.door(d.x, d.z); }
     const open = age < .4 ? age / .4 : age > 2 ? (2.4 - age) / .4 : 1, sd = (d.side[0] - d.x) * -d.hz + (d.side[1] - d.z) * d.hx > 0 ? 1 : -1;
     const hx = d.x + d.hx * d.len * .14 - d.hz * sd * (d.w / 2), hz = d.z + d.hz * d.len * .14 + d.hx * sd * (d.w / 2), yaw = Math.atan2(-d.hz, d.hx) + Math.PI - sd * open * 1.05;
     dummy.position.set(hx, d.y, hz); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); doorM.setMatrixAt(n++, dummy.matrix); if (n >= 40) break;
@@ -1483,6 +1486,7 @@ function drawCars() {
     dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set((c._bank || 0) + (c._rr || 0), yaw, (c.crashed ? .02 : 0) + (c.pitch || 0) + (c._pp || 0)); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
     if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
     skids(c);
+    if (c.type === 'bus') { const dw = c.dwell !== undefined; if (dw && !c._dw) sound.hiss(c.x, c.z); c._dw = dw; }
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, cy + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
     if (c.type === 'semi') {   // a semi: the tractor follows the road at the front, the trailer pivots on the fifth wheel and trails behind
       const g = net.posAt(c, c.s - c.len * .02), fx = g[0] - g[3] * (c.lat || 0), fz = g[1] + g[2] * (c.lat || 0), th = Math.atan2(-g[3], g[2]);
@@ -1766,7 +1770,7 @@ function tickGarages(dt) {
   for (const gd of G) {
     const aired = h > 9 && h < 18.5 && hsh(gd.bid, day * 3 + 1) < .12;   // (left open in the daytime now and then)
     const cur = garageOpen.get(gd.bid) || 0, tgt = want.has(gd.bid) || aired ? 1 : 0;
-    if (cur === tgt) continue; const nv = tgt > cur ? Math.min(1, cur + dt / 2.5) : Math.max(0, cur - dt / 3); garageOpen.set(gd.bid, nv); moved = true;
+    if (cur === tgt) continue; if ((cur === 0 && tgt === 1) || (cur === 1 && tgt === 0)) sound.garage(gd.x, gd.z); const nv = tgt > cur ? Math.min(1, cur + dt / 2.5) : Math.max(0, cur - dt / 3); garageOpen.set(gd.bid, nv); moved = true;
     dummy.position.set(gd.x, gd.h * nv * .92, gd.z); dummy.rotation.set(0, gd.yaw, 0); dummy.scale.set(gd.w, gd.h * (1 - nv * .92), 1); dummy.updateMatrix(); dm.setMatrixAt(gd.i, dummy.matrix);
   }
   if (moved) dm.instanceMatrix.needsUpdate = true;
@@ -2005,63 +2009,18 @@ function unitDoing(pid) {
   return null;
 }
 
-// ---------------- sound (made in code) ----------------
-const sound = (() => {
-  let ctx = null, on = localStorage.getItem('flowtown.sound') !== '0', rumble = null, hornT = 0;
-  function start() {
-    if (ctx || !on) return;
-    try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
-    const len = ctx.sampleRate * 4, b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0); let last = 0;
-    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + .02 * w) / 1.02; d[i] = last * 3.2; }
-    const src = ctx.createBufferSource(); src.buffer = b; src.loop = true;
-    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 520;
-    rumble = ctx.createGain(); rumble.gain.value = 0; src.connect(f).connect(rumble).connect(ctx.destination); src.start();
-  }
-  function tick(dt, cars, jam) {
-    if (!ctx || !rumble) return;
-    const near = Math.min(1, 220 / cam.dist); rumble.gain.setTargetAtTime(on ? Math.min(.5, .05 + cars / 900) * near : 0, ctx.currentTime, .4);
-    hornT -= dt;
-    if (on && jam > .1 && hornT < 0 && near > .3) { hornT = 2 + Math.random() * 8 / (jam * 4); horn(near); }
-  }
-  function horn(v) {
-    const t = ctx.currentTime, g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null, f0 = 360 + Math.random() * 120;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.05 * v, t + .02); const L = .15 + Math.random() * .35; g.gain.setValueAtTime(.05 * v, t + L); g.gain.linearRampToValueAtTime(0, t + L + .05);
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.2;
-    for (const fr of [f0, f0 * 1.26]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = fr; o.connect(bp); o.start(t); o.stop(t + L + .1); }
-    if (p) { p.pan.value = Math.random() * 1.6 - .8; bp.connect(g).connect(p).connect(ctx.destination); } else bp.connect(g).connect(ctx.destination);
-  }
-  function magic() {
-    if (!ctx || !on) return; const t = ctx.currentTime;
-    [880, 1320, 1760].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(fr, t + i * .05); o.frequency.exponentialRampToValueAtTime(fr * 1.5, t + i * .05 + .35); g.gain.setValueAtTime(0, t + i * .05); g.gain.linearRampToValueAtTime(.05, t + i * .05 + .02); g.gain.exponentialRampToValueAtTime(.0001, t + i * .05 + .6); o.connect(g).connect(ctx.destination); o.start(t + i * .05); o.stop(t + i * .05 + .7); });
-  }
-  function coin() {
-    if (!ctx || !on) return; const t = ctx.currentTime;
-    [1318, 1976].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = fr; g.gain.setValueAtTime(0, t + i * .07); g.gain.linearRampToValueAtTime(.06, t + i * .07 + .01); g.gain.exponentialRampToValueAtTime(.0001, t + i * .07 + .35); o.connect(g).connect(ctx.destination); o.start(t + i * .07); o.stop(t + i * .07 + .4); });
-  }
-  // a siren wail (fainter further away) and a car horn
-  function siren(x, z) {
-    if (!ctx || !on) return; const d = Math.hypot(x - cam.x, z - cam.z), v = Math.min(1, 200 / (cam.dist + d)) * .045; if (v < .004) return;
-    const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200;
-    o.type = 'sawtooth'; for (let i = 0; i < 4; i++) { o.frequency.setValueAtTime(620, t + i * .9); o.frequency.linearRampToValueAtTime(1250, t + i * .9 + .45); o.frequency.linearRampToValueAtTime(620, t + i * .9 + .9); }
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
-    o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + 3.7);
-  }
-  // a dog barking: two or three short gruff yaps
-  function bark(x, z) {
-    if (!ctx || !on) return; const v = Math.min(1, 120 / (cam.dist + Math.hypot(x - cam.x, z - cam.z))) * .09; if (v < .01) return; const t = ctx.currentTime, n = 2 + (Math.random() * 2 | 0), f0 = 260 + Math.random() * 240;
-    for (let k = 0; k < n; k++) { const t0 = t + k * (.18 + Math.random() * .08), o = ctx.createOscillator(), g = ctx.createGain(), bp = ctx.createBiquadFilter(); o.type = 'sawtooth'; bp.type = 'bandpass'; bp.frequency.value = f0 * 2.2; bp.Q.value = 2;
-      o.frequency.setValueAtTime(f0 * 1.3, t0); o.frequency.exponentialRampToValueAtTime(f0 * .7, t0 + .12); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + .01); g.gain.exponentialRampToValueAtTime(.0001, t0 + .14); o.connect(bp).connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + .16); }
-  }
-  // a bridge joint: a low double thump (a heavier one for trucks and buses)
-  function thump(v, heavy) {
-    if (!ctx || !on || v < .05) return; const t = ctx.currentTime;
-    for (const dt of [0, heavy ? .16 : .09]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(heavy ? 70 : 95, t + dt); o.frequency.exponentialRampToValueAtTime(40, t + dt + .12);
-      g.gain.setValueAtTime(0, t + dt); g.gain.linearRampToValueAtTime(.12 * v, t + dt + .008); g.gain.exponentialRampToValueAtTime(.0001, t + dt + .16); o.connect(g).connect(ctx.destination); o.start(t + dt); o.stop(t + dt + .2); }
-  }
-  function honk(x, z) { if (!ctx || !on) return; const d = Math.hypot(x - cam.x, z - cam.z), v = Math.min(1, 160 / (cam.dist + d)); if (v > .25) horn(v * 1.4); }
-  function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); return on; }
-  return { start, tick, magic, coin, siren, honk, thump, bark, toggle, get on() { return on; } };
-})();
+// ---------------- sound (made in code: sound.js) ----------------
+const sound = createSound(() => cam);
+// what the sound needs to know about the world this frame
+function soundWorld() {
+  const h = (S.time / DAY * 24) % 24, d = dateOf(S.time), near = [];
+  if (cam.dist < 260) { for (const c of net.cars) { if (c.hide) continue; const dd = (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2; if (dd < 120 * 120) near.push([dd, c]); } near.sort((a, b) => a[0] - b[0]); }
+  const core = city.coreR || 0, dc = Math.hypot(cam.x, cam.z), shops = idleSpots.shops.filter(b => Math.abs(b.x - cam.x) < 90 && Math.abs(b.z - cam.z) < 90).length;
+  const L = countryG && countryG.userData.lake, water = L ? Math.max(0, Math.hypot(cam.x - L.x, cam.z - L.z) - L.R) : 9999;
+  return { hour: h, doy: d.doy, dow: Math.floor(S.time / DAY) % 7, wind: WX.wind, rain: WX.rain, wet: WX.wet, storm: WX.storm, cars: net.cars.length, jam: S.meter,
+    near: near.slice(0, 8).map(([, c]) => ({ id: c.id, x: c.x, z: c.z, v: c.v || 0, acc: c._acc || 0, type: LOOK(c) === 'hatch' ? 'hatch' : c.type })),
+    downtown: Math.min(1, (core > 0 && dc < core + 60 ? .6 : 0) + shops * .12), green: dc < core ? .35 : 1, water };
+}
 
 // ---------------- menus ----------------
 // screens: the title (the city slowly circling behind it), pause, settings, credits
@@ -2156,7 +2115,7 @@ function frame(now) {
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
   if (undoT > 0) undoT -= rdt; $('undoBtn').classList.toggle('show', undoT > 0 && !titleUp);
-  sound.tick(rdt, net.cars.length, S.meter);
+  sound.tick(rdt, soundWorld());
   cursor.material.opacity = .6 + .3 * Math.sin(now / 180);
   if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); camera.near = .1; camera.updateProjectionMatrix(); }   // (test hook: a close-up)
   draw();
@@ -2173,6 +2132,7 @@ window.FT = {
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
+  soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; },
   pickAt(sx, sy) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(sx / innerWidth * 2 - 1, -(sy / innerHeight) * 2 + 1), camera); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => [h.object.type, h.object.geometry && h.object.geometry.type, h.object.material && (h.object.material.type + ':' + (h.object.material.color ? h.object.material.color.getHexString() : '')), +h.distance.toFixed(1), h.point.toArray().map(v => +v.toFixed(1)), h.object.count]); },
   closeCam(x, y, z, tx, ty, tz) { closeV = [x, y, z, tx, ty, tz]; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },

@@ -59,6 +59,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `life.js`: the people (names, homes, jobs, bosses, daily routines, walks, visitors) and the money (businesses, levels, goals)
 - `police.js`: police, fire and ambulances; crashes, traffic stops, robberies, carjackings, chases, road rage
 - `country.js`: the land round the town (pasture, limestone rocks and ledges, cactus, ranch fences and cattle guards, and more as the realism list goes on)
+- `sound.js`: every sound, made in code (engines, ambience, downtown, street sounds, weather, sirens), in three channels with their own volumes
 - `scenery.js`: shop signs with names, street trees, power poles and wires, hydrants, street signs, benches, bus stops, grass and wildflowers
 - `net.js`: the road network and the traffic (lanes, junction rules, lights, roundabouts, route finding, car following)
 - `city.js`: the city (districts, buildings, trips; it lays the roads from the street plan)
@@ -652,4 +653,14 @@ Soak test after batch 25: passed at desktop and phone size.
 - **92. A lake** out in one corner of the countryside (which corner, its size and shape come from the town's number), past the land you can buy and clear of the highway and the ranch road: open water that reflects the sky, with ripples that move faster and grow when it's windy, a pale limestone and gravel shore, tall bald cypresses along the edge, and a wooden dock with a small fishing boat. Fences, power poles, trees, rocks and the rest keep out of the water.
 
 Tests after batch 26: life passes; checked in the test browser.
+
+**Batch 27 (items 93-96): sounds of the town**
+All the sound now lives in its own file (`sound.js`) and goes through three channels (traffic, ambience, effects) so they can be mixed (item 100). Sounds are placed: fainter the further off and the higher the camera, and panned left or right by where they are on screen.
+- **93. Engines.** The six cars nearest the camera each get their own engine note that climbs through the gears as they speed up, gets louder and brighter pulling away and drops back when they ease off; trucks, buses and semis are lower and rougher. Tyre noise rises with the traffic and turns to a hiss on a wet road.
+- **94. Ambience.** Wind that gusts and gets louder in a gale and the higher you go; cicadas swelling and pulsing on hot summer afternoons; crickets trilling on warm nights; a dawn chorus of birds (quieter through the day); frogs by the lake on warm nights and in the rain. Quieter downtown, where there's less green.
+- **95. Downtown** (once the town has a centre, and near shops anywhere): the murmur of people about with snatches of talk, and on Friday and Saturday nights a country band playing in a bar.
+- **96. Street sounds.** Walk signals tick while it's safe to cross, car doors shut when people get out at the curb, garage doors hum and rattle up and down, and buses' air brakes hiss when they pull up at a stop.
+- (The horns, sirens, barks, bridge thumps and the game's own chimes were moved over unchanged.)
+
+Tests after batch 27: life passes; in the test browser the audio runs with no errors, and measured levels behave as intended (quiet ambience in town by day, crickets and frogs louder in the country at night, mostly wind when zoomed far out, traffic fading with height). I can't listen in the test browser, so how it actually sounds is unchecked.
 

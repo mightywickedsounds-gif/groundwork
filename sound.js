@@ -1,0 +1,210 @@
+// Every sound in the game, made in code (no recordings). The game hands it a snapshot of the world each frame (where the
+// camera is, the nearest cars, the hour, the weather) and calls the one-off sounds (horns, sirens, doors) as they happen.
+// Three channels, each with its own volume: traffic (engines, tyres, horns), ambience (wind, insects, birds, the crowd
+// downtown) and effects (the game's own chimes, sirens, doors, barks). Volumes are kept in localStorage 'flowtown.vol'.
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const VOL_KEYS = ['master', 'traffic', 'ambience', 'effects'];
+
+export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (the camera)
+  let ctx = null, on = localStorage.getItem('flowtown.sound') !== '0';
+  const vol = Object.assign({ master: .8, traffic: .8, ambience: .7, effects: .8 }, (() => { try { return JSON.parse(localStorage.getItem('flowtown.vol')) || {}; } catch (e) { return {}; } })());
+  const B = {};            // the channels
+  let rumble = null, tyre = null, hornT = 0, noiseBuf = null, brownBuf = null;
+  const now = () => ctx.currentTime;
+
+  // where a sound is, from the listener: gain (fainter further off, and further up) and pan (left/right on screen)
+  function place(x, z, ref = 120) {
+    const c = view(), h = c.dist * Math.sin(c.pitch || .8), dx = x - c.x, dz = z - c.z, d = Math.hypot(Math.hypot(dx, dz), h);
+    const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw), pan = clamp((dx * rx + dz * rz) / (Math.hypot(dx, dz) + 25), -.9, .9);
+    return { g: ref / (ref + d), pan, d };
+  }
+  function out(node, bus, pan = 0) {   // node -> (panner) -> channel
+    if (ctx.createStereoPanner && pan) { const p = ctx.createStereoPanner(); p.pan.value = pan; node.connect(p).connect(B[bus]); return p; }
+    node.connect(B[bus]); return node;
+  }
+  function loopNoise(buf, type, f, q, bus) { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = ctx.createGain(); g.gain.value = 0; s.connect(fl).connect(g); out(g, bus); s.start(); return { g, f: fl }; }
+  // a short envelope on a gain node
+  const env = (g, t, peak, a, len) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + len); };
+
+  function start() {
+    if (ctx || !on) return;
+    try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    B.master = ctx.createGain(); B.master.connect(ctx.destination);
+    for (const k of ['traffic', 'ambience', 'effects']) { B[k] = ctx.createGain(); B[k].connect(B.master); }
+    applyVol();
+    const len = ctx.sampleRate * 4; noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate); brownBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    { const w = noiseBuf.getChannelData(0), b = brownBuf.getChannelData(0); let last = 0; for (let i = 0; i < len; i++) { w[i] = Math.random() * 2 - 1; last = (last + .02 * w[i]) / 1.02; b[i] = last * 3.2; } }
+    rumble = loopNoise(brownBuf, 'lowpass', 520, .7, 'traffic');   // the town's traffic as a whole
+    tyre = loopNoise(noiseBuf, 'bandpass', 900, .6, 'traffic');    // tyres on the road (a hiss when it's wet)
+    amb.start();
+  }
+  function applyVol() { if (!ctx) return; B.master.gain.value = on ? vol.master : 0; B.traffic.gain.value = vol.traffic; B.ambience.gain.value = vol.ambience; B.effects.gain.value = vol.effects; }
+
+  // ---- 93. engines: the cars nearest the listener each get a voice: an engine note that climbs through the gears with
+  // the speed and gets louder pulling away (lower and rougher for trucks and buses) ----
+  const VOICES = 6, voices = [];
+  function voice() {
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    o1.type = 'sawtooth'; o2.type = 'square'; lp.type = 'lowpass'; lp.Q.value = 2; g.gain.value = 0;
+    o1.connect(lp); o2.connect(lp); lp.connect(g); if (p) g.connect(p).connect(B.traffic); else g.connect(B.traffic); o1.start(); o2.start();
+    return { o1, o2, lp, g, p, id: 0 };
+  }
+  const BASE = { car: 34, hatch: 38, suv: 30, van: 29, truck: 22, bus: 24, semi: 19, police: 32, ems: 27, fire: 21, bike: 0 };
+  function engines(cars) {
+    while (voices.length < VOICES) voices.push(voice());
+    const t = now(), used = new Set();
+    for (const c of cars) {
+      if (!BASE[c.type] && BASE[c.type] !== undefined) continue;
+      let v = voices.find(q => q.id === c.id) || voices.find(q => !used.has(q) && !cars.slice(0, VOICES).some(o => o.id === q.id));
+      if (!v || used.has(v)) continue; used.add(v); v.id = c.id;
+      const P = place(c.x, c.z, 45), base = BASE[c.type] || 32, gear = Math.min(4, Math.floor(c.v / 6.5)), r = (c.v - gear * 6.5) / 6.5;
+      const f = base * (1.15 + (gear < 4 ? r : Math.min(1.5, c.v / 26)) * 1.05 + gear * .12) * (1 + clamp(c.acc, 0, 3) * .04);
+      const load = clamp(.35 + c.acc * .25 + c.v * .01, .15, 1);
+      v.o1.frequency.setTargetAtTime(f, t, .08); v.o2.frequency.setTargetAtTime(f * .5, t, .08); v.lp.frequency.setTargetAtTime(180 + f * 4 * load, t, .1);
+      v.g.gain.setTargetAtTime(.028 * load * P.g * (c.type === 'bike' ? 0 : 1), t, .1); if (v.p) v.p.pan.setTargetAtTime(P.pan, t, .1);
+    }
+    for (const v of voices) if (!used.has(v)) { v.g.gain.setTargetAtTime(0, t, .15); v.id = 0; }
+  }
+
+  // ---- 94. the countryside and the neighbourhoods: wind, cicadas on summer days, crickets and tree frogs at night, birds
+  // in the morning, frogs by the water ----
+  const amb = {
+    wind: null, cic: null, cicLfo: null,
+    start() {
+      this.wind = loopNoise(noiseBuf, 'bandpass', 520, .5, 'ambience');
+      this.cic = loopNoise(noiseBuf, 'bandpass', 4700, 9, 'ambience');
+      { // the cicadas' pulse: a tremolo stage after the level (0..1, never more)
+        const trem = ctx.createGain(); trem.gain.value = .5; this.cic.g.disconnect(); this.cic.g.connect(trem); out(trem, 'ambience');
+        const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 27; lg.gain.value = .5; lfo.connect(lg).connect(trem.gain); lfo.start(); this.cicLfo = lfo; }
+      this.crowd = loopNoise(brownBuf, 'bandpass', 650, .7, 'ambience');
+      this.rainBed = loopNoise(noiseBuf, 'highpass', 1400, .4, 'ambience'); this.rainLow = loopNoise(brownBuf, 'lowpass', 400, .5, 'ambience');
+    },
+    chirpT: 0, birdT: 0, frogT: 0, voiceT: 0, musicT: 0, gust: 0, gustT: 0,
+    tick(dt, W) {
+      const t = now(), c = view(), near = clamp(1 - (c.dist - 40) / 600, 0, 1), high = clamp((c.dist - 300) / 900, 0, 1);
+      const day = W.hour > 6.5 && W.hour < 19.5, summer = W.doy > 140 && W.doy < 265, warm = W.doy > 95 && W.doy < 300;
+      // wind: louder in a gale and the higher the camera, gusting
+      this.gustT -= dt; if (this.gustT < 0) { this.gustT = 1 + Math.random() * 4; this.gust = Math.random(); }
+      this.wind.g.gain.setTargetAtTime((.012 + W.wind * .07) * (.4 + .6 * this.gust) * (.5 + high), t, .8); this.wind.f.frequency.setTargetAtTime(380 + W.wind * 400 + this.gust * 200, t, .8);
+      // cicadas: a swelling, pulsing shrill on hot summer afternoons, in waves
+      const cic = summer && W.hour > 10 && W.hour < 19.5 && W.rain < .2 ? (.5 + .5 * Math.sin(t * .35)) * near * W.green : 0;
+      this.cic.g.gain.setTargetAtTime(cic * .012, t, 1.5);
+      // crickets at night: short trilled chirps here and there round the listener
+      this.chirpT -= dt;
+      if (this.chirpT < 0) { this.chirpT = .08 + Math.random() * .25; if (warm && !day && W.rain < .3 && near > .1) this.cricket(near * W.green); }
+      // birds: a dawn chorus, quieter through the day (mockingbirds and cardinals: falling and rising whistles)
+      this.birdT -= dt;
+      if (this.birdT < 0) { const dawn = W.hour > 5.6 && W.hour < 9 ? 1 : day ? .3 : 0; this.birdT = .4 + Math.random() * (dawn > .5 ? 1 : 4); if (dawn && W.rain < .3 && near > .1 && Math.random() < dawn) this.bird(near * W.green); }
+      // frogs by the lake and the creeks on warm nights
+      this.frogT -= dt;
+      if (this.frogT < 0) { this.frogT = .3 + Math.random() * 1.2; if (warm && (!day || W.rain > .2) && W.water < 260) this.frog(clamp(1 - W.water / 260, 0, 1) * near); }
+      // 95. downtown: the murmur of people about, a voice now and then, and music from a bar on a Friday or Saturday night
+      const town = W.downtown * near * (W.hour > 8 && W.hour < 23 ? 1 : .15);
+      this.crowd.g.gain.setTargetAtTime(town * .02, t, 1); this.crowd.f.frequency.setTargetAtTime(500 + Math.sin(t * .7) * 120, t, .5);
+      this.voiceT -= dt; if (this.voiceT < 0) { this.voiceT = .3 + Math.random() * 1.5; if (town > .15) this.speak(town); }
+      this.musicT -= dt; if (this.musicT < 0) { this.musicT = .45; if (W.downtown > .3 && near > .3 && (W.dow === 4 || W.dow === 5) && (W.hour > 20 || W.hour < 1)) this.music(W.downtown * near); }
+      // 97. rain: a hiss on everything plus a low roar in a downpour
+      this.rainBed.g.gain.setTargetAtTime(W.rain * .05 * (.6 + .4 * near), t, 1); this.rainLow.g.gain.setTargetAtTime(W.rain * W.rain * .06, t, 1);
+    },
+    cricket(v) {
+      const t = now(), f = 4100 + Math.random() * 500, n = 3 + (Math.random() * 3 | 0), pan = Math.random() * 1.6 - .8;
+      for (let k = 0; k < n; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; env(g, t + k * .045, .006 * v, .004, .03); o.connect(g); out(g, 'ambience', pan); o.start(t + k * .045); o.stop(t + k * .045 + .05); }
+    },
+    bird(v) {
+      const t = now(), pan = Math.random() * 1.6 - .8, kind = Math.random(), n = kind < .5 ? 2 + (Math.random() * 4 | 0) : 1;
+      for (let k = 0; k < n; k++) { const t0 = t + k * (.12 + Math.random() * .08), o = ctx.createOscillator(), g = ctx.createGain(), f0 = 2200 + Math.random() * 1800;
+        o.frequency.setValueAtTime(f0, t0); if (kind < .5) o.frequency.exponentialRampToValueAtTime(f0 * (Math.random() < .5 ? .6 : 1.5), t0 + .09); else { o.frequency.exponentialRampToValueAtTime(f0 * .5, t0 + .25); o.frequency.exponentialRampToValueAtTime(f0 * .9, t0 + .45); }
+        env(g, t0, .012 * v, .01, kind < .5 ? .1 : .45); o.connect(g); out(g, 'ambience', pan); o.start(t0); o.stop(t0 + .55); }
+    },
+    frog(v) {
+      const t = now(), o = ctx.createOscillator(), am = ctx.createOscillator(), ag = ctx.createGain(), g = ctx.createGain(), lp = ctx.createBiquadFilter();
+      o.type = 'square'; o.frequency.value = 150 + Math.random() * 120; am.frequency.value = 28 + Math.random() * 12; ag.gain.value = .5; lp.type = 'lowpass'; lp.frequency.value = 900;
+      const trem = ctx.createGain(); trem.gain.value = .5; am.connect(ag).connect(trem.gain);   // (the croak's rattle: a tremolo after the envelope)
+      env(g, t, .02 * v, .02, .3); o.connect(lp).connect(g).connect(trem); out(trem, 'ambience', Math.random() * 1.4 - .7); o.start(t); am.start(t); o.stop(t + .4); am.stop(t + .4);
+    },
+    speak(v) {   // a snatch of someone talking: a buzzy voice through two moving vowel formants
+      const t = now(), L = .25 + Math.random() * .5, o = ctx.createOscillator(), g = ctx.createGain(), f1 = ctx.createBiquadFilter(), f2 = ctx.createBiquadFilter(), m = ctx.createGain();
+      o.type = 'sawtooth'; const p0 = Math.random() < .5 ? 115 : 210; o.frequency.setValueAtTime(p0, t); o.frequency.linearRampToValueAtTime(p0 * (.85 + Math.random() * .3), t + L);
+      f1.type = f2.type = 'bandpass'; f1.Q.value = f2.Q.value = 6;
+      for (let k = 0; k < 4; k++) { f1.frequency.setValueAtTime(400 + Math.random() * 500, t + k * L / 4); f2.frequency.setValueAtTime(1100 + Math.random() * 900, t + k * L / 4); }
+      o.connect(f1).connect(m); o.connect(f2).connect(m); env(g, t, .01 * v, .04, L); m.connect(g); out(g, 'ambience', Math.random() * 1.2 - .6); o.start(t); o.stop(t + L + .1);
+    },
+    bar: 0,
+    music(v) {   // a country band through the wall of a bar: a bass line and a strummed chord, I-IV-V
+      const t = now(), prog = [[196, 247, 294], [262, 330, 392], [294, 370, 440], [196, 247, 294]], ch = prog[(this.bar = (this.bar + 1) % 16) >> 2], bass = [98, 131, 147, 98][this.bar >> 2];
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700; out(lp, 'ambience', .3);
+      const pl = (f, t0, a, d) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = f; env(g, t0, a * v, .005, d); o.connect(g).connect(lp); o.start(t0); o.stop(t0 + d + .05); };
+      pl(bass * (this.bar % 2 ? 1.5 : 1), t, .03, .35); if (this.bar % 2) ch.forEach((f, i) => pl(f, t + i * .012, .01, .3));
+    },
+  };
+
+  // ---- 96. street sounds: walk signals, car doors, garage doors, a bus's air brakes, tyres on the road ----
+  function chirp(x, z) {   // an accessible walk signal: a rapid tick while it's safe to cross
+    if (!ctx || !on) return; const P = place(x, z, 30); if (P.g < .05) return; const t = now();
+    for (let k = 0; k < 14; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = 2800; env(g, t + k * .1, .02 * P.g, .001, .012); o.connect(g); out(g, 'effects', P.pan); o.start(t + k * .1); o.stop(t + k * .1 + .02); }
+  }
+  function door(x, z) {   // a car door shutting: a dull thud and the latch
+    if (!ctx || !on) return; const P = place(x, z, 40); if (P.g < .05) return; const t = now() + .6 + Math.random() * .6;
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(60, t + .1); env(g, t, .1 * P.g, .003, .12); o.connect(g); out(g, 'effects', P.pan); o.start(t); o.stop(t + .2);
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g2 = ctx.createGain(); s.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = 3200; env(g2, t + .015, .04 * P.g, .001, .03); s.connect(f).connect(g2); out(g2, 'effects', P.pan); s.start(t, Math.random()); s.stop(t + .08);
+  }
+  function garage(x, z) {   // a garage door opener: a motor hum and the rattle of the door going up
+    if (!ctx || !on) return; const P = place(x, z, 40); if (P.g < .05) return; const t = now();
+    const o = ctx.createOscillator(), g = ctx.createGain(), lp = ctx.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 95; lp.type = 'lowpass'; lp.frequency.value = 500;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.02 * P.g, t + .2); g.gain.setValueAtTime(.02 * P.g, t + 2.3); g.gain.linearRampToValueAtTime(0, t + 2.6); o.connect(lp).connect(g); out(g, 'effects', P.pan); o.start(t); o.stop(t + 2.7);
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), am = ctx.createOscillator(), ag = ctx.createGain(), g2 = ctx.createGain(); s.buffer = noiseBuf; s.loop = true; f.type = 'bandpass'; f.frequency.value = 1500; am.frequency.value = 14; ag.gain.value = .5;
+    am.connect(ag).connect(g2.gain); g2.gain.setValueAtTime(.008 * P.g, t); g2.gain.setValueAtTime(0, t + 2.5); s.connect(f).connect(g2); out(g2, 'effects', P.pan); s.start(t); am.start(t); s.stop(t + 2.6); am.stop(t + 2.6);
+  }
+  function hiss(x, z) {   // a bus's air brakes letting off
+    if (!ctx || !on) return; const P = place(x, z, 60); if (P.g < .05) return; const t = now();
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 2500; env(g, t, .06 * P.g, .01, .7); s.connect(f).connect(g); out(g, 'traffic', P.pan); s.start(t, Math.random()); s.stop(t + .8);
+  }
+
+  // ---- every frame ----
+  function tick(dt, W) {
+    if (!ctx || !rumble) return;
+    const c = view(), near = Math.min(1, 220 / c.dist), t = now();
+    rumble.g.gain.setTargetAtTime(on ? Math.min(.5, .05 + W.cars / 900) * near * .6 : 0, t, .4);
+    tyre.g.gain.setTargetAtTime(Math.min(.02, W.cars / 30000) * near * (.4 + W.wet * 2.2), t, .5); tyre.f.frequency.setTargetAtTime(700 + W.wet * 1500, t, .5);
+    engines(c.dist < 260 ? W.near : []);
+    amb.tick(dt, W);
+    hornT -= dt;
+    if (on && W.jam > .1 && hornT < 0 && near > .3) { hornT = 2 + Math.random() * 8 / (W.jam * 4); horn(near); }
+  }
+  function horn(v, pan = Math.random() * 1.6 - .8) {
+    const t = now(), g = ctx.createGain(), f0 = 360 + Math.random() * 120, L = .15 + Math.random() * .35;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.05 * v, t + .02); g.gain.setValueAtTime(.05 * v, t + L); g.gain.linearRampToValueAtTime(0, t + L + .05);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.2;
+    for (const fr of [f0, f0 * 1.26]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = fr; o.connect(bp); o.start(t); o.stop(t + L + .1); }
+    bp.connect(g); out(g, 'traffic', pan);
+  }
+  function magic() {
+    if (!ctx || !on) return; const t = now();
+    [880, 1320, 1760].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(fr, t + i * .05); o.frequency.exponentialRampToValueAtTime(fr * 1.5, t + i * .05 + .35); g.gain.setValueAtTime(0, t + i * .05); g.gain.linearRampToValueAtTime(.05, t + i * .05 + .02); g.gain.exponentialRampToValueAtTime(.0001, t + i * .05 + .6); o.connect(g); out(g, 'effects'); o.start(t + i * .05); o.stop(t + i * .05 + .7); });
+  }
+  function coin() {
+    if (!ctx || !on) return; const t = now();
+    [1318, 1976].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = fr; g.gain.setValueAtTime(0, t + i * .07); g.gain.linearRampToValueAtTime(.06, t + i * .07 + .01); g.gain.exponentialRampToValueAtTime(.0001, t + i * .07 + .35); o.connect(g); out(g, 'effects'); o.start(t + i * .07); o.stop(t + i * .07 + .4); });
+  }
+  function siren(x, z) {
+    if (!ctx || !on) return; const P = place(x, z, 200), v = P.g * .045; if (v < .004) return;
+    const t = now(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200;
+    o.type = 'sawtooth'; for (let i = 0; i < 4; i++) { o.frequency.setValueAtTime(620, t + i * .9); o.frequency.linearRampToValueAtTime(1250, t + i * .9 + .45); o.frequency.linearRampToValueAtTime(620, t + i * .9 + .9); }
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
+    o.connect(f).connect(g); out(g, 'effects', P.pan); o.start(t); o.stop(t + 3.7);
+  }
+  function bark(x, z) {
+    if (!ctx || !on) return; const P = place(x, z, 120), v = P.g * .09; if (v < .01) return; const t = now(), n = 2 + (Math.random() * 2 | 0), f0 = 260 + Math.random() * 240;
+    for (let k = 0; k < n; k++) { const t0 = t + k * (.18 + Math.random() * .08), o = ctx.createOscillator(), g = ctx.createGain(), bp = ctx.createBiquadFilter(); o.type = 'sawtooth'; bp.type = 'bandpass'; bp.frequency.value = f0 * 2.2; bp.Q.value = 2;
+      o.frequency.setValueAtTime(f0 * 1.3, t0); o.frequency.exponentialRampToValueAtTime(f0 * .7, t0 + .12); env(g, t0, v, .01, .13); o.connect(bp).connect(g); out(g, 'effects', P.pan); o.start(t0); o.stop(t0 + .16); }
+  }
+  function thump(v, heavy) {
+    if (!ctx || !on || v < .05) return; const t = now();
+    for (const d of [0, heavy ? .16 : .09]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(heavy ? 70 : 95, t + d); o.frequency.exponentialRampToValueAtTime(40, t + d + .12); env(g, t + d, .12 * v, .008, .15); o.connect(g); out(g, 'traffic'); o.start(t + d); o.stop(t + d + .2); }
+  }
+  function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
+  function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
+  function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
+  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+}
