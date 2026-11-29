@@ -351,6 +351,14 @@ export function createLife(net, city, seed = 1) {
       if (pts) { startWalk(p, pts, to, why); return; }
       if (p.kid) return;
     }
+    // a few people ride a bike instead (not far, not in the rain, not the very young or old)
+    if (!p.kid && !p.guest && p.age >= 16 && p.age < 66 && d < 1800 && hash(p.id, 41, seed) < .1 && !(net.wet > .2)) {
+      p.state = 'wait'; p.why = why; p.dest = to;
+      city.queue.push({ from: A, to: B, t: 0, pid: p.id, kindRoll: -1, colorRoll: p.carC, toAt: null, fromAt: null,
+        ok: car => { car.pid = p.id; p.car = car; p.state = 'drive'; L.day.trips++; drives(p, car); },
+        fail: () => { p.state = 'in'; arrive(p, to, why); } });
+      return;
+    }
     // drive: queue a trip; the driver walks out to the car
     p.state = 'wait'; p.why = why; p.dest = to;
     city.queue.push({ from: A, to: B, t: 0, pid: p.id, kindRoll: p.carK, colorRoll: p.carC, toAt: L.park.hasFree(B, p.carK) ? L.park.gate(B, p.id) : null, fromAt: p.parked && p.parked.bid === A.id ? L.park.gate(A, p.id + 1) : null,
@@ -428,6 +436,7 @@ export function createLife(net, city, seed = 1) {
     if (!B) { p.state = 'in'; p.at = p.home; return; }
     if (car.gave) { L.day.late++; arrive(p, to, p.why); return; }
     const dB = D(B); if (!dB) { arrive(p, to, p.why); return; }
+    if (car.cyclist) { arrive(p, to, p.why); return; }   // (a bike: off at the door)
     if (parkAndWalk(p, car, B, p.why)) return;   // (a business's or an apartment block's lot, or the driveway at home)
     doorAt(car); startWalk(p, carWalk(car, dB), to, p.why);
   };

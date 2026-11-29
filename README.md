@@ -609,3 +609,10 @@ Tests after batch 20: life and law pass; the one-day car and walker check shows 
 
 Tests after batch 21: life and law pass; the one-day traffic test finished 401 trips with 3 drivers giving up (408 and 1 before; it varies from run to run), and the one-day car and walker check shows the same kinds of problems as before.
 
+**Batch 22 (items 76, 78, 79): cyclists, stop signs, car lights**
+- **76. Cyclists.** About one grown-up in ten (16 to 65) rides a bike for trips under 1.8 km instead of driving, unless the roads are wet. A rider in a red helmet keeps to the curb side of the lane at cycling speed; on wider roads traffic passes them, on narrow streets and through junctions cars wait behind. They leave the family car at home on the driveway and get off at the door.
+- **78. Stop signs mean stop.** Drivers now come to a full stop at the line for about a second before going on (they used to just slow right down). About one driver in eight (and the reckless ones) rolls through slowly instead.
+- **79. Car lights.** Headlights come on one car at a time as it gets dark (each driver switches on at their own point), and in the rain; parked cars' lights are off. Cars backing out of parking stalls and driveways show white reversing lights. (Brake lights, blinkers and hazards were already there.)
+
+Tests after batch 22: life, law, lanes and bridge pass; the one-day traffic test finished 389-410 trips with 1-6 drivers giving up over three runs (before: about 400 and 1-3); the one-day car and walker check shows the same kinds of problems as before, plus at most one or two cars briefly overlapping a cyclist.
+

@@ -150,6 +150,7 @@ export const TYPES = [            // vehicle kinds: length, width, top speed fac
   { k: 'truck', len: 8.5, w: 2.4, share: .03, slow: .85, acc: .7 },
   { k: 'bus', len: 12, w: 2.5, share: .02, slow: .8, acc: .65 },
 ];
+export const BIKE = { k: 'bike', len: 1.9, w: .7, share: 0, slow: .42, acc: .6 };   // a cyclist: keeps to the right of the lane, traffic passes
 export const SEMI = { k: 'semi', len: 16.5, w: 2.55, share: 0, slow: .82, acc: .5 };   // a tractor and a 53 ft trailer (through traffic only)
 export const SVC_TYPES = { police: { k: 'police', len: 4.9, w: 1.9 }, ems: { k: 'ems', len: 6.4, w: 2.2, acc: .85 }, fire: { k: 'fire', len: 10, w: 2.5, acc: .7 } };
 
@@ -855,6 +856,7 @@ export class Net {
     if (this.built !== this.ver) this.rebuild();
     let acc = 0, ty = TYPES[0]; for (const t of TYPES) { acc += t.share; if (kindRoll < acc) { ty = t; break; } }
     if (force) ty = SVC_TYPES[force];
+    else if (kindRoll === -1) ty = BIKE;
     else if (ty.k === 'truck' && from.exit && to.exit && colorRoll < .7) ty = SEMI;   // through traffic on the highway: most of the trucks are semis
     const A = (from.lot ? this.lotSpots(from, false) : this.spotOn(from.e, from.x, from.z)).filter(a => !a.lane.cars.some(o => Math.abs(o.s - a.s) < ty.len + 6)), B = to.lot ? this.lotSpots(to, true) : this.spotOn(to.e, to.x, to.z);
     if (!A.length) return 'busy';
@@ -871,7 +873,7 @@ export class Net {
     const car = { id: this.carId++, lane: best.a.lane, s: best.a.s, v: 0, len: ty.len, w: ty.w, type: ty.k, slow: (ty.slow || 1) * temper, acc: ty.acc || 1,
       dest: best.b.lane, destKey: best.b.lane.key, destS: best.b.s, route: best.r, ri: 0, granted: null, wait: 0, stuck: 0, born: this.time,
       color: colorRoll, arrT: 0, x: 0, z: 0, hx: 1, hz: 0, rerouteT: 0, brake: 0, sig: 1, lat: from.lot ? 0 : kerbLat(best.a.lane, ty.w), latV: 0, latT: 0, prev: null, side: null,   // pulls out from the kerb
-      lotIn: !!to.lot, lotOut: !!from.lot, lotSig: best.b.sig || 0 };   // (to or from a parking lot: the lot's own driving takes over at the driveway)
+      lotIn: !!to.lot, lotOut: !!from.lot, lotSig: best.b.sig || 0, cyclist: ty.k === 'bike', aside: ty.k === 'bike' };   // (to or from a parking lot: the lot's own driving takes over at the driveway)
     best.a.lane.cars.push(car); this.cars.push(car); this.stats.spawned++;
     return car;
   }
@@ -914,6 +916,13 @@ export class Net {
     }
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll === undefined) car.runRoll = Math.random();
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll < .35) { car.ranRed = this.time; return true; }
+    // a stop sign means stop: everyone (bar the odd hurried driver, who rolls it) comes to a halt at the line for a moment first
+    if (!conn.in.prio && !car.cyclist && this.stopAt(n, conn.in.edge) && car.stopDone !== conn) {
+      const rolls = car.reckless || ((car.id * 2654435761) >>> 0) % 100 < 12;
+      if (distLeft < 2.6 && car.v < (rolls ? 1.8 : .3)) { if (car.stopAt0 == null) car.stopAt0 = this.time; if (this.time - car.stopAt0 >= (rolls ? 0 : .9)) { car.stopDone = conn; car.stopAt0 = null; } }
+      else car.stopAt0 = null;
+      if (car.stopDone !== conn) { car.why = 'stopsign'; return false; }
+    }
     if (n.deg <= 2 && !n.ring && !conn.conflicts.length) return true;   // (two lanes merging into one still take turns)
     if (conn.out.prio && !conn.in.prio) {    // entering a roundabout: never fill the ring
       const r = this.ringOcc.get(conn.out.edge.ring);
@@ -993,7 +1002,8 @@ export class Net {
         car.v = Math.max(0, car.v - 12 * dt); car.s = Math.min(car.lane.len, car.s + car.v * dt); car.brake = 1; car.stuck = 0; car.chgTo = null;
         continue;
       }
-      if (car.yieldT > 0) { car.yieldT -= dt; car.aside = car.yieldT > 0; } else if (car.aside && !car.hold) car.aside = false;
+      if (car.cyclist) car.aside = true;   // (cars go past a cyclist)
+      else if (car.yieldT > 0) { car.yieldT -= dt; car.aside = car.yieldT > 0; } else if (car.aside && !car.hold) car.aside = false;
       let lane = car.lane, mustBy = 1e4;
       const B = car.chgTo;
       if (B !== car.sigFor) { car.sigFor = B; car.sigT = 0; } else if (B) car.sigT += dt;   // (the blinker goes on first, then it moves over)
@@ -1011,11 +1021,11 @@ export class Net {
       }
       const idx = lane.cars.indexOf(car);
       let gap = 1e4, lv = 0, ahead = lane.len - car.s, v0 = lane.vmax * car.slow * (car.siren || car.flee || car.chase ? 1.45 : car.reckless ? 1.22 : 1);
-      if (car.aside) v0 = Math.min(v0, 2.5);
+      if (car.aside && !car.cyclist) v0 = Math.min(v0, 2.5);
       if (car.slowFor && this.time - car.slowFor < 4) v0 = Math.min(v0, 5.5);   // (lights and siren through a red: carefully)
       if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
-      let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside) li--;   // a car pulled over to the side: drive on past it
+      let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside && !(lane.cars[li].cyclist && (lane.conn || kerbLat(lane, car.w) < 1.4))) li--;   // a car pulled over to the side: drive on past it (a cyclist on a narrow street: wait behind)
       if (li >= 0) { const L = lane.cars[li]; gap = L.s - L.len - car.s; lv = L.v; car.gw = 'leader'; car.ldr = L; } else { car.gw = 'free'; car.ldr = null; }
       if (lane.vis && !car.aside) for (const o of lane.vis) {
         if (o === car) continue;
@@ -1134,7 +1144,7 @@ export class Net {
     for (const car of this.cars) {
       // pulling in at the end of a trip (not into a lot: the lot's driving takes over at the driveway)
       if (car.lane === car.dest && car.destS - car.s < 14 && !car.lane.conn && !car.keep && !car.lotIn) car.latT = kerbLat(car.lane, car.w);
-      let want = car.aside ? (car.lane.conn ? .6 : 2.1) : (car.latT || 0);
+      let want = car.cyclist ? (car.lane.conn ? .4 : Math.max(0, kerbLat(car.lane, 1.6) - .2)) : car.aside ? (car.lane.conn ? .6 : 2.1) : (car.latT || 0);
       // a long truck or bus swings out the other way before a tight turn (and through the first half of it), so its back wheels clear the corner
       if (car.len > 7 && !car.aside && !car.latT && !car.chgTo) {
         const nx = car.lane.conn ? car.lane : car.route[car.ri + 1], sw = nx && nx.conn && nx.turn ? (nx.turn === 1 ? -1.1 : .6) : 0;
@@ -1159,6 +1169,7 @@ export class Net {
       // blinkers: moving over, turning at the junction ahead, pulling out (left) or in (right)
       let sg = 0;
       if (car.hold && car.crashed) sg = 3;   // hazard lights
+      else if (car.cyclist) sg = 0;
       else if (car.latT || car.aside) sg = 2;
       else if (car.side && Math.abs(car.lat) > .4) sg = car.lat < 0 ? 2 : 1;   // still easing over after a lane change
       else if (car.lotIn && car.lane === car.dest && car.destS - car.s < 35) sg = car.lotSig;   // about to turn in to a lot

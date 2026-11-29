@@ -1307,6 +1307,8 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
 let drawDt = .016, drawLast = 0, wheelA = null, closeV = null;
+// headlights: each driver switches on at their own point as it gets dark (some early, some late), and in the rain
+const lightsOn = id => WX.rain > .3 || U.uNight.value > .08 + (((id * 2654435761) >>> 0) % 1000) / 1000 * .5;
 // ---- car doors: the driver's door swings open where someone gets out at the kerb, then shuts behind them ----
 const doorM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.05, .75, .06).translate(.52, .72, 0), new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: .35, metalness: .5 }), 40); doorM.count = 0; doorM.frustumCulled = false; scene.add(doorM);
 function drawDoors() {
@@ -1396,14 +1398,14 @@ function drawCars() {
       let tx = kx - c._tr[0], tz = kz - c._tr[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; c._tr = [kx - tx * 12, kz - tz * 12];
       dummy.position.set(kx, cy, kz); dummy.rotation.set(0, th, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
       const tm = fleet.trailer, ti = cnt.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set(0, Math.atan2(-tz, tx), 0); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
-      m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0);
+      m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (lightsOn(c.id) ? 64 : 0);
       if (lit) { const f = 4.5 + 6.5; dummy.position.set(kx + g[2] * f, cy + .1, kz + g[3] * f); dummy.rotation.set(0, th, 0); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
       continue;
     }
     m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, c.type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : c.type === 'police' || c.type === 'ems' || c.type === 'fire' ? col.setRGB(1, 1, 1) : c.type === 'truck' ? carColor((c.color * 3) % 1, col) : carColor(c.color, col));
-    m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (c.siren || c.lights ? 8 : 0);
+    m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (c.siren || c.lights ? 8 : 0) + (lightsOn(c.id) ? 64 : 0);
     if (c.brake || c.sig) carFlares(c.x, cy, c.z, c.hx, c.hz, c.len, c.w, c.brake && c.v > .05 || c.brake && !c.hold, c.sig, ft);
-    if (lit) { const f = c.len / 2 + 6.5; dummy.position.set(c.x + c.hx * f, cy + .1, c.z + c.hz * f); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); }
+    if (lit && lightsOn(c.id)) { const bk = c.type === 'bike', f = c.len / 2 + (bk ? 2.5 : 6.5); dummy.position.set(c.x + c.hx * f, cy + .1, c.z + c.hz * f); dummy.scale.set(bk ? 5 : 13, 1, bk ? 1.8 : 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); }
   }
   // cars in the parking lots: parked, pulling in, backing out
   const pk = life.park, putCar = (type, id, color, x, z, yaw, brake) => {
@@ -1414,7 +1416,7 @@ function drawCars() {
   for (const sp of pk.parked.values()) if (!sp.moving) putCar(sp.type, sp.id, sp.color, sp.x, sp.z, sp.yaw, 0);
   for (const mv of pk.movers) {
     if (mv.wait > 0) { const sp = pk.parked.get(mv.k); if (sp) putCar(sp.type, sp.id, sp.color, sp.x, sp.z, sp.yaw, 0); continue; }
-    const q = pk.pose(mv); putCar(mv.type, mv.id, mv.color, q[0], q[1], q[2], (mv.v < 1.2 ? 1 : 0) + 2 * (mv.sig || 0));
+    const q = pk.pose(mv), lg = mv.legs && mv.legs[mv.li]; putCar(mv.type, mv.id, mv.color, q[0], q[1], q[2], (mv.v < 1.2 ? 1 : 0) + 2 * (mv.sig || 0) + (lg && lg.rev ? 32 : 0) + (lightsOn(mv.id) ? 64 : 0));   // (white reversing lights while backing)
     if (mv.v < 1.2 || mv.sig) carFlares(q[0], 0, q[1], Math.cos(q[2]), -Math.sin(q[2]), 4.6, 1.9, mv.v < 1.2, mv.sig || 0, ft);
   }
   // police parked out of sight at their spots, watching the traffic

@@ -1866,6 +1866,13 @@ export function vehicleGeos() {
       part(gs, .25, .4, W * .9, h + .05, .9, 0, Ch);
       lamps(gs, L, W, 1.1, 1.1); mirrors(gs, h - .5, 2.3, W); wheels(gs, [h - 1.6, -h + 2.6, -h + 1.4], W, .52);
     }),
+    bike: make(gs => {   // a cyclist: a bicycle (the frame takes the paint colour) and a rider in a helmet, leaning forward
+      const D = [.1, .1, .11], SK = [.72, .52, .4], SH = [.2, .3, .5];
+      wheels(gs, [.52, -.52], .12, .33);
+      part(gs, 1.0, .05, .05, 0, .62, 0, BODY); part(gs, .05, .5, .05, -.18, .55, 0, BODY); part(gs, .05, .55, .05, .42, .6, 0, BODY); part(gs, .05, .05, .5, .45, .9, 0, D); part(gs, .22, .05, .12, -.22, .82, 0, D);
+      part(gs, .3, .55, .34, -.12, 1.18, 0, SH); part(gs, .16, .5, .14, -.18, .6, .12, [.15, .15, .2]); part(gs, .16, .5, .14, -.18, .6, -.12, [.15, .15, .2]);
+      part(gs, .42, .09, .09, .18, 1.25, .17, SH); part(gs, .42, .09, .09, .18, 1.25, -.17, SH); part(gs, .18, .2, .18, 0, 1.55, 0, SK); part(gs, .26, .12, .24, -.01, 1.66, 0, [.85, .2, .1]);
+    }),
     semi: make(gs => {   // a semi tractor (its origin is the fifth wheel's kingpin; the cab ahead of it): a long hood, a sleeper, chrome stacks
       const W = 2.5, Bd = BODY, Ch = [.72, .72, .74];
       gs.push(slab([[.2, .7], [3.9, .7], [4.05, 1.0], [4.0, 1.9], [3.0, 2.05], [2.6, 3.05], [.9, 3.25], [.3, 3.25], [.2, 1.1]], W - .1, Bd, .1));
@@ -1912,14 +1919,16 @@ export function vehicleMaterial(U, fine = true) {
         #endif`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float lk = floor(vLight + .5), fl = floor(vBrake + .5), lt = step(7.5, fl); fl -= 8. * lt;
+        float lk = floor(vLight + .5), fl = floor(vBrake + .5);
+        float hl = step(63.5, fl); fl -= 64. * hl; float rv = step(31.5, fl); fl -= 32. * rv;   // headlights on; reversing
+        float lt = step(7.5, fl); fl -= 8. * lt;
         float bk = mod(fl, 2.), sg = floor(fl / 2. + .01);
         float hd = 1. - step(.5, abs(lk - 1.)), tl = 1. - step(.5, abs(lk - 2.));
         float haz = 1. - step(.5, abs(sg - 3.));
         float bl = (1. - step(.5, abs(lk - 3.))) * max(1. - step(.5, abs(sg - 1.)), haz) + (1. - step(.5, abs(lk - 4.))) * max(1. - step(.5, abs(sg - 2.)), haz);
         float on = step(.5, fract(uTime * 1.4)), fa = step(.5, fract(uTime * 2.7 + floor(uTime * 1.35) * .5));
         float b5 = 1. - step(.5, abs(lk - 5.)), b6 = 1. - step(.5, abs(lk - 6.));
-        totalEmissiveRadiance += vec3(1., .93, .78) * hd * (uNight * 3. + .12) + vec3(1., .04, .02) * tl * (uNight * 1.2 + bk * 2.5 + .05) + vec3(1., .5, .05) * bl * on * 3.
+        totalEmissiveRadiance += vec3(1., .93, .78) * hd * (hl * 3. + .12) + vec3(1., .04, .02) * tl * (hl * 1.2 + bk * 2.5 + .05) + vec3(1., .95, .9) * tl * rv * 2.2 + vec3(1., .5, .05) * bl * on * 3.
           + (vec3(1., .06, .03) * b5 * fa + vec3(.12, .3, 1.) * b6 * (1. - fa)) * lt * 9. + (b5 + b6) * .08;`);
   };
   return m;
