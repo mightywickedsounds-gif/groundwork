@@ -110,11 +110,11 @@ function photo(f, aniso, srgb = true) {
 const PATCHY = `float ph1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float pn1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(ph1(i), ph1(i + vec2(1, 0)), f.x), mix(ph1(i + vec2(0, 1)), ph1(i + vec2(1, 1)), f.x), f.y); }`;
 // shadows of the drifting clouds on the ground, roofs and trees (they cross the town at a few metres a second)
-export const CLOUD = `uniform float uTime; uniform float uCloudSh; uniform float uCover;
+export const CLOUD = `uniform float uTime; uniform float uCloudSh; uniform float uCover; uniform float uLeaf;
 float csh(vec2 p) { vec2 q = p / 480. + vec2(uTime * .0085, uTime * .003);
   float n = pn1(q) * .6 + pn1(q * 2.3 + 3.1) * .3 + pn1(q * 5.3 + 7.) * .1; return smoothstep(.64 - uCover * .2, .8 - uCover * .14, n) * uCloudSh; }`;
 let CU = null;   // the shared uniforms (time, cloud shadow strength)
-export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.uniforms.uCloudSh = CU.uCloudSh; sh.uniforms.uCover = CU.uCover; } }
+export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.uniforms.uCloudSh = CU.uCloudSh; sh.uniforms.uCover = CU.uCover; sh.uniforms.uLeaf = CU.uLeaf || { value: 0 }; } }
 function patchy(m, amt, scale = 14, tint = '') {
   m.onBeforeCompile = sh => {
     cloudUniforms(sh);
@@ -210,7 +210,7 @@ export function buildRoads(net, M, opt = {}) {
         PW.strip(off(c, nr, sg * (hw + CW)), g1, Y_WALK - .012); W.stripUV(g1, i1, Y_WALK);
       } else W.stripUV(i0, i1, Y_WALK);
       for (let k = 0; k + 1 < i0.length; k++) sg > 0 ? K.wall(i0[k + 1], i0[k], Y_ROAD - .02, Y_WALK) : K.wall(i0[k], i0[k + 1], Y_ROAD - .02, Y_WALK);
-      GU.strip(off(c, nr, sg * (hw - GW)), i0, Y_ROAD + .006); CT.strip(i0, off(c, nr, sg * (hw + CW)), Y_WALK + .004);
+      GU.stripUV(off(c, nr, sg * (hw - GW)), i0, Y_ROAD + .006, GW); CT.strip(i0, off(c, nr, sg * (hw + CW)), Y_WALK + .004);
     }
     const cl = cumOf(c), m = cutPts(c, cl, Math.min(.8, cl.at(-1) / 3), cl.at(-1) - Math.min(.8, cl.at(-1) / 3));
     if (m.length >= 2 && cl.at(-1) > 1.5) {
@@ -386,7 +386,7 @@ export function buildRoads(net, M, opt = {}) {
       A.fan(C, ring, Y_ROAD - .003);
       W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
       const tw = (p, f) => [C[0] + (p[0] - C[0]) * f, C[1] + (p[1] - C[1]) * f];
-      GU.strip(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006); CT.strip(cap, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
+      GU.stripUV(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
       continue;
     }
     if (legs.length === 1) {       // dead end: round cap
@@ -395,7 +395,7 @@ export function buildRoads(net, M, opt = {}) {
       if (opt.rural && opt.rural(L.e)) { A.fan(L.P, cap, Y_ROAD); continue; }
       A.fan(L.P, cap, Y_ROAD); W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
       const tw = (p, f) => [L.P[0] + (p[0] - L.P[0]) * f, L.P[1] + (p[1] - L.P[1]) * f];
-      GU.strip(cap.map(p => tw(p, (L.hw - GW) / L.hw)), cap, Y_ROAD + .006); CT.strip(cap, cap.map(p => tw(p, (L.hw + CW) / L.hw)), Y_WALK + .004);
+      GU.stripUV(cap.map(p => tw(p, (L.hw - GW) / L.hw)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (L.hw + CW) / L.hw)), Y_WALK + .004);
       continue;
     }
     const ring = [];
@@ -443,7 +443,7 @@ export function buildRoads(net, M, opt = {}) {
             K.wallY(b, a, Y_ROAD - .02, yc(k + 1), yc(k));
           } else { K.wall(cv[k + 1], cv[k], Y_ROAD - .02, Y_WALK); const c2 = off([cv[k], cv[k + 1]], [cn[k], cn[k + 1]], out * CW); CT.flat(cv[k], cv[k + 1], c2[1], c2[0], Y_WALK + .004); }
         }
-        GU.strip(off(cv, cn, -out * GW), cv, Y_ROAD + .006);
+        GU.stripUV(off(cv, cn, -out * GW), cv, Y_ROAD + .006, GW);
       }
     }
     A.fan([n.x, n.z], ring, Y_ROAD - .004);
@@ -527,7 +527,11 @@ export function buildRoads(net, M, opt = {}) {
     for (let y = 4; y < S; y += 8) for (let x = 4; x < S; x += 8) { g2.fillStyle = '#f0c232'; g2.beginPath(); g2.arc(x, y, 2.4, 0, 7); g2.fill(); g2.fillStyle = 'rgba(0,0,0,.25)'; g2.beginPath(); g2.arc(x + .8, y + .8, 2.4, 0, 7); g2.fill(); g2.fillStyle = '#f2c436'; g2.beginPath(); g2.arc(x - .3, y - .3, 2.1, 0, 7); g2.fill(); }
     const t = new THREE.CanvasTexture(cv2); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshStandardMaterial({ map: t, roughness: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); })()));
-  add(GU, M.gutter || (M.gutter = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xa39f96, roughness: .95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .45, 4)));
+  add(GU, M.gutter || (M.gutter = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xa39f96, roughness: .95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .45, 4,
+    // a soft shadow in the corner where the gutter meets the curb; fallen leaves and grit collect there (more in autumn)
+    `{ float cv = clamp(vMapUv.y, 0., 1.); diffuseColor.rgb *= 1. - .38 * smoothstep(.35, 1., cv);
+       vec2 lc = floor(vPw * 6.), lp = fract(vPw * 6.) - .5; float lh = ph1(lc + 1.7), dens = (.06 + uLeaf * .55) * smoothstep(.2, .95, cv) * (.35 + pn1(vPw / 5.));
+       if (lh < dens && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`)));
   add(CT, M.curbTop || (M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3)));
   // the grates and covers: small textured plates just above the road
   const plate = (list, w, dd, key, draw) => {
@@ -1503,6 +1507,30 @@ export function personGeo() {
   add(new THREE.BoxGeometry(.08, .1, .08).translate(0, 1.5, 0), 0, 1);                      // neck
   add(new THREE.SphereGeometry(.115, 7, 5).scale(1, 1.15, .95).translate(0, 1.64, 0), 0, 1); // head
   add(new THREE.SphereGeometry(.122, 7, 3, 0, Math.PI * 2, 0, Math.PI * .5).scale(1.02, 1.1, 1).translate(-.01, 1.66, 0), 0, 3);   // hair
+  return mergeGeometries(geos);
+}
+// someone sitting down (on a bench or at a bus stop): the same parts and colours as a walker, legs bent, arms resting;
+// the origin is the seat under them
+export function seatedGeo() {
+  const geos = [];
+  const add = (g, part, kind) => {
+    g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    const n = g.attributes.position.count;
+    g.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(n).fill(part), 1)); g.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(n).fill(kind), 1));
+    geos.push(g);
+  };
+  for (const sd of [-1, 1]) {
+    add(new THREE.BoxGeometry(.44, .15, .15).translate(.18, .07, sd * .1), 0, 2);       // thigh
+    add(new THREE.BoxGeometry(.15, .44, .15).translate(.36, -.2, sd * .1), 0, 2);      // shin
+    add(new THREE.BoxGeometry(.24, .1, .13).translate(.42, -.4, sd * .1), 0, 4);       // shoe
+    add(new THREE.BoxGeometry(.11, .3, .11).translate(-.02, .56, sd * .25), 0, 0);     // sleeve
+    add(new THREE.BoxGeometry(.3, .09, .09).translate(.12, .38, sd * .2), 0, 1);       // forearm on the lap
+  }
+  add(new THREE.BoxGeometry(.24, .58, .38).translate(-.04, .43, 0), 0, 0);                    // torso
+  add(new THREE.BoxGeometry(.22, .1, .36).translate(-.02, .08, 0), 0, 2);                     // hips
+  add(new THREE.BoxGeometry(.08, .1, .08).translate(-.02, .75, 0), 0, 1);                     // neck
+  add(new THREE.SphereGeometry(.115, 7, 5).scale(1, 1.15, .95).translate(-.01, .89, 0), 0, 1); // head
+  add(new THREE.SphereGeometry(.122, 7, 3, 0, Math.PI * 2, 0, Math.PI * .5).scale(1.02, 1.1, 1).translate(-.02, .91, 0), 0, 3);
   return mergeGeometries(geos);
 }
 export function personMaterial() {

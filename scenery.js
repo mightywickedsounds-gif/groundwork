@@ -36,6 +36,7 @@ const PROPS = {
   board: () => merge([tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(.22).translate(0, .45, .1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(-.22).translate(0, .45, -.1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.5, .6, .035).rotateX(.22).translate(0, .5, .115), [.15, .25, .18])]),
   rack: () => merge([0, 1, 2].map(k => tint(new THREE.TorusGeometry(.38, .03, 5, 10, Math.PI).translate(0, .45, (k - 1) * .5), [.35, .36, .38])).concat([0, 1, 2].flatMap(k => [-.38, .38].map(x => tint(new THREE.CylinderGeometry(.03, .03, .45, 5).translate(x, .22, (k - 1) * .5), [.35, .36, .38]))))),
   bluebox: () => merge([tint(new THREE.BoxGeometry(.5, .95, .5).translate(0, .62, 0), [.08, .2, .52]), tint(new THREE.CylinderGeometry(.25, .25, .5, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).translate(0, 1.09, 0), [.08, .2, .52]), ...[[-.2, -.2], [.2, -.2], [-.2, .2], [.2, .2]].map(([a, b]) => tint(new THREE.BoxGeometry(.05, .16, .05).translate(a, .08, b), [.06, .06, .08])), tint(new THREE.BoxGeometry(.3, .04, .02).translate(0, .95, .26), [.15, .15, .15])]),
+  litter: () => merge([tint(new THREE.BoxGeometry(.22, .012, .16).translate(0, -.12, 0), [.92, .91, .86]), tint(new THREE.CylinderGeometry(.04, .035, .11, 6).rotateZ(Math.PI / 2).translate(.25, -.105, .12), [.75, .12, .1]), tint(new THREE.CylinderGeometry(.033, .033, .12, 6).rotateZ(Math.PI / 2).rotateY(.8).translate(-.2, -.11, -.15), [.6, .62, .65])]),
   meter: () => merge([tint(new THREE.CylinderGeometry(.04, .045, 1.15, 6).translate(0, .57, 0), [.35, .36, .38]), tint(new THREE.BoxGeometry(.22, .32, .18).translate(0, 1.3, 0), [.25, .27, .3]), tint(new THREE.SphereGeometry(.11, 8, 5, 0, 6.3, 0, 1.6).translate(0, 1.46, 0), [.5, .52, .55])]),
 };
 // grass blades and wildflowers: a clump of crossed cards with a painted texture
@@ -142,6 +143,8 @@ export function buildScenery(net, city, life, Q, MM = null) {
       if (hash(e.id, side, 43) < .35 && e.len > 40) { const sb = e.len * (.3 + hash(e.id, side, 44) * .4); if (!nearNode(e, sb, 8)) { const [x, z, yaw] = spot(e, sb, side, 1.1); if (!blocked(x, z, -1)) P.bluebox.push([x, z, yaw]); } }   // a blue collection box
       for (let s = 14 + hash(e.id, side, 42) * 10; s < e.len - 10; s += 24) { if (nearNode(e, s, 8)) continue; const [x, z] = spot(e, s, side, WALK_W - .7); if (!blocked(x, z, -1)) P.pot.push([x, z, s]); }
     }
+    // litter blown into the gutter on the busy roads and downtown: paper, cups, cans
+    if (big || core) for (let s = 6 + hash(e.id, 61) * 8; s < e.len - 6; s += 7 + hash(e.id, s | 0, 62) * 9) { if (nearNode(e, s, 3) || hash(e.id, s | 0, 63) > .45) continue; const side = hash(e.id, s | 0, 64) < .5 ? 1 : -1, [x, z, yaw] = spot(e, s, side, -.18 - hash(e.id, s | 0, 65) * .25); P.litter.push([x, z, yaw + hash(e.id, s | 0, 66) * 3, hash(e.id, s | 0, 67)]); }
     // fire hydrants at the kerb
     for (let s = 20 + hash(e.id, 7) * 30; s < e.len - 10; s += 85) { if (nearNode(e, s, 4)) continue; const [x, z] = spot(e, s, hash(e.id, s | 0) < .5 ? 1 : -1, .6); if (!blocked(x, z, -1)) P.hydrant.push([x, z, hash(e.id, s | 0, 2) * 6]); }
     // speed limit signs on the main roads
@@ -247,5 +250,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     mk(fm, MAT.flowerTex || (MAT.flowerTex = flowerTex()), (k, c) => { const f = FL[Math.floor(k * FL.length)]; return c.setRGB(f[0], f[1], f[2], THREE.SRGBColorSpace); });
   }
   G.userData.trees = trees;
+  // where people can sit: benches (two places each) and the bus shelters
+  G.userData.seats = [...P.bench.map(q => ({ x: q[0], z: q[1], yaw: q[2], k: 'bench' })), ...P.shelter.map(q => ({ x: q[0], z: q[1], yaw: q[2], k: 'shelter' }))];
   return G;
 }

@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost } from './life.js';
 import { createLaw, aCar } from './police.js';
-import { makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
+import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
 import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
@@ -39,7 +39,7 @@ const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); scene.add(sun); scene.add
 sun.castShadow = Q.shadows > 0;
 if (Q.shadow) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); }
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
-const U = { uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 } };
+const U = { uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 } };
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
@@ -332,6 +332,18 @@ function rebuildCity() {
     LL.forEach((q, i) => { dummy.rotation.set(0, 0, 0); dummy.position.set(q[0], 8.88, q[1]); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); gm.setMatrixAt(i, dummy.matrix); dummy.position.set(q[0], .2, q[1]); dummy.scale.set(24, 1, 24); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); });
     cityG.add(gm, pm);
   }
+  // leaf litter under the oaks in town (thicker in the autumn: see lighting)
+  if (leafDecal) { scene.remove(leafDecal); leafDecal.dispose(); leafDecal = null; }
+  if (Q.shadows > 0) {
+    const oaks = city.trees.concat(sceneryG.userData.trees || []).filter(t => t[3] < .7);
+    if (oaks.length) {
+      leafDecal = new THREE.InstancedMesh(contactGeo, leafDecalMat, oaks.length); leafDecal.renderOrder = 1;
+      oaks.forEach((t, i) => { const r = 7 * t[2]; dummy.position.set(t[0], .062, t[1]); dummy.rotation.set(0, t[3] * 40, 0); dummy.scale.set(r, 1, r); dummy.updateMatrix(); leafDecal.setMatrixAt(i, dummy.matrix); });
+      dummy.scale.set(1, 1, 1); scene.add(leafDecal);
+    }
+  }
+  // people sitting on the benches and at the bus stops, and standing chatting outside the shops
+  idleSpots = { seats: sceneryG.userData.seats || [], shops: city.buildings.filter(b => b.biz && b.e && BIZ[b.biz.t] && BIZ[b.biz.t].spend && !BIZ[b.biz.t].svc) };
   if (contactB) { scene.remove(contactB); contactB.dispose(); }
   contactB = new THREE.InstancedMesh(contactGeo, contactMat, Math.max(1, city.buildings.length)); contactB.renderOrder = 1;
   city.buildings.forEach((b, i) => { dummy.position.set(b.x, b.kind === 'house' ? .09 : .07, b.z); dummy.rotation.set(0, -(b.rot || 0), 0); dummy.scale.set(b.w + 5, 1, b.d + 5); dummy.updateMatrix(); contactB.setMatrixAt(i, dummy.matrix); });
@@ -341,6 +353,52 @@ function rebuildCity() {
   const b = city.bounds(); camBox = { x0: b.x0 - 250, x1: b.x1 + 250, z0: b.z0 - 250, z1: b.z1 + 250 };
 }
 const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false });
+let leafDecal = null;
+const leafDecalMat = (() => {   // a scatter of fallen oak leaves, thinning out toward the edge of the crown
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g2 = c.getContext('2d'); let sd = 5; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 900; i++) { const a = r() * 6.28, d = Math.pow(r(), .7) * S * .48, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d, k = r();
+    g2.fillStyle = k < .35 ? 'rgba(92,62,30,.9)' : k < .65 ? 'rgba(130,88,36,.9)' : k < .85 ? 'rgba(150,120,50,.85)' : 'rgba(70,72,40,.8)';
+    g2.save(); g2.translate(x, y); g2.rotate(r() * 6.28); g2.beginPath(); g2.ellipse(0, 0, 3 + r() * 2.5, 1.6 + r(), 0, 0, 6.3); g2.fill(); g2.restore(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({ map: t, transparent: true, opacity: .4, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+})();
+// ---- people sitting and chatting (looks only: they come and go with the hour) ----
+let idleSpots = { seats: [], shops: [] };
+const IDLE_MAX = Math.max(8, Math.ceil(Q.peds / 5));
+const sitMesh = new THREE.InstancedMesh(seatedGeo(), pedMat, IDLE_MAX), chatMesh = new THREE.InstancedMesh(personGeo(), pedMat, IDLE_MAX);
+for (const m of [sitMesh, chatMesh]) {
+  const look = new THREE.InstancedBufferAttribute(new Float32Array(IDLE_MAX * 3), 3), walk = new THREE.InstancedBufferAttribute(new Float32Array(IDLE_MAX), 1);
+  look.setUsage(THREE.DynamicDrawUsage); walk.setUsage(THREE.DynamicDrawUsage); m.geometry.setAttribute('aLook', look); m.geometry.setAttribute('aWalk', walk);
+  m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m);
+}
+function drawIdlers(t) {
+  let ns = 0, nc = 0; const hour = (S.time / DAY * 24) % 24, slot = Math.floor(S.time / 40), near = cam.dist < 500;
+  const busy = hour < 6.5 || hour > 22 ? 0 : hour < 8 ? .25 : hour > 20 ? .35 : .65;   // (fewer early and late; nobody overnight)
+  const put = (m, n, x, y, z, yaw, id, wave) => { dummy.position.set(x, y, z); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(.92 + hsh(id, 1) * .14); dummy.updateMatrix(); m.setMatrixAt(n, dummy.matrix);
+    const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; m.setColorAt(n, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); m.geometry.attributes.aLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); m.geometry.attributes.aWalk.setX(n, wave); };
+  if (near && busy) {
+    idleSpots.seats.forEach((st, i) => {
+      const spots = st.k === 'bench' ? [-.45, .45] : [-.8, 0, .8], fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), tx = Math.cos(st.yaw), tz = -Math.sin(st.yaw);
+      spots.forEach((a, k) => {
+        if (ns >= IDLE_MAX || hsh(i * 7 + k, slot) > busy * (st.k === 'shelter' ? .75 : .45)) return;
+        const back = st.k === 'shelter' ? -.5 : -.04, id = 50000 + i * 7 + k + Math.floor(slot / 6) * 131;
+        put(sitMesh, ns++, st.x + tx * a + fx * back, .16 + .49, st.z + tz * a + fz * back, st.yaw - Math.PI / 2, id, 0);
+      });
+    });
+    const open = b => { const B = BIZ[b.biz.t]; const h0 = B.hours[0], h1 = B.hours[1]; return h1 > h0 ? hour >= h0 && hour < h1 : hour >= h0 || hour < h1; };
+    idleSpots.shops.forEach((b, i) => {
+      if (nc >= IDLE_MAX - 3 || !open(b) || hsh(b.id, slot) > busy * .5) return;
+      let fx = b.fx - b.x, fz = b.fz - b.z; const L = Math.hypot(fx, fz) || 1; fx /= L; fz /= L;
+      const front = Math.min(L, Math.abs(fx * b.w / 2) + Math.abs(fz * b.d / 2)) + 1.6, a = (hsh(b.id, slot + 1) - .5) * Math.min(b.w, b.d) * .6;
+      const cx = b.x + fx * front - fz * a, cz = b.z + fz * front + fx * a, n = 2 + (hsh(b.id, slot + 2) < .4 ? 1 : 0);
+      for (let k = 0; k < n; k++) {
+        const ang = k / n * 6.283 + hsh(b.id, k), px = cx + Math.cos(ang) * .55, pz = cz + Math.sin(ang) * .55, id = 60000 + b.id * 5 + k + (slot % 7) * 17;
+        put(chatMesh, nc++, px, .16, pz, Math.atan2(pz - cz, cx - px), id, k === 0 ? Math.sin(t * 2.2 + b.id) * .12 : 0);   // (facing in; one of them talking with their hands)
+      }
+    });
+  }
+  for (const m of [sitMesh, chatMesh]) { m.count = m === sitMesh ? ns : nc; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.geometry.attributes.aLook.needsUpdate = true; m.geometry.attributes.aWalk.needsUpdate = true; }
+}
 // contact shadows: a soft dark patch under every building and car, so nothing looks pasted on the ground
 const softTex = (() => {
   const S = 128, c = document.createElement('canvas'); c.width = c.height = S; const g2 = c.getContext('2d'), img = g2.createImageData(S, S);
@@ -1240,7 +1298,9 @@ function lighting(hour, t = performance.now() / 1000) {
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
   if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;
   if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
-  const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
+  const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
+  U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
+  if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
   beamMat.opacity = night * .5;
   for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);
   if (M.car) M.car.envMapIntensity = 1.2 - dark * .5;
@@ -1465,7 +1525,7 @@ function frame(now) {
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
-  drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
@@ -1482,9 +1542,9 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
+  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
   newCity(seed) { newCity(seed); setSpeed(0); },

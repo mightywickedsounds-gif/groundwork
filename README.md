@@ -472,3 +472,9 @@ Tests after batches 1-2: life passes, and the soak test (the game playing itself
 
 Tests after batch 6: life, law, lanes and sim pass (sim with lights on every junction: about the same trips as before), and the step-by-step car and walker check (cars.mjs, one day) shows the same kinds and roughly the same numbers of problems as before this batch (it isn't the same each run). The soak test passed after batch 5.
 
+**Batch 7 (items 23-25): shade, leaves and people taking it easy**
+- **23. Contact shadows.** A soft shadow now runs along the gutter where it meets the curb, all round the town. Buildings already had a soft dark patch on the ground round their base and darker lower walls (round 13); left as they were.
+- **24. Fallen leaves and litter.** Leaves and grit collect in the gutters along the curb, a few all year and a lot more in November (the calendar from batch 2). Under the oaks in town there's a carpet of fallen leaves that thickens in the autumn (not on the low quality setting). On the main roads and downtown, bits of litter (paper, a red cup, a can) lie in the gutter.
+- **25. People sitting and chatting.** In the daytime people sit on the benches in front of the shops and wait at the bus shelters, and small groups of two or three stand chatting outside shops that are open, one of them talking with their hands. They come and go every few minutes, fewer early and late, nobody overnight, and only when you're zoomed in close enough to see them. (They're scenery: they aren't townspeople from the people list.)
+- **26. School crossings** need schools, which the town doesn't have yet: they come with item 51 (civic buildings), and the school zone crossing and crossing guard will be done then.
+
