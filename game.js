@@ -422,7 +422,7 @@ function rebuildCity() {
   if (porchM) { scene.remove(porchM); porchM.dispose(); porchM = null; }
   const PL = cityG.userData.porchLights || [];
   if (PL.length) { porchM = new THREE.InstancedMesh(porchGeo, porchMat, PL.length); PL.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); porchM.setMatrixAt(i, dummy.matrix); porchM.setColorAt(i, col.setRGB(.2, .18, .15)); }); scene.add(porchM); porchM.userData.list = PL; }
-  scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true);
+  scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true); garageOpen.clear(); binKey = ''; holKey = '';
   buildLamps();
   const b = city.bounds(); camBox = { x0: b.x0 - 250, x1: b.x1 + 250, z0: b.z0 - 250, z1: b.z1 + 250 };
 }
@@ -1303,6 +1303,7 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
 let drawDt = .016, drawLast = 0;
 function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
+  dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
   const cnt = {}; for (const k of kinds) cnt[k] = 0; nFl = 0; const ft = performance.now() / 1000;
   const lit = beamMat.opacity > .02; let nb = 0;
   flashes.length = 0; let nBlob = 0;
@@ -1325,7 +1326,7 @@ function drawCars() {
   // cars in the parking lots: parked, pulling in, backing out
   const pk = life.park, putCar = (type, id, color, x, z, yaw, brake) => {
     const look = LOOK({ type, id }), m = fleet[look]; if (!m) return; const i = cnt[look]++; if (i >= m.instanceMatrix.count) return;
-    dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake;
+    dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake;
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(x, .2, z); dummy.scale.set(5.6, 1, 3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.scale.set(1, 1, 1); }
   };
   for (const sp of pk.parked.values()) if (!sp.moving) putCar(sp.type, sp.id, sp.color, sp.x, sp.z, sp.yaw, 0);
@@ -1459,6 +1460,7 @@ function lighting(hour, t = performance.now() / 1000) {
   poolMat.opacity = night * .4;
   puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
+  bulbMat.color.setRGB(.35 + night * 1.6, .35 + night * 1.6, .35 + night * 1.6); if (holG && holG.userData.pumpkin) holG.userData.pumpkin.emissive.setRGB(night * .5, night * .22, 0);
   if (M.packMat) M.packMat.color.setRGB(.33 + night * 1.5, .31 + night * 1.25, .28 + night * .8);
   if (M.canopyGlow) M.canopyGlow.color.setRGB(.75 + night * 1.4, .75 + night * 1.35, .72 + night * 1.2); if (M.priceMat) M.priceMat.emissiveIntensity = night * .8;
   { const k = .55 + night * 2.2; reflMatW.color.setRGB(.6 * k, .62 * k, .64 * k); reflMatY.color.setRGB(.7 * k, .55 * k, .15 * k); }
@@ -1534,6 +1536,58 @@ function updateOccupancy(force) {
 }
 // OPEN signs in the shop windows: lit red while the shop is open
 let openSigns = null, openMesh = null, porchM = null;
+// ---- garage doors roll up while a car turns in or backs out (and stand open at some houses through the day) ----
+const garageOpen = new Map();   // bid -> how far up (0..1)
+function tickGarages(dt) {
+  const G = cityG && cityG.userData.garages, dm = cityG && cityG.userData.doorMesh; if (!G || !G.length || !dm) return;
+  const want = new Set(); for (const m of life.park.movers) if (typeof m.k === 'string' && m.k.startsWith('h:')) want.add(+m.k.split(':')[1]);
+  const h = (S.time / DAY * 24) % 24, day = Math.floor(S.time / DAY);
+  let moved = false;
+  for (const gd of G) {
+    const aired = h > 9 && h < 18.5 && hsh(gd.bid, day * 3 + 1) < .12;   // (left open in the daytime now and then)
+    const cur = garageOpen.get(gd.bid) || 0, tgt = want.has(gd.bid) || aired ? 1 : 0;
+    if (cur === tgt) continue; const nv = tgt > cur ? Math.min(1, cur + dt / 2.5) : Math.max(0, cur - dt / 3); garageOpen.set(gd.bid, nv); moved = true;
+    dummy.position.set(gd.x, gd.h * nv * .92, gd.z); dummy.rotation.set(0, gd.yaw, 0); dummy.scale.set(gd.w, gd.h * (1 - nv * .92), 1); dummy.updateMatrix(); dm.setMatrixAt(gd.i, dummy.matrix);
+  }
+  if (moved) dm.instanceMatrix.needsUpdate = true;
+  dummy.scale.set(1, 1, 1);
+}
+// ---- trash day: each street has its day; the bins go out to the curb the evening before and come back in the evening after ----
+let binM = null, binKey = '';
+const binGeo = (() => { const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  return mergeGeometries([P(new THREE.BoxGeometry(.6, 1, .7).translate(0, .5, 0), [1, 1, 1]), P(new THREE.BoxGeometry(.64, .06, .74).translate(0, 1.03, 0), [.9, .9, .9]), P(new THREE.CylinderGeometry(.1, .1, .06, 8).rotateZ(Math.PI / 2).translate(0, .1, -.36), [.1, .1, .1])]); })();
+function tickBins() {
+  const B = cityG && cityG.userData.bins; if (!B) return;
+  const h = (S.time / DAY * 24) % 24, day = Math.floor(S.time / DAY), out = B.filter(q => { const td = Math.floor(hsh(q.e, 77) * 5); return (day % 7 === td && h < 19) || ((day + 1) % 7 === td && h > 19.5); });
+  const key = out.length + ':' + day + (h > 19.5 ? 'e' : h < 19 ? 'd' : '');
+  if (key === binKey) return; binKey = key;
+  if (binM) { scene.remove(binM); binM.dispose(); binM = null; } if (!out.length) return;
+  binM = new THREE.InstancedMesh(binGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }), out.length * 2);
+  out.forEach((q, i) => { for (const k of [0, 1]) { const o = (k - .5) * .8, x = q.x + Math.cos(q.yaw) * o, z = q.z - Math.sin(q.yaw) * o; dummy.position.set(x, .16, z); dummy.rotation.set(0, q.yaw + (hsh(q.bid, k) - .5) * .4, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); binM.setMatrixAt(i * 2 + k, dummy.matrix); binM.setColorAt(i * 2 + k, k ? col.setRGB(.12, .3, .62, THREE.SRGBColorSpace) : col.setRGB(.2, .32, .22, THREE.SRGBColorSpace)); } });
+  binM.castShadow = Q.shadows > 1; scene.add(binM);
+}
+// ---- holidays: Christmas lights along the eaves through December, pumpkins on the porches in late October, flags in early July ----
+let holG = null, holKey = '';
+const bulbMat = new THREE.MeshBasicMaterial({ toneMapped: false, vertexColors: false });
+function buildHoliday() {
+  const d = dateOf(S.time), key = (d.month === 11 ? 'xmas' : d.month === 9 && d.mday >= 15 ? 'fall' : d.month === 6 && d.mday <= 5 ? 'july' : '') + ':' + city.ver;
+  if (key === holKey) return; holKey = key;
+  if (holG) { scene.remove(holG); holG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); holG = null; }
+  const E = cityG && cityG.userData.eaves, kind = key.split(':')[0]; if (!E || !kind) return;
+  holG = new THREE.Group(); const pts = [], pk = [], fl = [];
+  for (const ev of E) {
+    if (kind === 'xmas' && hsh(ev.bid, 51) < .5) { const C = [[1, .1, .05], [.1, 1, .2], [.1, .3, 1], [1, .75, .1], [1, .95, .85]], one = hsh(ev.bid, 52) < .3;
+      for (let k = 0; k < 4; k++) { const a = ev.pts[k], b = ev.pts[(k + 1) % 4], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = .3; t < L; t += .55) pts.push([a[0] + (b[0] - a[0]) * t / L, ev.y, a[1] + (b[1] - a[1]) * t / L, one ? C[4] : C[(pts.length) % 4]]); } }
+    const c = [(ev.pts[0][0] + ev.pts[2][0]) / 2, (ev.pts[0][1] + ev.pts[2][1]) / 2];
+    if (kind === 'fall' && hsh(ev.bid, 53) < .45) { const f = ev.pts[1], g2 = ev.pts[2]; for (let k = 0; k < 1 + (hsh(ev.bid, 54) * 3 | 0); k++) { const t = .3 + k * .12; pk.push([f[0] + (g2[0] - f[0]) * t + (c[0] - f[0]) * -.02, f[1] + (g2[1] - f[1]) * t]); } }
+    if (kind === 'july' && hsh(ev.bid, 55) < .4) fl.push([ev.pts[1][0] * .8 + c[0] * .2, ev.pts[1][1] * .8 + c[1] * .2]);
+  }
+  const N = Math.min(pts.length, 24000);
+  if (N) { const m = new THREE.InstancedMesh(new THREE.SphereGeometry(.07, 4, 3), bulbMat, N); for (let i = 0; i < N; i++) { const q = pts[i]; dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(...q[3])); } holG.add(m); }
+  if (pk.length) { const m = new THREE.InstancedMesh(new THREE.SphereGeometry(.28, 8, 6).scale(1, .75, 1).translate(0, .2, 0), new THREE.MeshStandardMaterial({ color: 0xd8650f, roughness: .6, emissive: 0x000000 }), pk.length); pk.forEach((q, i) => { dummy.position.set(q[0], .3, q[1]); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); holG.add(m); holG.userData.pumpkin = m.material; }
+  if (fl.length) { const m = new THREE.InstancedMesh(mergeGeometries([new THREE.BoxGeometry(.9, .55, .02).translate(.45, 2.3, 0)]), new THREE.MeshStandardMaterial({ color: 0xb22234, roughness: .7, side: THREE.DoubleSide }), fl.length); fl.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, hsh(i, 3) * 6, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); holG.add(m); }
+  scene.add(holG);
+}
 const porchGeo = new THREE.BoxGeometry(.16, .26, .14).translate(0, 0, .07), porchMat = new THREE.MeshBasicMaterial({ toneMapped: false });
 function buildOpenSigns() {
   if (openMesh) { scene.remove(openMesh); openMesh.dispose(); openMesh = null; } openSigns = [];
@@ -1787,6 +1841,7 @@ function frame(now) {
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
+  tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday();
   updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -1804,9 +1859,9 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, get binM() { return binM; }, garageOpen, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
+  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
   newCity(seed) { newCity(seed); setSpeed(0); },

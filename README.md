@@ -550,7 +550,7 @@ Soak test after batch 14: passed at desktop and phone size.
 
 Tests after batch 15: life and law pass; a separate check put a school and a church in the starting town and saw all 11 of its children at school at once in the morning.
 
-Soak test after batch 15: passed at desktop and phone size.
+Soak test after batch 15: the desktop half passed; the phone half was cut short by mistake (the next run, after batch 16, covers both).
 
 **Batch 16 (items 54-57): houses that differ, porches, yards**
 - **54. More kinds of house.** About a quarter of houses are now two storeys, and about four in ten have a gable roof (the end walls carried up to the ridge) instead of a hip roof, some of those in grey metal. Picked by each house's own number, so saved towns don't change underneath you.
@@ -559,4 +559,15 @@ Soak test after batch 15: passed at desktop and phone size.
 - **57. Back yards** now have things in them: a grill and a patio table with an umbrella on the patio, a shed in a back corner, and here and there a trampoline, a swing set, raised vegetable beds or a clothesline with washing on it (pools were already there).
 
 Tests after batch 16: life passes.
+
+Soak test after batch 16: passed at desktop and phone size.
+
+**Batch 17 (items 58-61): garages, bins and holidays**
+- **58. More than cars at home.** Family cars already live on the driveways (round 25). Now, where the side yard is wide enough, a few houses keep a bass boat on its trailer, a camper, or an old project car under a blue tarp beside the garage.
+- **59. Garage doors open.** A house's garage door rolls up while one of the family's cars turns into the driveway or backs out, and comes down again after; some stand open through the daytime. There's a dark garage behind the door.
+- **60. Trash day.** Each street has its own collection day: the evening before, every house on it puts a green trash bin and a blue recycling bin out at the end of the driveway, and they're taken back in on the evening of the day.
+- **61. Holidays** follow the calendar (a game day is a week): in December about half the houses have strings of Christmas lights along the eaves (coloured, or all warm white), glowing at night; from mid October to Halloween there are pumpkins on the porches (lit from inside after dark); in the first days of July some houses fly a flag.
+- **Fixed on the way:** a drawing value left over from the new garage doors could stretch parked cars into giant shapes; car drawing now always starts from a clean scale.
+
+Tests after batch 17: life passes.
 
