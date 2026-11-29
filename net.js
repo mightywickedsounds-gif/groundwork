@@ -1049,9 +1049,11 @@ export class Net {
         }
       }
       // someone on foot out in the road in front: stop for them (sirens too, just later)
-      if (this.peds && this.peds.length) {
+      const PB = this.rail && this.rail.length ? (this.peds || []).concat(this.rail) : this.peds;   // (and a train at a railroad crossing)
+      if (PB && PB.length) {
         const fx = car.x + car.hx * car.len / 2, fz = car.z + car.hz * car.len / 2, look = 6 + car.v * car.v / 3;
-        for (const p of this.peds) {
+        for (const p of PB) {
+          if (p.hx !== undefined && car.hx * p.hx + car.hz * p.hz < .3) continue;
           const dx = p.x - fx, dz = p.z - fz; if (Math.abs(dx) > look + 2 || Math.abs(dz) > look + 2) continue;
           const ahead = dx * car.hx + dz * car.hz, side = Math.abs(dx * car.hz - dz * car.hx);
           if (ahead > -.6 && ahead < look && side < car.w / 2 + .9) { const g = Math.max(0, ahead - 1.6); if (g < gap) { gap = g; lv = 0; car.gw = 'ped'; } }

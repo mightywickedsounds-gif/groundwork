@@ -196,13 +196,34 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.35 * near, t + .25 + (1 - near) * .6); for (let k = 1; k < 5; k++) g.gain.linearRampToValueAtTime(.35 * near * (1 - k / 5) * (.6 + Math.random() * .6), t + k * L / 5); g.gain.linearRampToValueAtTime(0, t + L);
     s.connect(f).connect(g); out(g, 'ambience', Math.random() * .8 - .4); s.start(t); s.stop(t + L + .1);
   }
+  // ---- 99. the railroad: the long rumble of a freight train and the clatter of its wheels over the rail joints, its horn
+  // sounding for each crossing (long, long, short, long), and the crossing bells ringing while the lights flash ----
+  let trainR = null, clackT = 0, bellT = 0;
+  function trainHorn(x, z) {
+    if (!ctx || !on) return; const P = place(x, z, 500); if (P.g < .02) return; const t0 = now();
+    const pat = [[0, 1.6], [2, 1.6], [4, .5], [4.8, 2.4]];   // long, long, short, long
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1800; const g = ctx.createGain(); g.gain.value = 0; lp.connect(g); out(g, 'traffic', P.pan);
+    for (const f of [277, 330, 415, 554]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * (1 + (Math.random() - .5) * .006); o.connect(lp); o.start(t0); o.stop(t0 + 7.5); }   // a five-chime horn, roughly
+    for (const [a, L] of pat) { g.gain.setValueAtTime(0, t0 + a); g.gain.linearRampToValueAtTime(.05 * P.g, t0 + a + .08); g.gain.setValueAtTime(.05 * P.g, t0 + a + L - .1); g.gain.linearRampToValueAtTime(0, t0 + a + L); }
+  }
+  function railTick(dt, W) {
+    const t = now();
+    if (!trainR) { trainR = loopNoise(brownBuf, 'lowpass', 160, .8, 'traffic'); }
+    const T = W.train, P = T ? place(T.x, T.z, 220) : null;
+    trainR.g.gain.setTargetAtTime(P ? .22 * P.g : 0, t, .6);
+    if (P) { if (trainR.pan === undefined) trainR.pan = 0; clackT -= dt; if (clackT < 0) { clackT = .32 + Math.random() * .08; const tk = now();   // two wheels over a rail joint: clack-clack
+      for (const d of [0, .09]) { const s2 = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s2.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 3; env(g, tk + d, .05 * P.g, .002, .05); s2.connect(f).connect(g); out(g, 'traffic', P.pan); s2.start(tk + d, Math.random() * 3); s2.stop(tk + d + .08); } } }
+    bellT -= dt;
+    if (bellT < 0) { bellT = .5; for (const b of W.bells || []) { const Q = place(b.x, b.z, 70); if (Q.g < .04) continue; const tb = now();   // a crossing bell: a bright ding
+      for (const [f, a] of [[1320, 1], [2640, .4], [3960, .25]]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; env(g, tb, .035 * a * Q.g, .002, .35); o.connect(g); out(g, 'effects', Q.pan); o.start(tb); o.stop(tb + .4); } } }
+  }
   // ---- every frame ----
   function tick(dt, W) {
     if (!ctx || !rumble) return;
     const c = view(), near = Math.min(1, 220 / c.dist), t = now();
     rumble.g.gain.setTargetAtTime(on ? Math.min(.5, .05 + W.cars / 900) * near * .6 : 0, t, .4);
     tyre.g.gain.setTargetAtTime(Math.min(.02, W.cars / 30000) * near * (.4 + W.wet * 2.2), t, .5); tyre.f.frequency.setTargetAtTime(700 + W.wet * 1500, t, .5);
-    engines(c.dist < 260 ? W.near : []); sirens(W.sirens || [], dt);
+    engines(c.dist < 260 ? W.near : []); sirens(W.sirens || [], dt); railTick(dt, W);
     amb.tick(dt, W);
     hornT -= dt;
     if (on && W.jam > .1 && hornT < 0 && near > .3) { hornT = 2 + Math.random() * 8 / (W.jam * 4); horn(near); }
@@ -223,7 +244,8 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     [1318, 1976].forEach((fr, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = fr; g.gain.setValueAtTime(0, t + i * .07); g.gain.linearRampToValueAtTime(.06, t + i * .07 + .01); g.gain.exponentialRampToValueAtTime(.0001, t + i * .07 + .35); o.connect(g); out(g, 'effects'); o.start(t + i * .07); o.stop(t + i * .07 + .4); });
   }
   function siren(x, z) {
-    if (!ctx || !on || sirenV.size) return;   // (a unit's own siren is already sounding) const P = place(x, z, 200), v = P.g * .045; if (v < .004) return;
+    if (!ctx || !on || sirenV.size) return;   // (a unit's own siren is already sounding)
+    const P = place(x, z, 200), v = P.g * .045; if (v < .004) return;
     const t = now(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200;
     o.type = 'sawtooth'; for (let i = 0; i < 4; i++) { o.frequency.setValueAtTime(620, t + i * .9); o.frequency.linearRampToValueAtTime(1250, t + i * .9 + .45); o.frequency.linearRampToValueAtTime(620, t + i * .9 + .9); }
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
@@ -241,5 +263,5 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
   function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
   function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
-  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
 }

@@ -70,11 +70,12 @@ export function townMask(city, out) {
 }
 
 // ---------- what's where: roads, buildings and lots near a point ----------
-export function landKit(net, city) {
+export function landKit(net, city, rail = null) {
   const RC = 20, rg = new Map(), key = (i, j) => (i + 600) * 1300 + j + 600;
   const put = (m, x, z, o) => { const k = key(Math.floor(x / RC), Math.floor(z / RC)); let L = m.get(k); if (!L) m.set(k, L = []); L.push(o); };
   for (const e of net.edges.values()) { const hw = halfW(e); for (let s = 0; s <= e.len + 3.9; s += 4) { const q = along(e.pts, e.cum, Math.min(s, e.len)); put(rg, q[0], q[1], [q[0], q[1], hw, e, q[2], q[3]]); } }
   for (const b of city.bulbs || []) put(rg, b.x, b.z, [b.x, b.z, b.R, null, 1, 0]);
+  if (rail) for (let k = 0; k + 1 < rail.length; k++) { const a = rail[k], b = rail[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t <= L; t += 4) put(rg, a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, [a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, 3.5, null, (b[0] - a[0]) / L, (b[1] - a[1]) / L]); }   // (the railroad: kept clear like a road)
   for (const c of CORR) for (let k = 0; k + 1 < c.length; k++) { const a = c[k], b = c[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t <= L; t += 4) put(rg, a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, [a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L, 4, null, (b[0] - a[0]) / L, (b[1] - a[1]) / L]); }
   // nearest road: [distance from its edge, the point] (60 = nothing within 40 m)
   const road = (x, z) => {
@@ -307,7 +308,7 @@ const groundMat = (k, tex, rep) => {
 };
 
 export function buildCountry(net, city, Q, opt = {}) {
-  const G = new THREE.Group(), seed = city.seed | 0, K = landKit(net, city), rural = opt.rural || (() => false);
+  const G = new THREE.Group(), seed = city.seed | 0, K = landKit(net, city, opt.rail), rural = opt.rural || (() => false);
   const rich = Q.shadows > 0 ? 1 : .55;   // fewer props on the low quality setting
   const sh = Q.shadows > 1;
   // ---- rocks: loose boulders and stepped limestone ledges, on open land and up the hills ----
@@ -615,6 +616,7 @@ export function buildCountry(net, city, Q, opt = {}) {
   // ---- the roads out of town carry on over the hills to the horizon (two lanes, gravel shoulders, through rock cuts) ----
   const far = { p: [], c: [], uv: [], i: [] }, farLine = { p: [], c: [], uv: [], i: [] };
   for (const c of CORR) {
+    if (c === opt.rail) continue;   // (the railroad draws its own track)
     const P = []; for (let k = 0; k + 1 < c.length; k++) { const a = c[k], b = c[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let t = 0; t < L; t += 6) P.push([a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L]); } P.push(c.at(-1));
     ribbon(far, P, [[-6.5, [.5, .47, .4, 0]], [-5.2, [.52, .49, .42, 1]], [-3.6, [.24, .24, .25, 1]], [3.6, [.24, .24, .25, 1]], [5.2, [.52, .49, .42, 1]], [6.5, [.5, .47, .4, 0]]], (x, z) => hillH(x, z) + .05);
     const D = []; for (let k = 0; k < P.length; k++) D.push(k % 2 ? P[k] : null);   // dashed yellow down the middle

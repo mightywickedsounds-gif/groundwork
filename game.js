@@ -14,6 +14,7 @@ import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, 
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
 import { createSound } from './sound.js';
+import { railPath, buildRail } from './rail.js';
 import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
 
 const $ = id => document.getElementById(id);
@@ -117,7 +118,12 @@ function roadsOut() {
   }
   return out;
 }
-function updateCorridors() { const c = roadsOut(), k = JSON.stringify(c.map(p => p[0])); if (k === corrKey) return; corrKey = k; setCorridors(c); shapeGround(); }
+let railP = null, railSeed = null, railG = null;
+const nearRail = (x, z, r) => { if (!railP) return false; for (let k = 0; k + 1 < railP.length; k++) { const a = railP[k], b = railP[k + 1]; if (Math.abs(x - a[0]) > 60 && Math.abs(x - b[0]) > 60) continue; const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)); if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < r) return true; } return false; };
+const railSt = {};   // the train under way (kept across rebuilds)
+function updateCorridors() {
+  if (S && railSeed !== S.seed) { railSeed = S.seed; railP = railPath(S.seed); railSt.train = null; railSt.nextAt = null; corrKey = ''; }
+  const c = roadsOut(), k = JSON.stringify(c.map(p => p[0])) + railSeed; if (k === corrKey) return; corrKey = k; setCorridors(railP ? c.concat([railP]) : c); shapeGround(); }
 const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0xb4bd8a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 ,
   // (not drawn where an underpass's cutting opens: draw.js marks those pixels in the stencil buffer first)
   stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });   // (pushed back: roads and lots always draw over it)   // drier Hill Country grass
@@ -339,6 +345,8 @@ function rebuildRoads() {
   updateCorridors();
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges });
   buildWork(); buildPuddles(); buildSchoolZone();
+  if (railG) { disposeGroup(railG.group); railG = null; }
+  if (railP) { railG = buildRail(net, railP, Q, railSt); scene.add(railG.group); }
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
   // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
   for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
@@ -438,13 +446,13 @@ function rebuildCity() {
   if (sceneryG && sceneryG.userData.bladeTex) sceneryG.userData.bladeTex.dispose();
   if (sceneryG && sceneryG.userData.pylonMat) { sceneryG.userData.pylonMat.map.dispose(); sceneryG.userData.pylonMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q, M); scene.add(sceneryG);
-  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat }); scene.add(countryG);
+  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat, rail: railP }); scene.add(countryG);
   townMask(city, maskData); maskTex.needsUpdate = true;
   // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
-  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => !countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
+  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
@@ -1305,6 +1313,7 @@ function simStep(dt) {
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)
   if (builtMonth >= 0 && dateOf(S.time).month !== builtMonth) city.ver++;   // (a new month: the trees change with the season)   // (new roads weather a little each day: redraw them)
   city.release(dt, Q.maxCars);
+  if (railG) { railG.tick(dt, S.time, 0); net.rail = railG.blockers(); }
   net.step(dt);
   life.step(dt);
   law.step(dt);
@@ -2020,6 +2029,7 @@ function soundWorld() {
   return { hour: h, doy: d.doy, dow: Math.floor(S.time / DAY) % 7, wind: WX.wind, rain: WX.rain, wet: WX.wet, storm: WX.storm, cars: net.cars.length, jam: S.meter,
     near: near.slice(0, 8).map(([, c]) => ({ id: c.id, x: c.x, z: c.z, v: c.v || 0, acc: c._acc || 0, type: LOOK(c) === 'hatch' ? 'hatch' : c.type })),
     downtown: Math.min(1, (core > 0 && dc < core + 60 ? .6 : 0) + shops * .12), green: dc < core ? .35 : 1, water,
+    train: railG ? railG.near(cam.x, cam.z) : null, bells: railG ? railG.crossings.filter(c => c.on).map(c => ({ x: c.x, z: c.z })) : [],
     roofs: Math.min(1, city.buildings.filter(b => Math.abs(b.x - cam.x) < 60 && Math.abs(b.z - cam.z) < 60).length / 6),
     sirens: net.cars.filter(c => c.siren && !c.hide).map(c => ({ id: c.id, x: c.x, z: c.z, vx: c.hx * (c.v || 0), vz: c.hz * (c.v || 0), type: c.type === 'ems' ? 'ems' : c.type === 'fire' ? 'fire' : 'police', d: (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2 })).sort((a, b) => a.d - b.d) };
 }
@@ -2111,6 +2121,7 @@ function frame(now) {
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15), WX.wind, now / 1000);
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
+  if (railG) { railG.tick(0, S.time, now / 1000); const h = railG.hornDue(); if (h) sound.trainHorn(h.x, h.z); }
   updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
@@ -2130,10 +2141,11 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
+  soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; },
   pickAt(sx, sy) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(sx / innerWidth * 2 - 1, -(sy / innerHeight) * 2 + 1), camera); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => [h.object.type, h.object.geometry && h.object.geometry.type, h.object.material && (h.object.material.type + ':' + (h.object.material.color ? h.object.material.color.getHexString() : '')), +h.distance.toFixed(1), h.point.toArray().map(v => +v.toFixed(1)), h.object.count]); },
   closeCam(x, y, z, tx, ty, tz) { closeV = [x, y, z, tx, ty, tz]; },
