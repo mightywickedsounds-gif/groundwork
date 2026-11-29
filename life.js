@@ -264,13 +264,14 @@ export function createLife(net, city, seed = 1) {
   }
   // would the next step put this walker in front of (or into) a car driving in a parking lot? (not their own; not for ever)
   const LEN = { car: 4.6, suv: 4.9, van: 5.6 };
+  let moverPose = [];   // where each car moving in a lot is this step (worked out once, not once per walker)
   function lotCarAhead(w, dt) {
-    if (!L.park.movers.length) return false;
+    if (!moverPose.length) return false;
     if ((w.lotHeld || 0) > 20) { w.lotHeld = 0; return false; }   // (never stuck for good)
     const q = walkAt(w, Math.min(w.len, w.s + w.v * dt + .45)), q0 = walkAt(w, w.s);
-    for (const m of L.park.movers) {
-      if (m.wait > 0 || m.pid === w.pid) continue;
-      const me = L.park.pose(m); if (Math.abs(me[0] - q[0]) > 9 || Math.abs(me[1] - q[1]) > 9) continue;
+    for (const [m, me] of moverPose) {
+      if (m.pid === w.pid) continue;
+      if (Math.abs(me[0] - q[0]) > 9 || Math.abs(me[1] - q[1]) > 9) continue;
       const lg = m.legs[m.li], dir = lg && lg.rev ? -1 : 1, c = Math.cos(me[2]) * dir, sn = -Math.sin(me[2]) * dir, hl = (LEN[m.type] || 4.6) / 2;
       const moving = m.v > .25, front = hl + (moving ? .7 + m.v * 1.3 : .35), sideMax = moving ? 1.55 : 1.3;
       const inZone = p => { const dx = p[0] - me[0], dz = p[1] - me[1], al = dx * c + dz * sn, sd = Math.abs(-dx * sn + dz * c); return al < front && al > -hl - .35 && sd < sideMax; };
@@ -579,6 +580,7 @@ export function createLife(net, city, seed = 1) {
     for (let i = 0; i < k && n; i++) { const p = L.people.get(L.ids[L.sliceI++ % n]); if (p) decide(p); }
     // walkers move on (and the drivers see who is out in the road)
     const peds = net.peds = [];
+    moverPose = []; for (const m of L.park.movers) if (!(m.wait > 0)) moverPose.push([m, L.park.pose(m)]);
     for (let i = L.walkers.length - 1; i >= 0; i--) {
       const w = L.walkers[i], x = w.xs && w.xs[w.xi];
       if (x && w.s > x.s1) { w.xi++; w.held = 0; }

@@ -10,7 +10,7 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
-import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
+import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
 import { createSound } from './sound.js';
@@ -32,7 +32,7 @@ let Q = QS[qName] || QS.high;
 // ---------------- renderer + scene ----------------
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? Math.min(1.5, Q.pr) : Q.pr));   // (phones start a little lower; govern() moves it with the frame rate)
+renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? Math.min(1.5, Q.pr) : Q.pr));   // (phones a little lower than a desktop; the resolution never changes during play)
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -57,7 +57,8 @@ const POST = Q.post ? (() => {
   const dt = new THREE.DepthTexture(w, h); dt.format = THREE.DepthStencilFormat; dt.type = THREE.UnsignedInt248Type;
   const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true, depthTexture: dt });
   const out = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
-  const ao = new GTAOPass(scene, camera, w, h); ao.setGBuffer(dt); ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
+  const ao = new GTAOPass(scene, camera, w >> 1, h >> 1); ao.setGBuffer(dt);   // (the shading is worked out at half size: it's soft, so it looks the same and costs a quarter)
+  ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
   ao.updateGtaoMaterial({ radius: 4, distanceExponent: 1.6, thickness: 2.5, scale: 1.7, samples: 12, distanceFallOff: 1 }); ao.updatePdMaterial({ radius: 6, samples: 12 });
   // bloom: lamps, headlights, lit windows and signs glow softly into the dark round them (only what's brighter than white)
   const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), .45, .42, 1.05);
@@ -73,7 +74,7 @@ const POST = Q.post ? (() => {
         vec2 d = vUv - .5; c.rgb *= 1. - .22 * smoothstep(.35, .85, length(d * vec2(1.2, 1.)));
         gl_FragColor = c; }` });
   const outPass = new OutputPass();
-  return { rt, out, ao, bloom, grade, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2, h2); bloom.setSize(w2 / 2, h2 / 2); },
+  return { rt, out, ao, bloom, grade, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2 >> 1, h2 >> 1); bloom.setSize(w2 / 2, h2 / 2); },
     render() {
       renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera);
       ao.render(renderer, out, rt);
@@ -82,7 +83,17 @@ const POST = Q.post ? (() => {
       renderer.setRenderTarget(null); outPass.render(renderer, null, rt);
     } };
 })() : null;
-function draw() { if (csm) { csmSetup(); csm.update(); } if (POST) POST.render(); else renderer.render(scene, camera); }
+// shadow maps: the near ones are redrawn every frame; the far cascades (where a car is a few pixels) every second or fourth
+// frame, and the single sun shadow on lower settings every second frame when zoomed out (a car moves less than a shadow
+// texel in that time). A shadow map that isn't redrawn keeps its own matrix, so it stays exactly where it was
+let shFrame = 0;
+function draw() {
+  shFrame++;
+  for (const G of [roadsG, cityG, sceneryG, countryG, lampsG]) freeze(G);
+  if (csm) { csmSetup(); csm.update(); csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i < 2 || (i === 2 ? shFrame % 2 === 0 : shFrame % 4 === 1); }); }
+  else if (sun.castShadow) { sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = cam.dist < 260 || shFrame % 2 === 0; }
+  if (POST) POST.render(); else renderer.render(scene, camera);
+}
 // ---- cascaded shadows on the high setting: several shadow maps, a fine one close to the camera and coarser ones further
 // out, so shadows stay sharp up close without losing them in the distance (the one sun light stands in on lower settings) ----
 const csm = Q.csm ? new CSM({ camera, parent: scene, cascades: 4, maxFar: 1800, mode: 'practical', shadowMapSize: 2048, lightDirection: new THREE.Vector3(-1, -1, -1).normalize(), lightIntensity: 2.6, lightNear: 1, lightFar: 5000, lightMargin: 300, shadowBias: -.0003 }) : null;
@@ -199,6 +210,9 @@ let roadsG = null, cityG = null, sigG = null, lampsG = null, overlay = null;
 const VG = vehicleGeos(), carMat = vehicleMaterial(U, qName !== 'low'); M.car = carMat;
 const parkedGeo = staticCarGeo();
 let fleet = makeFleet(VG, carMat, Q.maxCars + 50); for (const m of Object.values(fleet)) scene.add(m);
+// vehicles far from the camera (a few pixels on screen) are drawn with the plain far models; the switch is beyond where you could see the difference
+const fleetFar = makeFleet(farVehicleGeos(VG), carMat, Q.maxCars + 50); for (const m of Object.values(fleetFar)) scene.add(m);
+let FAR_D = 900;   // (set each frame: where a car is about 7 pixels long on this screen)
 const pedMat = personMaterial(U), beamMat = beamMaterial();
 let pedMesh = new THREE.InstancedMesh(personGeo(), pedMat, Math.max(1, Q.peds)); pedMesh.count = 0; pedMesh.frustumCulled = false; pedMesh.castShadow = Q.shadows > 1; scene.add(pedMesh);
 const pedLook = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds) * 3), 3), pedWalk = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds)), 1);
@@ -301,7 +315,7 @@ function tileUp(G, pick, small) {
     for (let i = 0; i < m.count; i++) { const k = Math.floor(e[i * 16 + 12] / TILE) + ',' + Math.floor(e[i * 16 + 14] / TILE); let c = cells.get(k); if (!c) cells.set(k, c = []); c.push(i); }
     if (cells.size < 2 && !sm) continue;
     for (const idx of cells.values()) {
-      const t = new THREE.InstancedMesh(m.geometry, m.material, idx.length);
+      const t = new THREE.InstancedMesh(shareGeo(m.geometry, G), m.material, idx.length);   // (each tile its own geometry object over the same buffers: the graphics driver keeps one setup per tile instead of redoing it for every tile, every frame)
       idx.forEach((i, j) => { t.instanceMatrix.array.set(e.subarray(i * 16, i * 16 + 16), j * 16); if (ic) t.setColorAt(j, _tc.fromArray(ic.array, i * 3)); });
       t.castShadow = m.castShadow; t.receiveShadow = m.receiveShadow; t.customDepthMaterial = m.customDepthMaterial; t.renderOrder = m.renderOrder;
       t.computeBoundingSphere(); m.add(t); if (sm) lod.push(t);
@@ -309,11 +323,22 @@ function tileUp(G, pick, small) {
     m.count = 0;
   }
 }
+// a geometry object that shares another's buffers (nothing new to upload); kept on the group so it's disposed with it
+function shareGeo(g, G) {
+  const c = new THREE.BufferGeometry(); c.index = g.index; for (const k in g.attributes) c.setAttribute(k, g.attributes[k]);
+  for (const gr of g.groups) c.addGroup(gr.start, gr.count, gr.materialIndex); c.drawRange.start = g.drawRange.start; c.drawRange.count = g.drawRange.count;
+  c.boundingSphere = g.boundingSphere; c.boundingBox = g.boundingBox; (G.userData.shared || (G.userData.shared = [])).push(c); return c;
+}
+// the town, its roads and the countryside never move once built: their matrices are worked out once, not every frame
+function freeze(G) {
+  if (!G || (G.userData._fz === G.children.length && !G.matrixWorldAutoUpdate)) return;
+  G.matrixWorldAutoUpdate = true; G.updateMatrixWorld(true); G.matrixWorldAutoUpdate = false; G.userData._fz = G.children.length;
+}
 function tileLOD() {   // small things: only the tiles near where the camera looks
   const R = 220 + cam.dist * 1.2;
   if (countryG && countryG.userData.lodTiles) for (const t of countryG.userData.lodTiles) { const c = t.boundingSphere.center; t.visible = Math.hypot(c.x - cam.x, c.z - cam.z) - t.boundingSphere.radius < R; }
 }
-function disposeGroup(g) { if (!g) return; scene.remove(g); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
+function disposeGroup(g) { if (!g) return; scene.remove(g); for (const c of g.userData.shared || []) c.dispose(); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
 let ageDay = 0, youngRoads = false, reflM = [];
 // ---- work zones: for a few game hours after a road is built or widened, cones along the curb, barrels at each end,
@@ -464,21 +489,37 @@ const poolMat = (() => {
   return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, toneMapped: false });
 })();
 let sceneryG = null, countryG = null;
+let countryK = '';
+function countryKey() {
+  const edge = o => { const r = Math.max(o.w, o.d) / 2 + 10; return !city.inCity(o.x - r, o.z - r) || !city.inCity(o.x + r, o.z - r) || !city.inCity(o.x - r, o.z + r) || !city.inCity(o.x + r, o.z + r); };
+  const near = city.buildings.filter(edge).map(b => b.id + ':' + Math.round(b.x) + ':' + Math.round(b.z)).join(',') + '/' + city.lots.filter(edge).map(l => Math.round(l.x) + ':' + Math.round(l.z)).join(',');
+  let h = 0; for (const e of net.edges.values()) h = (h * 31 + (typeof e.id === 'number' ? e.id : String(e.id).length) * 7 + Math.round(e.len * 10) + (e.lv | 0) * 3 + Math.round(e.pts[0][0])) | 0;   // (the roads, as they are now)
+  return [h, net.edges.size, S && S.seed, JSON.stringify(city.unlocked), railP ? railP.length : 0, (city.bulbs || []).map(b => Math.round(b.x) + ':' + Math.round(b.z)).join(','), near].join('|');
+}
 function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   if (sceneryG && sceneryG.userData.bladeTex) sceneryG.userData.bladeTex.dispose();
   if (sceneryG && sceneryG.userData.pylonMat) { sceneryG.userData.pylonMat.map.dispose(); sceneryG.userData.pylonMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q, M); scene.add(sceneryG);
-  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat, rail: railP }); scene.add(countryG);
-  tileUp(countryG, m => m.userData.still, m => countryG.userData.small && countryG.userData.small.includes(m));
+  // the countryside only changes with the roads, the land bought, or buildings and lots right at the town's edge: new
+  // houses inside town don't need it rebuilt (rebuilding it each time was a long freeze every time the town grew)
+  const ck = countryKey();
+  if (!countryG || ck !== countryK) {
+    countryK = ck;
+    disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat, rail: railP }); scene.add(countryG);
+    tileUp(countryG, m => m.userData.still, m => countryG.userData.small && countryG.userData.small.includes(m));
+  }
   townMask(city, maskData); maskTex.needsUpdate = true;
   // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
   disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
-  { const own = new Set((cityG.userData.treeLOD || []).map(t => t.m)); tileUp(cityG, m => (m.material === M.leaf || m.material === M.trunk) && !own.has(m), () => false); }
+  // the town's trees, fences, shrubs, lawns and the like go into map tiles too, so what's off screen (or outside the
+  // shadow's reach) isn't drawn; not the garage doors (they move) or anything with its own per-building data
+  { tileUp(cityG, m => m !== cityG.userData.doorMesh && m.geometry !== parkedGeo && !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute), () => false);
+    const L = cityG.userData.treeLOD; if (L) for (const t of L.slice()) for (const c of t.m.children) if (c.isInstancedMesh) L.push({ m: c, full: c.geometry, lite: shareGeo(t.lite, cityG) }); }
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
@@ -1401,6 +1442,18 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
 let drawDt = .016, drawLast = 0, wheelA = null, closeV = null;
+// only what's on screen is drawn: cars, parked cars and people outside the view (with a margin for their shadows and for
+// the camera turning) are left out of the instance lists, which the graphics chip then doesn't have to draw at all
+const viewF = new THREE.Frustum(), viewM = new THREE.Matrix4(), viewS = new THREE.Sphere();
+let drawFrame = 0;
+function viewSetup() { camera.updateMatrixWorld(); viewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); viewF.setFromProjectionMatrix(viewM); drawFrame++; }
+function inView(x, y, z, r) {
+  const p = camera.position, d = Math.abs(x - p.x) + Math.abs(y - p.y) + Math.abs(z - p.z);
+  viewS.center.set(x, y, z); viewS.radius = r + 10 + d * .05; return viewF.intersectsSphere(viewS);
+}
+function isFar(x, y, z) { const p = camera.position, dx = x - p.x, dy = y - p.y, dz = z - p.z; return dx * dx + dy * dy + dz * dz > FAR_D * FAR_D; }
+// send only the part of an instance buffer that's in use (not all of it, every frame)
+function sendInst(a, n, size) { if (n > 0) { a.addUpdateRange(0, n * size); a.needsUpdate = true; } }
 // headlights: each driver switches on at their own point as it gets dark (some early, some late), and in the rain
 const lightsOn = id => WX.rain > .3 || U.uNight.value > .08 + (((id * 2654435761) >>> 0) % 1000) / 1000 * .5;
 // ---- car doors: the driver's door swings open where someone gets out at the kerb, then shuts behind them ----
@@ -1498,13 +1551,20 @@ function drawDebris() {
 function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
-  const cnt = {}; for (const k of kinds) cnt[k] = 0; nFl = 0; const ft = performance.now() / 1000;
+  const cnt = {}, cntF = {}; for (const k of kinds) cnt[k] = cntF[k] = 0; nFl = 0; const ft = performance.now() / 1000;
   const lit = beamMat.opacity > .02 || WX.rain > .3; let nb = 0;   // (headlights on in the rain too)
   flashes.length = 0; let nBlob = 0;
+  viewSetup(); FAR_D = Math.max(500, canvas.height * .85);
   for (const c of net.cars) {
     if (c.hide) continue;   // (still in its parking stall: the parked copy is drawn below)
-    const look = LOOK(c), m = fleet[look], i = cnt[look]++; if (i >= m.instanceMatrix.count) continue;
+    if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
+    if (c.type === 'bus') { const dw = c.dwell !== undefined; if (dw && !c._dw) sound.hiss(c.x, c.z); c._dw = dw; }
+    if (!inView(c.x, c.y || 0, c.z, c.type === 'semi' ? 18 : c.len * .5 + 2)) continue;
+    const far = isFar(c.x, c.y || 0, c.z), FL = far ? fleetFar : fleet, CN = far ? cntF : cnt;
+    const look = LOOK(c), m = FL[look], i = CN[look]++; if (i >= m.instanceMatrix.count) continue;
     const yaw = Math.atan2(-c.hz, c.hx) + (c.spin || 0);
+    if (c._df !== drawFrame - 1) { c._hd = yaw; c._v0 = c.v || 0; c._lat = c._acc = c._pv = c._pp = c._rv = c._rr = c._st = 0; c._skP = null; c._tr = undefined; }   // (back in view: start the body still, the trailer straight)
+    c._df = drawFrame;
     const cy = c.y || 0;
     // turning: how fast the heading swings, times speed = sideways pull; on the banked main roads the car tilts with the road into the bend
     { const hp = c._hd ?? yaw; let dy = yaw - hp; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c._hd = yaw; const yr = dy / Math.max(1e-3, drawDt), lat = Math.max(-6, Math.min(6, yr * (c.v || 0)));
@@ -1519,9 +1579,7 @@ function drawCars() {
       const wb = c.len * .6, st = Math.max(-.55, Math.min(.55, Math.atan(yr * wb / Math.max(1.5, c.v || 0)))); c._st = (c._st || 0) + (st - (c._st || 0)) * Math.min(1, drawDt * 8);
       wheelA = m.geometry.attributes.aWheel; if (wheelA) wheelA.setXY(i, c._roll, -c._st); }
     dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set((c._bank || 0) + (c._rr || 0), yaw, (c.crashed ? .02 : 0) + (c.pitch || 0) + (c._pp || 0)); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
-    if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
     skids(c);
-    if (c.type === 'bus') { const dw = c.dwell !== undefined; if (dw && !c._dw) sound.hiss(c.x, c.z); c._dw = dw; }
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, cy + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
     if (c.type === 'semi') {   // a semi: the tractor follows the road at the front, the trailer pivots on the fifth wheel and trails behind
       const g = net.posAt(c, c.s - c.len * .02), fx = g[0] - g[3] * (c.lat || 0), fz = g[1] + g[2] * (c.lat || 0), th = Math.atan2(-g[3], g[2]);
@@ -1529,7 +1587,7 @@ function drawCars() {
       if (c._tr === undefined || Math.hypot(c._tr[0] - kx, c._tr[1] - kz) > 30) c._tr = [kx - g[2] * 12, kz - g[3] * 12];
       let tx = kx - c._tr[0], tz = kz - c._tr[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; c._tr = [kx - tx * 12, kz - tz * 12];
       dummy.position.set(kx, cy, kz); dummy.rotation.set(0, th, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
-      const tm = fleet.trailer, ti = cnt.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set(0, Math.atan2(-tz, tx), 0); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
+      const tm = FL.trailer, ti = CN.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set(0, Math.atan2(-tz, tx), 0); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
       m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (lightsOn(c.id) ? 64 : 0);
       if (lit) { const f = 4.5 + 6.5; dummy.position.set(kx + g[2] * f, cy + .1, kz + g[3] * f); dummy.rotation.set(0, th, 0); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
       continue;
@@ -1541,7 +1599,8 @@ function drawCars() {
   }
   // cars in the parking lots: parked, pulling in, backing out
   const pk = life.park, putCar = (type, id, color, x, z, yaw, brake) => {
-    const look = LOOK({ type, id }), m = fleet[look]; if (!m) return; const i = cnt[look]++; if (i >= m.instanceMatrix.count) return;
+    if (!inView(x, 0, z, 4)) return;
+    const far = isFar(x, 0, z), look = LOOK({ type, id }), m = (far ? fleetFar : fleet)[look]; if (!m) return; const i = (far ? cntF : cnt)[look]++; if (i >= m.instanceMatrix.count) return;
     dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.setXY(i, 0, 0);
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(x, .2, z); dummy.scale.set(5.6, 1, 3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.scale.set(1, 1, 1); }
   };
@@ -1553,13 +1612,13 @@ function drawCars() {
   }
   // police parked out of sight at their spots, watching the traffic
   for (const u of law.units) {
-    if (u.state !== 'hide' || !u.spot) continue; const m = fleet.police, i = cnt.police++; if (i >= m.instanceMatrix.count) continue;
+    if (u.state !== 'hide' || !u.spot || !inView(u.spot.x, 0, u.spot.z, 4)) continue; const far = isFar(u.spot.x, 0, u.spot.z), m = (far ? fleetFar : fleet).police, i = (far ? cntF : cnt).police++; if (i >= m.instanceMatrix.count) continue;
     dummy.position.set(u.spot.x, 0, u.spot.z); dummy.rotation.set(0, u.spot.yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, 1, 1)); m.geometry.attributes.aBrake.array[i] = 0;
   }
-  for (const k of kinds) { const m = fleet[k]; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.needsUpdate = true; m.count = cnt[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.geometry.attributes.aBrake.needsUpdate = true; }
-  carBlobs.count = nBlob; carBlobs.instanceMatrix.needsUpdate = true;
-  flares.count = nFl; flares.instanceMatrix.needsUpdate = true; if (flares.instanceColor) flares.instanceColor.needsUpdate = true;
-  beams.count = nb; beams.visible = lit; if (nb) beams.instanceMatrix.needsUpdate = true;
+  for (const [FL, CN] of [[fleet, cnt], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 2); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
+  carBlobs.count = nBlob; sendInst(carBlobs.instanceMatrix, nBlob, 16);
+  flares.count = nFl; sendInst(flares.instanceMatrix, nFl, 16); if (flares.instanceColor) sendInst(flares.instanceColor, nFl, 3);
+  beams.count = nb; beams.visible = lit; sendInst(beams.instanceMatrix, nb, 16);
 }
 // people on foot: everyone you see walking is someone in the town (or a visitor), going somewhere
 const PED_MAX = Math.max(1, Q.peds);
@@ -1579,7 +1638,7 @@ const EXTRA = (() => {
 const extraMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
 const extras = {}; for (const [k, g] of Object.entries(EXTRA)) { const m = new THREE.InstancedMesh(g, extraMat, Math.max(1, Math.ceil(Q.peds / 4))); m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; if (k === 'dog') m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m); extras[k] = m; }
 const DOGS = [[.45, .3, .16], [.08, .07, .06], [.82, .62, .3], [.9, .88, .82], [.55, .4, .28]];
-const pedGrid = new Map();
+const pedGrid = new Map(), pedM4 = new THREE.Matrix4();
 function updatePeds(dt) {
   let n = 0; const ne = {}; for (const k in extras) ne[k] = 0;
   // people passing each other on the sidewalk step aside (to their right)
@@ -1594,6 +1653,7 @@ function updatePeds(dt) {
   }
   for (const w of life.walkers) {
     if (n >= PED_MAX) break;
+    if (!inView(w._q[0], 1, w._q[1], 2)) continue;
     const [x0, z0, hx, hz] = w._q, p = life.person(w.pid), id = Math.abs(w.pid), dg = w.dodge || 0, x = x0 - hz * dg, z = z0 + hx * dg;
     const h = p && p.kid ? .72 + hsh(id, 1) * .12 : .92 + hsh(id, 1) * .14, yaw = Math.atan2(-hz, hx), bike = w.kind === 'bike';
     dummy.position.set(x, .16 + (bike ? .32 : Math.abs(Math.sin(w.ph)) * (w.kind === 'jog' ? .08 : .035)), z); dummy.rotation.set(0, yaw, w.kind === 'jog' ? -.14 : w.kind === 'cane' ? -.08 : 0); dummy.scale.setScalar(h); dummy.updateMatrix();
@@ -1601,13 +1661,13 @@ function updatePeds(dt) {
       const m = extras[w.kind], k = ne[w.kind]++;
       if (w.kind === 'dog') { const ds = .8 + hsh(id, 9) * .5; dummy.position.set(x + hx * .6 - hz * .55, .16 + Math.abs(Math.sin(w.ph * 1.6)) * .03, z + hz * .6 + hx * .55); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(ds); dummy.updateMatrix(); m.setMatrixAt(k, dummy.matrix); const c = DOGS[Math.floor(hsh(id, 10) * DOGS.length)]; m.setColorAt(k, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
         dummy.position.set(x, .16 + Math.abs(Math.sin(w.ph)) * .035, z); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(h); dummy.updateMatrix(); }
-      else { const ms = new THREE.Matrix4().copy(dummy.matrix); if (bike) { dummy.position.y = .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
+      else { const ms = pedM4.copy(dummy.matrix); if (bike) { dummy.position.y = .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
     }
     pedMesh.setMatrixAt(n, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; pedMesh.setColorAt(n, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
     pedLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); pedWalk.setX(n, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : pedWalk.getX(n)); n++;
   }
-  for (const [k, m] of Object.entries(extras)) { m.count = ne[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
-  pedMesh.count = n; pedMesh.instanceMatrix.needsUpdate = true; if (pedMesh.instanceColor) pedMesh.instanceColor.needsUpdate = true; pedLook.needsUpdate = true; pedWalk.needsUpdate = true;
+  for (const [k, m] of Object.entries(extras)) { m.count = ne[k]; sendInst(m.instanceMatrix, ne[k], 16); if (m.instanceColor) sendInst(m.instanceColor, ne[k], 3); }
+  pedMesh.count = n; sendInst(pedMesh.instanceMatrix, n, 16); if (pedMesh.instanceColor) sendInst(pedMesh.instanceColor, n, 3); sendInst(pedLook, n, 3); sendInst(pedWalk, n, 1);
 }
 const CLOTH = [[.15, .17, .22], [.85, .85, .82], [.6, .12, .12], [.18, .3, .5], [.25, .25, .25], [.62, .5, .32], [.3, .42, .3], [.9, .65, .2], [.1, .1, .12], [.55, .3, .5], [.3, .55, .65], [.95, .95, .95]];
 function drawSignals() {
@@ -1702,7 +1762,8 @@ function lighting(hour, t = performance.now() / 1000) {
   if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
   // level of detail: far out, simpler tree crowns, and the small things (hydrants, benches, litter, rocks, cactus, posts) left out
   { const far = cam.dist > 520, vfar = cam.dist > 700;
-    if (cityG && cityG.userData.treeLOD) for (const t of cityG.userData.treeLOD) { const want = far ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; }
+    if (cityG && cityG.userData.treeLOD) { const P = camera.position;   // (and the tiles of trees well away from the camera, at any zoom)
+      for (const t of cityG.userData.treeLOD) { const b = t.m.boundingSphere, d = b ? Math.hypot(b.center.x - P.x, b.center.y - P.y, b.center.z - P.z) - b.radius : 0, want = far || d > 470 ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; } }
     for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar;
     if (!vfar) tileLOD(); }
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
@@ -2130,22 +2191,9 @@ setInterval(() => { if (!titleUp) save(); }, 10000);
 }
 
 let last = performance.now(), hudT = 0;
-// resolution follows the frame rate: when the device can't keep up (an older phone, a big town) the picture is drawn at a
-// lower resolution, and back up when there's room (checked every 2 s; after stepping down it waits 20 s to step up)
-let ftAvg = 16, ftLast = 0, govT = 0, govHold = 0;
-function govern(now) {
-  const ms = now - ftLast; ftLast = now; if (ms <= 0 || ms > 250 || document.hidden) return;   // (a stall or a hidden tab says nothing)
-  ftAvg += (ms - ftAvg) * .06; if (now - govT < 2000) return; govT = now;
-  const pr = renderer.getPixelRatio(), max = Math.min(devicePixelRatio, Q.pr), min = Math.min(1, max);
-  let want = pr;
-  if (ftAvg > 30 && pr > min) { want = Math.max(min, pr - .25); govHold = now + 20000; }
-  else if (ftAvg < 19 && pr < max && now > govHold) want = Math.min(max, pr + .25);
-  if (want !== pr) { renderer.setPixelRatio(want); renderer.setSize(innerWidth, innerHeight); if (POST) POST.resize(); }
-}
 function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(.1, (now - last) / 1000); last = now;
-  govern(now);
   if (titleUp) titleCam(rdt); else { keyMove(rdt); camTick(rdt); }
   if (net.ver !== seenNet) rebuildRoads();
   if (city.ver !== seenCity) rebuildCity();

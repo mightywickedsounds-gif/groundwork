@@ -1982,6 +1982,28 @@ export function vehicleMaterial(U, fine = true) {
   };
   return m;
 }
+// far-off vehicles (a few pixels on screen): the same size and paint as a plain body, a dark glasshouse on the cars, and
+// small head and tail lamps, about a tenth of the triangles of the full models
+export function farVehicleGeos(geos) {
+  const out = {};
+  const box = (x0, x1, y0, y1, z0, z1, rgb, light) => {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); g.deleteAttribute('uv');
+    const n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n).fill(light);
+    for (let i = 0; i < n; i++) c.set(rgb, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    return g;
+  };
+  for (const [k, geo] of Object.entries(geos)) {
+    geo.computeBoundingBox(); const b = geo.boundingBox, L = b.max.x - b.min.x, H = b.max.y, x0 = b.min.x, x1 = b.max.x, z0 = b.min.z * .97, z1 = b.max.z * .97;
+    const car = ['car', 'hatch', 'suv', 'pickup', 'police'].includes(k), top = car ? .3 + (H - .3) * .55 : H, W = [1, 1, 1], G = [.07, .08, .09], D = [.1, .1, .1];
+    const parts = [box(x0, x1, .3, top, z0, z1, W, 0), box(x0 + L * .18, x1 - L * .16, .15, .32, z0 * .9, z1 * .9, D, 7)];   // body, and the dark underside / wheels
+    if (car) parts.push(box(x0 + L * .24, x1 - L * .3, top, H, z0 * .86, z1 * .86, G, 7));   // the glasshouse
+    if (k !== 'trailer') for (const sd of [-1, 1]) { const zz = sd * (z1 - .35); parts.push(box(x1 - .04, x1 + .02, top - .45, top - .25, zz - .18, zz + .18, [1, 1, .9], 1)); }
+    for (const sd of [-1, 1]) { const zz = sd * (z1 - .3); parts.push(box(x0 - .02, x0 + .04, top - .45, top - .25, zz - .16, zz + .16, [.6, .05, .04], 2)); }
+    const g = mergeGeometries(parts); g.computeBoundingSphere(); out[k] = g;
+  }
+  return out;
+}
 // one instanced mesh per vehicle look; aBrake is per instance (brake lights + 2 * blinker: 1 left, 2 right)
 export function makeFleet(geos, mat, max) {
   const out = {};
