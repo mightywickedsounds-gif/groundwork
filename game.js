@@ -2013,7 +2013,7 @@ const rainF = new THREE.Vector3();
 function tickRain(dt) {
   rainLines.visible = WX.rain > .02; if (!rainLines.visible) return;
   rainT += dt; camera.getWorldDirection(rainF);
-  const D = Math.min(110, 22 + cam.dist * .14), hs = D * .85, P = camera.position, cx = P.x + rainF.x * D, cy = P.y + rainF.y * D, cz = P.z + rainF.z * D;
+  const D = Math.min(130, 25 + cam.dist * .17), hs = D * .95, P = camera.position, cx = P.x + rainF.x * D, cy = P.y + rainF.y * D, cz = P.z + rainF.z * D;
   const n = Math.floor(RAIN_N * Math.min(1, WX.rain * 1.2)), wx = .08 + WX.wind * .45, wz = .04 + WX.wind * .2, H = 2 * hs;
   for (let i = 0; i < RAIN_N; i++) {
     const k = i * 6; if (i >= n) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }
@@ -2023,7 +2023,7 @@ function tickRain(dt) {
     if ((x - P.x) ** 2 + (y - P.y) ** 2 + (z - P.z) ** 2 < 100) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }   // (none right against the lens)
     rainPos[k] = x; rainPos[k + 1] = y; rainPos[k + 2] = z; rainPos[k + 3] = x - wx * L; rainPos[k + 4] = y - L; rainPos[k + 5] = z - wz * L;
   }
-  rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .16 + .22 * WX.rain;
+  rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .2 + .26 * WX.rain;
 }
 // ---- morning haze: on still mornings (and after rain) the distance closes in a little until mid morning (the fog only:
 // the old drifting mist sheets looked like white blotches and cost a lot to draw) ----
