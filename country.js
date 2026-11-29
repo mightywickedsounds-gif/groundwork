@@ -133,13 +133,13 @@ function ledgeGeo(seed) {
 }
 // prickly pear: a clump of flat oval pads, some with purple fruit on top
 function pearGeo(seed) {
-  const parts = [], pad = (x, y, z, ry, rz, s) => parts.push(tint(new THREE.SphereGeometry(.34, 8, 6).scale(s, s * 1.25, s * .22).rotateZ(rz).rotateY(ry).translate(x, y, z), lin(.4, .48, .3), .18, seed));
+  const parts = [], pad = (x, y, z, ry, rz, s) => parts.push(tint(new THREE.SphereGeometry(.34, 7, 4).scale(s, s * 1.25, s * .22).rotateZ(rz).rotateY(ry).translate(x, y, z), lin(.4, .48, .3), .18, seed));
   const n = 4 + Math.floor(hash(seed, 1) * 4);
   for (let k = 0; k < n; k++) {
     const a = hash(seed, k, 2) * 6.28, r = hash(seed, k, 3) * .55, s = .8 + hash(seed, k, 4) * .4, x = Math.cos(a) * r, z = Math.sin(a) * r, ry = hash(seed, k, 5) * 3.14;
     pad(x, .38 * s, z, ry, (hash(seed, k, 6) - .5) * .7, s);
     if (hash(seed, k, 7) < .6) { const s2 = s * .8, tilt = (hash(seed, k, 8) - .5) * 1.1; pad(x - Math.sin(tilt) * .3, .38 * s * 2 + .3 * s2, z, ry + .3, tilt, s2);
-      if (hash(seed, k, 9) < .5) parts.push(tint(new THREE.SphereGeometry(.06, 5, 4).translate(x - Math.sin(tilt) * .55, .38 * s * 2 + .68 * s2, z), lin(.55, .12, .35))); }
+      if (hash(seed, k, 9) < .5) parts.push(tint(new THREE.SphereGeometry(.06, 4, 3).translate(x - Math.sin(tilt) * .55, .38 * s * 2 + .68 * s2, z), lin(.55, .12, .35))); }
   }
   return merge(parts);
 }
@@ -244,22 +244,6 @@ function weedGeo(seed, rgb) {
     parts.push(tint(new THREE.ConeGeometry(.035, h, 3).translate(0, h / 2, 0).rotateZ(lean).rotateY(a).translate(Math.cos(a) * r, 0, Math.sin(a) * r), rgb, .3, seed + k)); }
   return merge(parts);
 }
-// a "For Sale" sign on two posts
-let saleTex = null;
-function saleGeo() {
-  const g = new THREE.BoxGeometry(1.2, .8, .04); g.translate(0, 1.15, 0);
-  const posts = merge([tint(new THREE.BoxGeometry(.08, 1.5, .08).translate(-.5, .75, -.05), lin(.85, .85, .82)), tint(new THREE.BoxGeometry(.08, 1.5, .08).translate(.5, .75, -.05), lin(.85, .85, .82))]);
-  return { board: g, posts };
-}
-function saleMaterial() {
-  if (saleTex || typeof document === 'undefined') return saleTex;
-  const c = document.createElement('canvas'); c.width = 256; c.height = 170; const x = c.getContext('2d');
-  x.fillStyle = '#f4f2ec'; x.fillRect(0, 0, 256, 170); x.fillStyle = '#b3241c'; x.fillRect(0, 0, 256, 60); x.fillRect(0, 150, 256, 20);
-  x.fillStyle = '#fff'; x.font = '800 40px Overpass, sans-serif'; x.textAlign = 'center'; x.fillText('FOR SALE', 128, 45);
-  x.fillStyle = '#222'; x.font = '700 26px Overpass, sans-serif'; x.fillText('LAND', 128, 100); x.font = '600 20px Overpass, sans-serif'; x.fillText('555-0142', 128, 135);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  saleTex = new THREE.MeshStandardMaterial({ map: t, roughness: .6 }); return saleTex;
-}
 // a high-voltage H-frame: two tall wooden poles, a crossarm, X bracing and three strings of insulators
 function hframeGeo() {
   const W = lin(.4, .34, .27), parts = [];
@@ -279,7 +263,7 @@ function inst(G, g, list, shadow, recv = true) {
   if (!list.length) return null;
   const m = new THREE.InstancedMesh(g, material(), list.length), d = new THREE.Object3D();
   list.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(q[7] || 0, q[3], q[8] || 0); d.scale.set(q[4], q[5] ?? q[4], q[6] ?? q[4]); d.updateMatrix(); m.setMatrixAt(i, d.matrix); });
-  m.castShadow = shadow; m.receiveShadow = recv; G.add(m); if (!['tower', 'hframe', 'gate', 'tank'].some(k => GEO[k] === g)) (G.userData.small || (G.userData.small = [])).push(m); return m;
+  m.castShadow = shadow; m.receiveShadow = recv; m.userData.still = true; G.add(m); if (!['tower', 'hframe', 'gate', 'tank'].some(k => GEO[k] === g)) (G.userData.small || (G.userData.small = [])).push(m); return m;
 }
 
 // a flat ribbon on the ground with vertex colours and alpha: cols = [[offset, [r,g,b,a]], ...] across it, P = centre points
@@ -576,43 +560,9 @@ export function buildCountry(net, city, Q, opt = {}) {
     }
   }
   const mm = ribbonMesh(mown, groundMat('mown', opt.tex && opt.tex.grass, .25)); if (mm) G.add(mm);
-  // ---- vacant lots in town: a mown edge, tall weeds in the middle, tyre tracks in, a For Sale sign on some, worn footpaths ----
-  const vac = { p: [], c: [], uv: [], i: [] }, paths = { p: [], c: [], uv: [], i: [] }, signs = [], seen = [];
-  for (const e of net.edges.values()) {
-    if (e.lv || e.ring || e.len < 30 || !K.town(e.cx, e.cz)) continue;
-    const hw = halfW(e);
-    for (const side of [-1, 1]) for (let s = 16; s < e.len - 16; s += 22) {
-      const q = along(e.pts, e.cum, s), tx = q[2], tz = q[3], nx = -tz * side, nz = tx * side, front = hw + 3.6, D = 26, W = 20;
-      const cx = q[0] + nx * (front + D / 2), cz = q[1] + nz * (front + D / 2);
-      const corners = [[-W / 2, 0], [W / 2, 0], [W / 2, D], [-W / 2, D], [0, D / 2]].map(([a, d]) => [q[0] + tx * a + nx * (front + d), q[1] + tz * a + nz * (front + d)]);
-      const inLot = (o, x, z) => { const dx = x - o[0], dz = z - o[1]; return Math.abs(dx * o[2] + dz * o[3]) < W / 2 + 1 && Math.abs(dx * o[4] + dz * o[5]) < D / 2 + 1; };
-      if (!K.town(cx, cz) || seen.some(o => Math.hypot(o[0] - cx, o[1] - cz) < 22 || corners.some(([x, z]) => inLot(o, x, z)) || o[6].some(([x, z]) => inLot([cx, cz, tx, tz, nx, nz], x, z)))) continue;
-      if (corners.some(([x, z]) => K.built(x, z, 3) || K.roadD(x, z) < 1.2 || !K.town(x, z))) continue;
-      if (K.roadD(cx, cz) < 8) continue;
-      seen.push([cx, cz, tx, tz, nx, nz, corners]);
-      const h = hash(e.id, s | 0, side + 11);
-      // the lot: a mown band round the edge, rough weeds inside
-      const quad = (a0, a1, d0, d1, col) => { const k = vac.p.length / 3; for (const [a, d] of [[a0, d0], [a1, d0], [a1, d1], [a0, d1]]) { const x = q[0] + tx * a + nx * (front + d), z = q[1] + tz * a + nz * (front + d); vac.p.push(x, .03, z); vac.c.push(...lin(col[0], col[1], col[2]), col[3]); vac.uv.push(x / 10, z / 10); } vac.i.push(k, k + 2, k + 1, k, k + 3, k + 2); };
-      quad(-W / 2, W / 2, .3, D, [1.05, 1.2, .85, .7]);
-      quad(-W / 2 + 2.2, W / 2 - 2.2, 2.6, D - 2.2, [1.3, 1.18, .78, .85]);
-      for (let k = 0; k < 26; k++) { const a = (hash(e.id, k, s | 0) - .5) * (W - 5), d = 3 + hash(s | 0, k, e.id) * (D - 6); tall[k % 2].push([q[0] + tx * a + nx * (front + d), 0, q[1] + tz * a + nz * (front + d), k, .9 + hash(k, s | 0) * .6, 1 + hash(k, e.id) * 1.2, .9 + hash(k, s | 0) * .6]); }
-      // tyre tracks: someone drives in now and then
-      if (h < .5) for (const o of [-.8, .8]) quad(-3 + o - .25, -3 + o + .25, .3, 9 + h * 8, [.7, .6, .45, .75]);
-      if (h > .65) { const x = q[0] + tx * (W / 2 - 2) + nx * (front + 1.2), z = q[1] + tz * (W / 2 - 2) + nz * (front + 1.2); signs.push([x, 0, z, Math.atan2(nx, nz), 1]); }
-      // a worn footpath where people cut across: corner to corner when the lot backs onto another street
-      const back = [q[0] + nx * (front + D + 6), q[1] + nz * (front + D + 6)], sideP = [q[0] + tx * (W / 2 + 6) + nx * (front + D / 2), q[1] + tz * (W / 2 + 6) + nz * (front + D / 2)];
-      const to = K.roadD(back[0], back[1]) < 6 ? [W * (h - .5) * .6, D] : K.roadD(sideP[0], sideP[1]) < 6 ? [W / 2, D * .6] : null;
-      if (to) {
-        const P = [], a0 = -W * .3, bend = (h - .5) * 5;
-        for (let k = 0; k <= 12; k++) { const t = k / 12, a = a0 + (to[0] - a0) * t + Math.sin(t * Math.PI) * bend, d = .3 + (to[1] - .3) * t; P.push([q[0] + tx * a + nx * (front + d), q[1] + tz * a + nz * (front + d)]); }
-        ribbon(paths, P, [[-1, [1.1, .95, .75, 0]], [-.35, [1.15, 1, .78, .75]], [.35, [1.15, 1, .78, .75]], [1, [1.1, .95, .75, 0]]], () => .036, .3, e.id + s);
-      }
-    }
-  }
-  const vm = ribbonMesh(vac, groundMat('vac', opt.tex && opt.tex.dry, .25)); if (vm) G.add(vm);
-  const pm = ribbonMesh(paths, groundMat('path', opt.tex && opt.tex.dry, .3)); if (pm) { pm.renderOrder = 0; G.add(pm); }
+  // (empty land in town is left as plain grass: the old 'vacant lot' patches, weeds and For Sale signs are gone)
+  const seen = [];
   tall.forEach((L, v) => inst(G, geo('weed' + v, () => weedGeo(v * 9 + 4, v ? lin(.6, .55, .36) : lin(.42, .46, .26))), L, false));
-  if (signs.length && saleMaterial()) { const sg = geo('sale', saleGeo); const b = inst(G, sg.board, signs, sh); if (b) b.material = saleMaterial(); inst(G, sg.posts, signs, false); }
   // ---- the roads out of town carry on over the hills to the horizon (two lanes, gravel shoulders, through rock cuts) ----
   const far = { p: [], c: [], uv: [], i: [] }, farLine = { p: [], c: [], uv: [], i: [] };
   for (const c of CORR) {

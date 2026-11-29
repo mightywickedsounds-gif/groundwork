@@ -1043,7 +1043,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
   const NB = B.length + B.filter(b => b.kind === 'house').length;   // houses may get a garage wing
   const info = new Float32Array(NB * 4), wallA = new Float32Array(NB);
-  const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T, Q.shadows > 0)), Math.max(1, NB));
+  const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T, Q.shadows > 1)), Math.max(1, NB));
   bm.geometry = box.clone(); bm.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4)); bm.geometry.setAttribute('aWall', new THREE.InstancedBufferAttribute(wallA, 1));
   const openA = new THREE.InstancedBufferAttribute(new Float32Array(NB).fill(.5), 1); openA.setUsage(THREE.DynamicDrawUsage); bm.geometry.setAttribute('aOpen', openA); g.userData.openA = openA; g.userData.openOf = [];   // (who's in: updated by the game every few minutes)
   bm.castShadow = bm.receiveShadow = true;
@@ -1718,6 +1718,7 @@ function fenceMaterial() {
 // Vertex colours: white body (tinted per car), dark trim and glass. aLight: 1 head, 2 tail, 3 left blinker, 4 right blinker.
 const PAINT = [[.92, .92, .9], [.06, .06, .07], [.62, .63, .65], [.35, .36, .38], [.92, .92, .9], [.06, .06, .07], [.62, .63, .65], [.1, .16, .32], [.55, .06, .06], [.16, .2, .26], [.8, .78, .7], [.2, .28, .22], [.74, .48, .12], [.4, .1, .12]];
 export function carColor(r, col) { const n = PAINT.length, c = PAINT[((Math.floor(r * n) % n) + n) % n]; return col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); }   // (any number in, never out of range)
+const RAW = 7;   // aLight 7: the part keeps its own colour (not tinted with the car's paint): chrome, a truck's white box
 const GLASS = [.04, .05, .06], BODY = [1, 1, 1], DARK = [.07, .07, .075], HEAD = [1, 1, .95], TAIL = [.5, .05, .04], AMBER = [.9, .45, .05], CHROME = [.55, .56, .58];
 const FUEL_BAND = [[.75, .1, .08], [.08, .25, .55], [.1, .45, .2], [.9, .55, .05]];   // gas station canopy colours (no real brands)
 function paint(g, rgb, light = 0) {
@@ -1788,6 +1789,14 @@ function lamps(geos, L, W, yh, yt, rear = -L / 2, front = L / 2) {
   }
 }
 function mirrors(geos, x, y, W) { for (const s of [-1, 1]) part(geos, .12, .12, .2, x, y, s * (W / 2 + .07), BODY); }
+// trucks, vans and buses: tall black mirror heads on arms standing out from the cab doors
+function bigMirrors(geos, x, y, W) {
+  for (const s of [-1, 1]) {
+    part(geos, .05, .05, .42, x, y + .32, s * (W / 2 + .16), DARK); part(geos, .05, .05, .42, x, y - .2, s * (W / 2 + .16), DARK);
+    part(geos, .1, .62, .2, x - .04, y + .06, s * (W / 2 + .4), DARK);
+    part(geos, .02, .52, .15, x - .1, y + .06, s * (W / 2 + .4), [.45, .5, .55], RAW);
+  }
+}
 export function vehicleGeos() {
   const make = fn => { const geos = []; fn(geos); for (const g of geos) if (!g.attributes.aWh) g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4), 4)); const g = mergeGeometries(geos); g.computeBoundingSphere(); return g; };
   return {
@@ -1819,7 +1828,7 @@ export function vehicleGeos() {
       cabin(gs, smoothP([[1.1, 1.22], [.55, 1.85], [-.45, 1.85], [-.55, 1.22]], 1), W, 1.84); WARP = null;
       gs.push(slab([[-h, .5], [-.55, .5], [-.55, 1.18], [-h, 1.18]], W, BODY, .05));
       part(gs, h - .65, .04, W - .24, -(h + .55) / 2 - .02, 1.19, 0, [.12, .12, .12]);   // bed floor seen from above
-      part(gs, .2, .32, W * .97, h - .05, .62, 0, CHROME); part(gs, .2, .26, W * .97, -h + .05, .58, 0, DARK);
+      part(gs, .2, .32, W * .97, h - .05, .62, 0, CHROME, RAW); part(gs, .2, .26, W * .97, -h + .05, .58, 0, DARK);
       lamps(gs, L, W, 1.0, 1.0); mirrors(gs, .9, 1.35, W - .1); wheels(gs, [1.7, -1.75], W, .41);
     }),
     van: make(gs => {   // delivery van
@@ -1827,15 +1836,39 @@ export function vehicleGeos() {
       gs.push(slab([[-h, .42], [h - .1, .42], [h, .6], [h - .05, 1.05], [h - .55, 1.2], [h - 1.05, 2.0], [h - 1.3, 2.45], [-h, 2.45], [-h, .6]], W, BODY));
       gs.push(glass([[h - .55, 1.2], [h - 1.05, 1.98], [h - 1.55, 1.98], [h - 1.55, 1.2]], W - .1, 1.97));
       part(gs, .18, .26, W * .97, h - .04, .55, 0, DARK); part(gs, .18, .26, W * .97, -h + .04, .55, 0, DARK);
-      lamps(gs, L, W, .95, 1.1); mirrors(gs, h - 1.1, 1.6, W - .1); wheels(gs, [1.75, -1.85], W, .37);
+      lamps(gs, L, W, .95, 1.1); bigMirrors(gs, h - 1.15, 1.55, W - .1); wheels(gs, [1.75, -1.85], W, .37);
     }),
-    truck: make(gs => {   // box truck
-      const L = 8.5, W = 2.4, h = L / 2;
-      gs.push(slab([[h - 2.2, .7], [h - .1, .7], [h, .9], [h - .05, 1.6], [h - .45, 2.0], [h - .7, 2.85], [h - 2.2, 2.85]], W - .1, BODY));
-      gs.push(glass([[h - .45, 2.0], [h - .7, 2.75], [h - 1.3, 2.75], [h - 1.3, 2.0]], W - .2, 2.74));
-      part(gs, 6.1, 2.85, W, -1.15, 2.05, 0, [.92, .92, .9]);
-      part(gs, L, .3, W * .85, 0, .65, 0, DARK);
-      lamps(gs, L, W, .95, 1.0); mirrors(gs, h - .8, 2.2, W - .1); wheels(gs, [3.0, -2.2, -3.4], W, .5);
+    truck: make(gs => {   // box truck: a painted cab, a white aluminium box (a stripe in the cab's colour), big mirrors
+      const L = 8.5, W = 2.4, h = L / 2, BX = [.93, .93, .91], AL = [.74, .75, .77], SEAM = [.8, .8, .78], bx0 = -h + .05, bx1 = h - 2.3, bl = bx1 - bx0, bc = (bx0 + bx1) / 2;
+      // the cab
+      gs.push(slab(smoothP([[h - 2.15, .75], [h - .08, .75], [h, .95], [h - .02, 1.55], [h - .3, 1.78], [h - .62, 1.9], [h - .9, 2.78], [h - 1.05, 2.86], [h - 2.15, 2.86]], 1), W - .1, BODY, .1));
+      gs.push(glass([[h - .62, 1.95], [h - .9, 2.74], [h - 1.55, 2.74], [h - 1.55, 1.95]], W - .2, 2.73));
+      gs.push(slab([[h - 2.15, 2.84], [h - 1.25, 2.84], [h - 1.95, 3.5], [h - 2.15, 3.5]], W - .35, BODY, .05));   // roof fairing up to the box
+      part(gs, .05, .5, 1.35, h + .005, 1.3, 0, DARK);                                       // grille
+      for (let y = 1.12; y < 1.5; y += .1) part(gs, .06, .025, 1.3, h + .01, y, 0, CHROME, RAW);
+      part(gs, .24, .3, W, h + .02, .8, 0, CHROME, RAW);                                       // bumper
+      for (const z of [-.5, 0, .5]) part(gs, .1, .07, .14, h - 1.0, 2.9, z, AMBER);           // cab roof markers
+      for (const sd of [-1, 1]) {
+        part(gs, .5, .07, .3, h - 1.35, .62, sd * (W / 2 - .1), DARK);                       // step
+        part(gs, .95, .48, .42, h - 2.05, .78, sd * (W / 2 - .3), sd > 0 ? CHROME : DARK, sd > 0 ? RAW : 0);   // fuel tank / battery box
+      }
+      part(gs, .13, 1.3, .13, h - 2.22, 3.05, W / 2 - .25, CHROME, RAW);                       // exhaust stack behind the cab
+      bigMirrors(gs, h - .7, 2.15, W);
+      // the box
+      part(gs, bl, 2.55, W, bc, 2.33, 0, BX, RAW);
+      part(gs, bl - .1, .02, W - .12, bc, 3.615, 0, [.86, .87, .88], RAW);                     // roof panel
+      part(gs, bl + .02, .1, W + .03, bc, 3.56, 0, AL, RAW); part(gs, bl + .02, .16, W + .03, bc, 1.1, 0, AL, RAW);   // top and bottom rails
+      for (const x of [bx0, bx1]) for (const sd of [-1, 1]) part(gs, .09, 2.55, .09, x, 2.33, sd * W / 2, AL, RAW);   // corner posts
+      for (let x = bx0 + 1.2; x < bx1 - .3; x += 1.2) part(gs, .04, 2.3, W + .012, x, 2.33, 0, SEAM, RAW);           // panel seams
+      part(gs, bl - .4, .32, W + .02, bc, 1.6, 0, BODY);                                       // the stripe (the cab's colour)
+      part(gs, .03, 2.25, W - .3, bx0 - .015, 2.28, 0, [.82, .82, .8], RAW);                   // roll-up door
+      for (let y = 1.3; y < 3.4; y += .28) part(gs, .035, .03, W - .3, bx0 - .02, y, 0, [.62, .62, .62], RAW);
+      part(gs, .04, .08, .5, bx0 - .03, 1.5, 0, DARK);                                         // door handle
+      // underneath: frame, rear bumper bar, mud flaps
+      part(gs, L - .5, .26, 1.0, 0, .78, 0, DARK);
+      part(gs, .14, .16, W - .2, bx0 + .05, .62, 0, DARK);
+      for (const sd of [-1, 1]) part(gs, .04, .55, .5, -3.95, .5, sd * (W / 2 - .35), DARK);
+      lamps(gs, L, W, .98, 1.15, bx0 - .03); wheels(gs, [3.0, -2.2, -3.4], W, .5);
     }),
     police: make(gs => {   // a police utility vehicle: black and white, light bar on the roof, push bar
       const L = 4.95, W = 2.0, h = L / 2, K = [.04, .045, .05], Wt = [.95, .95, .95]; WARP = carWarp(L, 1.15, 1.74);
@@ -1857,7 +1890,7 @@ export function vehicleGeos() {
       part(gs, 4.32, .32, W + .02, -h + 2.15, 1.45, 0, Rd);
       for (const sd of [-1, 1]) { part(gs, .22, .16, .3, h - 2.0, 2.96, sd * (W / 2 - .2), sd < 0 ? [1, .1, .08] : [1, .1, .08], 5); part(gs, .22, .16, .3, -h + .1, 2.96, sd * (W / 2 - .2), [1, .1, .08], 6); }
       part(gs, L, .3, W * .85, 0, .55, 0, DARK);
-      lamps(gs, L, W, .95, 1.2); mirrors(gs, h - .9, 1.7, W - .1); wheels(gs, [h - 1.0, -h + 1.3], W, .42);
+      lamps(gs, L, W, .95, 1.2); bigMirrors(gs, h - .95, 1.65, W - .1); wheels(gs, [h - 1.0, -h + 1.3], W, .42);
     }),
     fire: make(gs => {   // fire engine: red, chrome, a ladder on top
       const L = 10, W = 2.5, h = L / 2, Rd = [.62, .04, .03], Ch = [.7, .7, .72];
@@ -1870,7 +1903,7 @@ export function vehicleGeos() {
       part(gs, .3, .16, W * .8, h - 1.4, 3.0, 0, [.12, .12, .14]);
       for (const sd of [-1, 1]) part(gs, .26, .14, W * .32, h - 1.4, 3.06, sd * W * .2, [1, .1, .08], sd < 0 ? 5 : 6);
       part(gs, .25, .4, W * .9, h + .05, .9, 0, Ch);
-      lamps(gs, L, W, 1.1, 1.1); mirrors(gs, h - .5, 2.3, W); wheels(gs, [h - 1.6, -h + 2.6, -h + 1.4], W, .52);
+      lamps(gs, L, W, 1.1, 1.1); bigMirrors(gs, h - .55, 2.2, W); wheels(gs, [h - 1.6, -h + 2.6, -h + 1.4], W, .52);
     }),
     bike: make(gs => {   // a cyclist: a bicycle (the frame takes the paint colour) and a rider in a helmet, leaning forward
       const D = [.1, .1, .11], SK = [.72, .52, .4], SH = [.2, .3, .5];
@@ -1885,9 +1918,9 @@ export function vehicleGeos() {
       gs.push(glass([[2.95, 2.1], [2.6, 2.95], [1.9, 2.95], [1.9, 2.1]], W - .2, 2.94));
       part(gs, 4.6, .35, 1.1, 1.7, .55, 0, DARK);                                              // chassis rails
       part(gs, 1.4, .12, 2.2, -.1, 1.15, 0, [.2, .2, .22]);                                   // the fifth wheel plate
-      for (const sd of [-1, 1]) { part(gs, .14, 1.9, .14, .85, 2.9, sd * 1.05, Ch); part(gs, 1.1, .5, .55, 2.6, .9, sd * 1.08, Ch); }   // exhaust stacks, fuel tanks
-      part(gs, .25, .5, W * .9, 4.05, .85, 0, Ch);                                             // grille and bumper
-      lamps(gs, 8.1, W, 1.0, 1.0, -.2, 4.05); mirrors(gs, 2.9, 2.3, W); wheels(gs, [3.4, -.1, -1.5], W, .52);
+      for (const sd of [-1, 1]) { part(gs, .14, 1.9, .14, .85, 2.9, sd * 1.05, Ch, RAW); part(gs, 1.1, .5, .55, 2.6, .9, sd * 1.08, Ch, RAW); }   // exhaust stacks, fuel tanks
+      part(gs, .25, .5, W * .9, 4.05, .85, 0, Ch, RAW);                                        // grille and bumper
+      lamps(gs, 8.1, W, 1.0, 1.0, -.2, 4.05); bigMirrors(gs, 2.85, 2.3, W); wheels(gs, [3.4, -.1, -1.5], W, .52);
     }),
     trailer: make(gs => {   // a 53 ft box trailer (origin at its kingpin, the trailer behind it along -x)
       const L = 14.6, W = 2.55;
@@ -1904,7 +1937,7 @@ export function vehicleGeos() {
       part(gs, .1, .9, W * .85, h - 1.42, 2.1, 0, GLASS);                    // windscreen
       part(gs, L - 1.4, .12, W + .05, -.65, 1.55, 0, DARK); part(gs, L - 1.4, .12, W + .05, -.65, 1.25, 0, DARK);   // black rub rails
       part(gs, L - 1.5, .06, W * .8, -.7, 2.97, 0, [.95, .95, .92]);         // white roof
-      lamps(gs, L, W, 1.0, 1.4); mirrors(gs, h - .2, 1.9, W); wheels(gs, [h - 2.0, -h + 3.0], W, .52);
+      lamps(gs, L, W, 1.0, 1.4); bigMirrors(gs, h - .3, 1.9, W); wheels(gs, [h - 2.0, -h + 3.0], W, .52);
     }),
   };
 }
@@ -1913,6 +1946,10 @@ export function vehicleMaterial(U, fine = true) {
   m.onBeforeCompile = sh => {
     sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake; varying vec3 vOp;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        #if defined(USE_INSTANCING_COLOR) && defined(USE_COLOR)
+        if (aLight > 6.5) vColor.xyz = color.xyz;
+        #endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vLight = aLight; vBrake = aBrake; vOp = position;
         #ifdef WHEELS
