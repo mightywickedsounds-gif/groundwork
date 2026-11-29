@@ -1137,7 +1137,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   if (parks.p.length) { const m = new THREE.Mesh(parks.build(), M.park || (M.park = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x9cb46a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), .35, 8, 'diffuseColor.rgb *= .94 + .1 * smoothstep(.45, .55, abs(fract(vPw.x / 6.) - .5) * 2.);'))); m.receiveShadow = true; g.add(m); }
   // houses: a lawn, a concrete driveway to the street, a wooden privacy fence round the back yard, sometimes a pool
-  const lawn = new Geo(), pool = new Geo(), deck = new Geo(), fence = [], boxes = [];
+  const lawn = new Geo(), pool = new Geo(), deck = new Geo(), fence = [], boxes = [], postBoxes = [];
   for (const m of mulchBeds) mulch.flat(m[0], m[1], m[2], m[3], .045);
   for (const b of B) {
     if (b.kind !== 'house') continue;
@@ -1155,7 +1155,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         for (let k = 0; k + 1 < prof.length; k++) { const [t0, y0, w0] = prof[k], [t1, y1, w1] = prof[k + 1], A2 = q(t0, -w0, o), B2 = q(t0, w0, o), C2 = q(t1, w1, o), D2 = q(t1, -w1, o);
           const i = apron.v(A2[0], y0, A2[1]), j = apron.v(B2[0], y0, B2[1]), kk = apron.v(C2[0], y1, C2[1]), mm = apron.v(D2[0], y1, D2[1]); apron.up(i, j, kk); apron.up(i, kk, mm); } }
       // (the family's cars on the driveway are the real ones now: parked and driven by life.park)
-      const mb = q(hf + len - .7, (w + .8) * -side, o); boxes.push([mb[0], mb[1], .45, 1.15, .45, Math.atan2(-pz, px), 0]);   // a brick mailbox by the street
+      const mb = q(hf + len - .7, (w + .8) * -side, o);   // a mailbox by the street: brick, or a black box on a cedar post
+      if (((b.id * 2654435761) >>> 0) % 100 < 45) postBoxes.push([mb[0], mb[1], Math.atan2(-pz, px)]); else boxes.push([mb[0], mb[1], .45, 1.15, .45, Math.atan2(-pz, px), 0]);
     }
     if (b.lw > 0) {   // fence: along the back lot line and down both sides to the house
       const rear = Math.max(4, Math.min(16, (b.ld || 30) - 7 - hf * 2)), bk = hf + rear, half = b.lw / 2;
@@ -1191,6 +1192,13 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const xm = new THREE.InstancedMesh(box, M.mailbox || (M.mailbox = new THREE.MeshStandardMaterial({ color: 0x8a5a44, roughness: .9 })), boxes.length);
     boxes.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[5], 0); dummy.scale.set(q[2], q[3], q[4]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); });
     xm.castShadow = Q.shadows > 1; xm.receiveShadow = true; g.add(xm);
+  }
+  if (postBoxes.length) {
+    const pg = M.postBoxGeo || (M.postBoxGeo = mergeGeometries([paint(new THREE.BoxGeometry(.1, 1.05, .1).translate(0, .52, 0), [.42, .36, .28]), paint(new THREE.BoxGeometry(.22, .05, .5).translate(0, 1.06, 0), [.42, .36, .28]),
+      paint(new THREE.CylinderGeometry(.11, .11, .48, 10, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateY(Math.PI / 2).translate(0, 1.13, 0).rotateY(Math.PI / 2), [.08, .08, .09]), paint(new THREE.BoxGeometry(.22, .11, .48).translate(0, 1.14, 0), [.08, .08, .09]), paint(new THREE.BoxGeometry(.02, .14, .05).translate(.12, 1.25, .15), [.8, .12, .1])]));
+    const pm = new THREE.InstancedMesh(pg, M.signal || (M.signal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: .3 })), postBoxes.length);
+    postBoxes.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); });
+    pm.castShadow = Q.shadows > 1; g.add(pm);
   }
   if (lotLights.length) {   // tall lights over the parking lots (they glow at night with the street lights)
     const pole = new THREE.CylinderGeometry(.09, .12, 9, 5).translate(0, 4.5, 0), head = new THREE.BoxGeometry(.9, .2, .5).translate(0, 9, 0);

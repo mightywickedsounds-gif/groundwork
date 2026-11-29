@@ -1,6 +1,7 @@
 // Flowtown: keep a growing city's traffic moving.
 import * as THREE from 'three';
-import { Net, ONEWAY_W, WALK_W, along } from './net.js';
+import { Net, ONEWAY_W, WALK_W, along, halfW } from './net.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost } from './life.js';
 import { createLaw, aCar } from './police.js';
@@ -263,7 +264,54 @@ function rebuildSignals() {
     sigLamps.forEach((q, i) => { dummy.position.set(q.x, q.y, q.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); lampMesh.setMatrixAt(i, dummy.matrix); lampMesh.setColorAt(i, col.setRGB(.1, .1, .1)); });
     sigG.add(lampMesh);
   } else lampMesh = null;
+  // walk / don't walk signals at both ends of every crosswalk at a junction with lights, facing across the road
+  pedHeads = [];
+  for (const n of net.nodes.values()) {
+    if (!n.sig || n.ring || !n.ins) continue;
+    for (const id of n.edges) {
+      const e = net.edges.get(id); if (!e || e.lv || e.ring) continue;
+      const t = Math.max(1, net.trimOf(n) - 2.1), q = along(e.pts, e.cum, e.a === n.id ? t : e.len - t), hw = halfW(e) + .55;
+      for (const sd of [1, -1]) pedHeads.push({ n, eid: e.id, x: q[0] - q[3] * hw * sd, z: q[1] + q[2] * hw * sd, yaw: Math.atan2(q[3] * sd, -q[2] * sd) });
+    }
+  }
+  if (pedHeads.length) {
+    const pole = new THREE.InstancedMesh(PEDG.pole.clone(), M.signal || new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 }), pedHeads.length), face = new THREE.InstancedMesh(PEDG.face, pedFaceMat, pedHeads.length);
+    pedHeads.forEach((h, i) => { dummy.position.set(h.x, .16, h.z); dummy.rotation.set(0, h.yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); pole.setMatrixAt(i, dummy.matrix); face.setMatrixAt(i, dummy.matrix); });
+    face.geometry = PEDG.face.clone(); face.geometry.setAttribute('aCell', pedCell = new THREE.InstancedBufferAttribute(new Float32Array(pedHeads.length), 1)); pedCell.setUsage(THREE.DynamicDrawUsage);
+    pole.castShadow = Q.shadows > 1; sigG.add(pole, face);
+  }
   scene.add(sigG);
+}
+// the walk signal heads: a pole with a box at the top; the lit face reads from an atlas (walking figure, hand, hand + seconds left)
+let pedHeads = [], pedCell = null;
+const PEDG = (() => {
+  const pole = new THREE.CylinderGeometry(.05, .05, 2.7, 6).translate(0, 1.35, 0), head = new THREE.BoxGeometry(.36, .36, .22).translate(0, 2.55, 0);
+  const g = mergeGeometries([pole.toNonIndexed(), head.toNonIndexed()]); for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+  const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(i < pole.toNonIndexed().attributes.position.count ? [.36, .37, .38] : [.16, .14, .05], i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return { pole: g, face: new THREE.PlaneGeometry(.3, .3).translate(0, 2.55, .115) };
+})();
+const pedFaceMat = (() => {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#050505'; x.fillRect(0, 0, 512, 256);
+  const hand = (cx, cy, s, c) => { x.fillStyle = c; x.beginPath(); x.roundRect(cx - 9 * s, cy - 2 * s, 18 * s, 18 * s, 5 * s); x.fill(); for (let k = 0; k < 4; k++) { x.beginPath(); x.roundRect(cx - 9 * s + k * 4.6 * s, cy - 15 * s + (k === 0 || k === 3 ? 3 * s : 0), 3.6 * s, 15 * s, 1.8 * s); x.fill(); } x.beginPath(); x.roundRect(cx + 8 * s, cy + 1 * s, 7 * s, 4 * s, 2 * s); x.fill(); };
+  const walker = (cx, cy) => { x.strokeStyle = '#f4f2ea'; x.fillStyle = '#f4f2ea'; x.lineWidth = 5; x.lineCap = 'round'; x.beginPath(); x.arc(cx + 2, cy - 18, 5, 0, 7); x.fill(); x.beginPath(); x.moveTo(cx, cy - 11); x.lineTo(cx - 2, cy + 6); x.lineTo(cx - 10, cy + 20); x.moveTo(cx - 2, cy + 6); x.lineTo(cx + 8, cy + 20); x.moveTo(cx - 9, cy); x.lineTo(cx, cy - 8); x.lineTo(cx + 10, cy - 1); x.stroke(); };
+  for (let i = 0; i < 32; i++) {
+    const cx = (i % 8) * 64 + 32, cy = Math.floor(i / 8) * 64 + 34;
+    if (i === 0) walker(cx, cy); else if (i === 1) hand(cx, cy, 1.25, '#ff7a1a'); else if (i === 2) hand(cx, cy, 1.25, '#2a160a');
+    else { hand(cx - 15, cy, .8, '#ff7a1a'); x.fillStyle = '#ff7a1a'; x.font = '700 26px Overpass, sans-serif'; x.textAlign = 'center'; x.fillText(String(i - 2), cx + 14, cy + 9); }
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+  m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCell;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vMapUv = (vec2(mod(aCell, 8.), 3. - floor(aCell / 8.)) + uv) / vec2(8., 4.);'); };
+  return m;
+})();
+function drawPedHeads(t) {
+  if (!pedCell) return;
+  pedHeads.forEach((h, i) => {
+    const L = h.n.ins && h.n.ins.find(l => l.edge.id === h.eid); let c = 2;
+    if (L && h.n.sig) { const ph = net.pedPhase(h.n, L.sg); c = ph.st === 'walk' ? 0 : ph.st === 'flash' ? (t % 1 < .55 ? (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 1) : (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 2)) : 1; }
+    pedCell.setX(i, c);
+  });
+  pedCell.needsUpdate = true;
 }
 const poolMat = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -1078,16 +1126,50 @@ function drawCars() {
 }
 // people on foot: everyone you see walking is someone in the town (or a visitor), going somewhere
 const PED_MAX = Math.max(1, Q.peds);
+// what some walkers bring along: a dog, a stroller, a bike, shopping bags, a cane (x forward, like the people)
+const EXTRA = (() => {
+  const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const W = [1, 1, 1], D = [.12, .12, .13], S = [.55, .56, .58];
+  const dog = mergeGeometries([P(new THREE.BoxGeometry(.55, .22, .2).translate(0, .36, 0), W), P(new THREE.BoxGeometry(.2, .18, .16).translate(.36, .5, 0), W), P(new THREE.BoxGeometry(.12, .08, .1).translate(.5, .46, 0), D),
+    ...[[.2, .07], [.2, -.07], [-.2, .07], [-.2, -.07]].map(([a, b]) => P(new THREE.BoxGeometry(.06, .27, .06).translate(a, .13, b), W)), P(new THREE.BoxGeometry(.2, .04, .04).rotateZ(.6).translate(-.33, .48, 0), W)]);
+  const stroller = mergeGeometries([P(new THREE.BoxGeometry(.7, .38, .45).translate(.75, .62, 0), [.15, .2, .32]), P(new THREE.SphereGeometry(.3, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, .9, .8).rotateZ(Math.PI / 2).translate(.95, .7, 0), [.12, .15, .25]),
+    ...[[.5, .2], [.5, -.2], [1.0, .2], [1.0, -.2]].map(([a, b]) => P(new THREE.CylinderGeometry(.1, .1, .04, 8).rotateX(Math.PI / 2).translate(a, .1, b), D)), P(new THREE.BoxGeometry(.5, .04, .04).rotateZ(.9).translate(.3, .82, .2), S), P(new THREE.BoxGeometry(.5, .04, .04).rotateZ(.9).translate(.3, .82, -.2), S), P(new THREE.BoxGeometry(.04, .04, .44).translate(.17, 1.0, 0), D)]);
+  const bike = mergeGeometries([P(new THREE.TorusGeometry(.3, .03, 4, 14).translate(.5, .3, 0), D), P(new THREE.TorusGeometry(.3, .03, 4, 14).translate(-.5, .3, 0), D), P(new THREE.BoxGeometry(1, .05, .05).translate(0, .55, 0), [.75, .12, .12]), P(new THREE.BoxGeometry(.05, .5, .05).rotateZ(-.3).translate(-.18, .45, 0), [.75, .12, .12]), P(new THREE.BoxGeometry(.05, .5, .05).rotateZ(.25).translate(.42, .5, 0), [.75, .12, .12]), P(new THREE.BoxGeometry(.05, .05, .5).translate(.48, .78, 0), D), P(new THREE.BoxGeometry(.22, .05, .12).translate(-.2, .74, 0), D)]);
+  const bags = mergeGeometries([P(new THREE.BoxGeometry(.24, .3, .14).translate(.02, .72, .32), [.86, .8, .66]), P(new THREE.BoxGeometry(.22, .28, .13).translate(.02, .72, -.32), [.92, .92, .9])]);
+  const cane = P(new THREE.CylinderGeometry(.018, .018, .95, 5).rotateZ(-.15).translate(.3, .48, .3), [.3, .22, .15]);
+  return { dog, stroller, bike, bags, cane };
+})();
+const extraMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
+const extras = {}; for (const [k, g] of Object.entries(EXTRA)) { const m = new THREE.InstancedMesh(g, extraMat, Math.max(1, Math.ceil(Q.peds / 4))); m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; if (k === 'dog') m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m); extras[k] = m; }
+const DOGS = [[.45, .3, .16], [.08, .07, .06], [.82, .62, .3], [.9, .88, .82], [.55, .4, .28]];
+const pedGrid = new Map();
 function updatePeds(dt) {
-  let n = 0;
+  let n = 0; const ne = {}; for (const k in extras) ne[k] = 0;
+  // people passing each other on the sidewalk step aside (to their right)
+  pedGrid.clear();
+  for (const w of life.walkers) { const q = walkPos(w); w._q = q; const k = Math.floor(q[0] / 2) * 100003 + Math.floor(q[1] / 2); let L = pedGrid.get(k); if (!L) pedGrid.set(k, L = []); L.push(w); }
+  for (const w of life.walkers) {
+    const [x, z, hx, hz] = w._q; let want = 0;
+    if (!(w.xs && w.xs[w.xi] && w.xs[w.xi].go && w.s >= w.xs[w.xi].s0)) for (let i = -1; i <= 1 && !want; i++) for (let j = -1; j <= 1 && !want; j++) {
+      const L = pedGrid.get((Math.floor(x / 2) + i) * 100003 + Math.floor(z / 2) + j); if (L) for (const o of L) { if (o === w) continue; const dx = o._q[0] - x, dz = o._q[1] - z, d = Math.hypot(dx, dz); if (d < 1.6 && dx * hx + dz * hz > -.2 && hx * o._q[2] + hz * o._q[3] < .3) { want = .42; break; } }
+    }
+    w.dodge = (w.dodge || 0) + (want - (w.dodge || 0)) * Math.min(1, dt * 3);
+  }
   for (const w of life.walkers) {
     if (n >= PED_MAX) break;
-    const [x, z, hx, hz] = walkPos(w), p = life.person(w.pid), id = Math.abs(w.pid);
-    const h = p && p.kid ? .72 + hsh(id, 1) * .12 : .92 + hsh(id, 1) * .14;
-    dummy.position.set(x, .16 + Math.abs(Math.sin(w.ph)) * .035, z); dummy.rotation.set(0, Math.atan2(-hz, hx), 0); dummy.scale.setScalar(h); dummy.updateMatrix();
+    const [x0, z0, hx, hz] = w._q, p = life.person(w.pid), id = Math.abs(w.pid), dg = w.dodge || 0, x = x0 - hz * dg, z = z0 + hx * dg;
+    const h = p && p.kid ? .72 + hsh(id, 1) * .12 : .92 + hsh(id, 1) * .14, yaw = Math.atan2(-hz, hx), bike = w.kind === 'bike';
+    dummy.position.set(x, .16 + (bike ? .32 : Math.abs(Math.sin(w.ph)) * (w.kind === 'jog' ? .08 : .035)), z); dummy.rotation.set(0, yaw, w.kind === 'jog' ? -.14 : w.kind === 'cane' ? -.08 : 0); dummy.scale.setScalar(h); dummy.updateMatrix();
+    if (w.kind && extras[w.kind] && ne[w.kind] < extras[w.kind].instanceMatrix.count) {
+      const m = extras[w.kind], k = ne[w.kind]++;
+      if (w.kind === 'dog') { const ds = .8 + hsh(id, 9) * .5; dummy.position.set(x + hx * .6 - hz * .55, .16 + Math.abs(Math.sin(w.ph * 1.6)) * .03, z + hz * .6 + hx * .55); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(ds); dummy.updateMatrix(); m.setMatrixAt(k, dummy.matrix); const c = DOGS[Math.floor(hsh(id, 10) * DOGS.length)]; m.setColorAt(k, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
+        dummy.position.set(x, .16 + Math.abs(Math.sin(w.ph)) * .035, z); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(h); dummy.updateMatrix(); }
+      else { const ms = new THREE.Matrix4().copy(dummy.matrix); if (bike) { dummy.position.y = .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
+    }
     pedMesh.setMatrixAt(n, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; pedMesh.setColorAt(n, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
-    pedLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); pedWalk.setX(n, dt > 0 ? Math.sin(w.ph) : pedWalk.getX(n)); n++;
+    pedLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); pedWalk.setX(n, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : pedWalk.getX(n)); n++;
   }
+  for (const [k, m] of Object.entries(extras)) { m.count = ne[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
   pedMesh.count = n; pedMesh.instanceMatrix.needsUpdate = true; if (pedMesh.instanceColor) pedMesh.instanceColor.needsUpdate = true; pedLook.needsUpdate = true; pedWalk.needsUpdate = true;
 }
 const CLOTH = [[.15, .17, .22], [.85, .85, .82], [.6, .12, .12], [.18, .3, .5], [.25, .25, .25], [.62, .5, .32], [.3, .42, .3], [.9, .65, .2], [.1, .1, .12], [.55, .3, .5], [.3, .55, .65], [.95, .95, .95]];
@@ -1383,7 +1465,7 @@ function frame(now) {
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
-  drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
@@ -1400,7 +1482,7 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },

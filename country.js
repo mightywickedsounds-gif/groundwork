@@ -342,7 +342,7 @@ export function buildCountry(net, city, Q, opt = {}) {
   inst(G, geo('yucca', () => yuccaGeo(4, false)), PL.yucca, sh); inst(G, geo('yuccaF', () => yuccaGeo(6, true)), PL.yuccaF, sh);
   inst(G, geo('agave', () => agaveGeo(2)), PL.agave, sh);
   // ---- barbed-wire ranch fences: cedar posts every 12 m with steel T-posts between, four strands of wire ----
-  const posts = [], tposts = [], wires = [], gates = [], guards = [], wings = [];
+  const posts = [], tposts = [], wires = [], gates = [], guards = [], wings = [], mailB = [];
   const guardAt = new Set();
   const cattleGuard = q => {   // q = a road sample [x, z, hw, edge, tx, tz]
     if (!q || !q[3] || q[3].lv || q[3].ring) return;
@@ -373,7 +373,9 @@ export function buildCountry(net, city, Q, opt = {}) {
       // now and then a tube steel gate into the pasture (the fence leaves a gap for it)
       if (side && run.length > 6 && gateS < 0 && hash(id, k, 77) < .012 && k + 2 < P.length) {
         const nx = P[k + 1][0] - x, nz = P[k + 1][1] - z, L = Math.hypot(nx, nz) || 1; run.push([x, z]); flush();
-        gates.push([x, hillH(x, z), z, Math.atan2(-nz / L, nx / L), 1, 1, 1]); gateS = k; k += 1; continue;
+        gates.push([x, hillH(x, z), z, Math.atan2(-nz / L, nx / L), 1, 1, 1]); gateS = k;
+        { const [rd, rq] = K.road(x, z); if (rq && rd < 16) { const dx = x - rq[0], dz = z - rq[1], dl = Math.hypot(dx, dz) || 1, o = rq[2] + 3.9; mailB.push([rq[0] + dx / dl * o, 0, rq[1] + dz / dl * o, Math.atan2(-dz, dx) + Math.PI, 1]); } }   // the ranch's mailbox out by the road
+        k += 1; continue;
       }
       run.push([x, z]);
     }
@@ -396,6 +398,7 @@ export function buildCountry(net, city, Q, opt = {}) {
   }
   inst(G, geo('post', cedarPost), posts, sh); inst(G, geo('tpost', tPost), tposts, false);
   inst(G, geo('gate', gateGeo), gates, sh);
+  inst(G, geo('ruralBox', () => merge([tint(new THREE.BoxGeometry(.1, 1.1, .1).translate(0, .55, 0), lin(.45, .4, .32)), tint(new THREE.BoxGeometry(.5, .2, .24).translate(.1, 1.18, 0), lin(.6, .61, .62)), tint(new THREE.CylinderGeometry(.12, .12, .5, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(.1, 1.28, 0), lin(.6, .61, .62))])), mailB, false);
   inst(G, geo('guard', guardGeo), guards, false); inst(G, geo('wing', guardWing), wings, sh);
   if (wires.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));

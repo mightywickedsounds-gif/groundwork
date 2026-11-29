@@ -182,7 +182,8 @@ export function createLife(net, city, seed = 1) {
   function walkRoute(A, B, o) {
     if (!A || !B) return null;
     const pts = A.path ? [...A.path] : [A.door, A.walk];
-    const run = (e, s0, s1, side) => { const st = s1 > s0 ? 2.5 : -2.5; for (let s = s0; st > 0 ? s < s1 : s > s1; s += st) pts.push(swPt(e, s, side, o)); pts.push(swPt(e, s1, side, o)); };
+    // (people keep to the right: on the outer half of the sidewalk going one way, the inner half coming back)
+    const run = (e, s0, s1, side) => { const st = s1 > s0 ? 2.5 : -2.5, oo = Math.max(1.75, Math.min(2.75, o + .32 * (st > 0 ? side : -side))); for (let s = s0; st > 0 ? s < s1 : s > s1; s += st) pts.push(swPt(e, s, side, oo)); pts.push(swPt(e, s1, side, oo)); };
     const quiet = e => e.kind !== 'avenue' && (e.nl || 1) < 2 && !e.tl;
     if (A.e === B.e) {
       // the other side of a busy road: over at the nearer junction's zebra (a quiet street: straight across)
@@ -307,7 +308,23 @@ export function createLife(net, city, seed = 1) {
     if (!pts || pts.length < 2) { arrive(p, to, why); return; }
     const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
     const w = { pid: p.id, pts, cum, s: 0, len: cum[cum.length - 1], v: (p.kid ? 1.25 : 1.05 + hash(p.id, 3, seed) * .5) * (p.age > 70 ? .75 : 1), to, why, ph: hash(p.id, 4, seed) * 6 };
+    // who's out walking: dog walkers, joggers and kids on bikes on an evening stroll, a parent with a stroller,
+    // shopping bags on the way home from the shops, and the old folk slower (and some with a cane)
+    const hk = hash(p.id, Math.floor(L.T / 480), seed + 23), from = L.bmap.get(p.at);
+    if (why === 'walk') {
+      if (p.kid) { if (hk < .6) w.kind = 'bike'; }
+      else if (p.age < 45 && hk < .3) w.kind = 'jog';
+      else if (p.age >= 24 && p.age < 42 && hk < .45) w.kind = 'stroller';
+      else if (hk < .8) w.kind = 'dog';
+    } else if (from && from.biz && ['grocery', 'market', 'hardware'].includes(from.biz.t) && !p.kid) w.kind = 'bags';
+    if (!w.kind && p.age > 70 && hash(p.id, 7, seed) < .5) w.kind = 'cane';
+    if (w.kind === 'jog') w.v *= 2.3; else if (w.kind === 'bike') w.v *= 2.7; else if (w.kind === 'stroller') w.v *= .9;
     w.xs = crossings(w); w.xi = 0;
+    // a crossing at a junction with lights: wait for the walk signal
+    for (const x of w.xs) {
+      const m = x.pts[x.pts.length >> 1], h = net.nearestEdge(m[0], m[1], 14); if (!h) continue;
+      for (const nid of [h.e.a, h.e.b]) { const n = net.nodes.get(nid); if (n && n.sig && Math.hypot(n.x - m[0], n.z - m[1]) < net.trimOf(n) + 6) x.sig = { nid, eid: h.e.id }; }
+    }
     p.state = 'walk'; p.walk = w; L.walkers.push(w);
   }
   // ---------- going places ----------
@@ -536,7 +553,11 @@ export function createLife(net, city, seed = 1) {
       if (x && w.s > x.s1) { w.xi++; w.held = 0; }
       else if (x && !x.go && w.s + w.v * dt >= x.s0 - .8) {   // at the curb: look both ways, wait for a gap (not for ever)
         w.held = (w.held || 0) + dt;
-        if (x.s0 < 1 || w.held > (x.s1 - x.s0 > 9 ? 30 : 15) || roadClear(x.pts)) x.go = true;   // (already out in the road: getting out of a car)
+        const sn = x.sig && net.nodes.get(x.sig.nid), sl = sn && sn.sig && sn.ins && sn.ins.find(l => l.edge.id === x.sig.eid);
+        if (sl) {   // lights here: press the button, cross on the walking figure (only if it has only just come on: not into the countdown)
+          if (sn.sig.call == null) { sn.sig.call = net.time; sn.sig.callPh = sl.sg; }
+          if (x.s0 < 1 || net.pedPhase(sn, sl.sg).st === 'walk' || w.held > 150) x.go = true;
+        } else if (x.s0 < 1 || w.held > (x.s1 - x.s0 > 9 ? 30 : 15) || roadClear(x.pts)) x.go = true;   // (already out in the road: getting out of a car)
         else { w.s = Math.max(w.s, x.s0 - .8); w.ph = Math.round(w.ph / Math.PI) * Math.PI; continue; }
       }
       if (!w.ghost && lotCarAhead(w, dt)) { w.ph = Math.round(w.ph / Math.PI) * Math.PI; continue; }   // a car moving in the lot: let it by

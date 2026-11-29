@@ -13,6 +13,7 @@ const ACC = 1.6, DEC = 2.6, S0 = 2.2, HEAD = 1.15;  // IDM car following
 const GIVE_UP = 120;                // seconds stuck before a driver gives up
 const STOP_V = 3;                   // speed at a stop sign's line (a careful rolling stop)
 export const MAX_LANES = 3;         // lanes each way
+export const PED_WALK = 7, PED_CLEAR = 10;   // seconds of WALK, then of flashing DON'T WALK (counting down) at a signal
 export const MAP_EDGE = 1600;       // no roads further out (the hills round the town)
 // what the Lanes tool steps through: [lanes each way, turn lanes]
 export const LANE_STEPS = [[1, 0], [1, 1], [2, 0], [2, 1], [3, 1]];
@@ -875,6 +876,12 @@ export class Net {
     const need = Math.min(car.len + 1.5, out.len * .6) + out.inc;
     return tail >= need;
   }
+  // the walk signal for people crossing the road whose approaches are signal group g: 'walk' | 'flash' (with seconds left) | 'dont'
+  pedPhase(n, g) {
+    const s = n.sig; if (!s || s.phase === g || s.st !== 'g') return { st: 'dont', left: 0 };
+    if (s.t < PED_WALK) return { st: 'walk', left: 0 };
+    return { st: 'flash', left: Math.max(0, Math.ceil((s.end ?? 32) - s.t)) };
+  }
   sigState(n, L) {          // 'g' | 'y' | 'r' for approach lane L
     const s = n.sig; if (!s) return 'g';
     if (L.sg !== s.phase) return 'r';
@@ -925,7 +932,10 @@ export class Net {
       if (s.st === 'g') {
         const waitingHere = n.ins.some(L => L.sg === s.phase && L.cars.some(c => L.len - c.s < 40));
         const waitingElse = n.ins.some(L => L.sg !== s.phase && L.cars.some(c => L.len - c.s < 30));
-        if (s.t > 32 || (s.t > 7 && !waitingHere && waitingElse)) { s.st = 'y'; s.t = 0; }
+        // (someone on foot pressed the button: the green lasts the walk and the flashing clearance, so they get across)
+        const pedHold = s.call != null && this.time - s.call < 40 && s.callPh !== s.phase ? PED_WALK + PED_CLEAR : 0;
+        s.end = !waitingHere && waitingElse ? Math.max(7, pedHold) : 32;
+        if (s.t > s.end) { s.st = 'y'; s.t = 0; s.call = null; }
       } else if (s.st === 'y' && s.t > 3) { s.st = 'a'; s.t = 0; }
       else if (s.st === 'a' && s.t > 1.5) { s.st = 'g'; s.t = 0; s.phase = (s.phase + 1) % s.groups; }
     }

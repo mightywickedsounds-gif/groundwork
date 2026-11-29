@@ -35,6 +35,7 @@ const PROPS = {
     tint(new THREE.CylinderGeometry(.025, .025, 2.3, 5).translate(0, 1.15, 0), [.85, .85, .85]), tint(new THREE.ConeGeometry(1.25, .45, 8, 1, true).translate(0, 2.3, 0), [.75, .2, .15])]),
   board: () => merge([tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(.22).translate(0, .45, .1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.6, .9, .03).rotateX(-.22).translate(0, .45, -.1), [.12, .12, .12]), tint(new THREE.BoxGeometry(.5, .6, .035).rotateX(.22).translate(0, .5, .115), [.15, .25, .18])]),
   rack: () => merge([0, 1, 2].map(k => tint(new THREE.TorusGeometry(.38, .03, 5, 10, Math.PI).translate(0, .45, (k - 1) * .5), [.35, .36, .38])).concat([0, 1, 2].flatMap(k => [-.38, .38].map(x => tint(new THREE.CylinderGeometry(.03, .03, .45, 5).translate(x, .22, (k - 1) * .5), [.35, .36, .38]))))),
+  bluebox: () => merge([tint(new THREE.BoxGeometry(.5, .95, .5).translate(0, .62, 0), [.08, .2, .52]), tint(new THREE.CylinderGeometry(.25, .25, .5, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).translate(0, 1.09, 0), [.08, .2, .52]), ...[[-.2, -.2], [.2, -.2], [-.2, .2], [.2, .2]].map(([a, b]) => tint(new THREE.BoxGeometry(.05, .16, .05).translate(a, .08, b), [.06, .06, .08])), tint(new THREE.BoxGeometry(.3, .04, .02).translate(0, .95, .26), [.15, .15, .15])]),
   meter: () => merge([tint(new THREE.CylinderGeometry(.04, .045, 1.15, 6).translate(0, .57, 0), [.35, .36, .38]), tint(new THREE.BoxGeometry(.22, .32, .18).translate(0, 1.3, 0), [.25, .27, .3]), tint(new THREE.SphereGeometry(.11, 8, 5, 0, 6.3, 0, 1.6).translate(0, 1.46, 0), [.5, .52, .55])]),
 };
 // grass blades and wildflowers: a clump of crossed cards with a painted texture
@@ -138,6 +139,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     if (core) for (const side of [1, -1]) {
       for (let s = 4; s < e.len - 4; s += 1.5) { if (nearNode(e, s, 5)) continue; const [x, z, , q] = spot(e, s, side, WALK_W + 1.25); if (blocked(x, z, -2.2)) continue; paving.push([x, z, Math.atan2(-q[3], q[2])]); }
       for (let s = 8 + hash(e.id, side, 41) * 4; s < e.len - 8; s += 6.5) { if (nearNode(e, s, 7)) continue; const [x, z, yaw] = spot(e, s, side, .45); if (!blocked(x, z, -1)) P.meter.push([x, z, yaw]); }
+      if (hash(e.id, side, 43) < .35 && e.len > 40) { const sb = e.len * (.3 + hash(e.id, side, 44) * .4); if (!nearNode(e, sb, 8)) { const [x, z, yaw] = spot(e, sb, side, 1.1); if (!blocked(x, z, -1)) P.bluebox.push([x, z, yaw]); } }   // a blue collection box
       for (let s = 14 + hash(e.id, side, 42) * 10; s < e.len - 10; s += 24) { if (nearNode(e, s, 8)) continue; const [x, z] = spot(e, s, side, WALK_W - .7); if (!blocked(x, z, -1)) P.pot.push([x, z, s]); }
     }
     // fire hydrants at the kerb
