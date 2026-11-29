@@ -1761,9 +1761,17 @@ function cabin(gs, pts, W, roofY) {
   const xs = pts.filter(p => p[1] >= roofY - .05).map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs);
   gs.push(slab([[x1 + .03, roofY - .04], [x1 - .02, roofY + .04], [x0 + .02, roofY + .04], [x0 - .03, roofY - .04]], W - .22, BODY, .06));
 }
+// wheels: each one carries its hub centre (aWh: x, y, z, 1 = rear / 2 = front, steers) so the shader can spin it as the
+// car rolls and turn the front ones with the steering. The hub's spokes alternate chrome and dark so the spin shows.
+const wh = (g, x, y, z, front) => { const n = g.attributes.position.count, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set([x, y, z, front ? 2 : 1], i * 4); g.setAttribute('aWh', new THREE.BufferAttribute(a, 4)); return g; };
 function wheels(geos, xs, w, r = .34) {
   const tire = new THREE.CylinderGeometry(r, r, .24, 14, 1, true).rotateX(Math.PI / 2), hub = new THREE.CircleGeometry(r * .62, 10);
-  for (const x of xs) for (const s of [-1, 1]) { geos.push(paint(tire.clone().translate(x, r, s * (w / 2 - .16)), DARK)); geos.push(paint(hub.clone().rotateY(s < 0 ? Math.PI : 0).translate(x, r, s * (w / 2 - .04)), CHROME)); }
+  xs.forEach((x, k) => { for (const s of [-1, 1]) {
+    geos.push(wh(paint(tire.clone().translate(x, r, s * (w / 2 - .16)), DARK), x, r, s * (w / 2 - .16), k === 0));
+    const hb = paint(hub.clone().rotateY(s < 0 ? Math.PI : 0).translate(x, r, s * (w / 2 - .04)), CHROME), c = hb.attributes.color;
+    for (let t = 0; t < c.count / 3; t++) if (t % 2) for (let v = 0; v < 3; v++) c.setXYZ(t * 3 + v, .12, .12, .13);
+    geos.push(wh(hb, x, r, s * (w / 2 - .04), k === 0));
+  } });
 }
 function lamps(geos, L, W, yh, yt, rear = -L / 2, front = L / 2) {
   for (const s of [-1, 1]) {
@@ -1775,7 +1783,7 @@ function lamps(geos, L, W, yh, yt, rear = -L / 2, front = L / 2) {
 }
 function mirrors(geos, x, y, W) { for (const s of [-1, 1]) part(geos, .12, .12, .2, x, y, s * (W / 2 + .07), BODY); }
 export function vehicleGeos() {
-  const make = fn => { const geos = []; fn(geos); const g = mergeGeometries(geos); g.computeBoundingSphere(); return g; };
+  const make = fn => { const geos = []; fn(geos); for (const g of geos) if (!g.attributes.aWh) g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4), 4)); const g = mergeGeometries(geos); g.computeBoundingSphere(); return g; };
   return {
     car: make(gs => {   // sedan
       const L = 4.6, W = 1.82, h = L / 2; WARP = carWarp(L, .95, 1.42);
@@ -1873,8 +1881,17 @@ export function vehicleMaterial(U, fine = true) {
   const m = fine ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .32, metalness: .35, clearcoat: .9, clearcoatRoughness: .12 }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .3, metalness: .4 });
   m.onBeforeCompile = sh => {
     sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vLight = aLight; vBrake = aBrake;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vLight = aLight; vBrake = aBrake;
+        #ifdef WHEELS
+        if (aWh.w > .5) {   // a wheel: spin it about its axle as the car rolls; the front ones also turn with the steering
+          vec3 p = transformed - aWh.xyz; float a = -aWheel.x, cs = cos(a), sn = sin(a);
+          p.xy = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+          if (aWh.w > 1.5) { float st = aWheel.y, c2 = cos(st), s2 = sin(st); p.xz = vec2(p.x * c2 + p.z * s2, -p.x * s2 + p.z * c2); }
+          transformed = aWh.xyz + p;
+        }
+        #endif`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float lk = floor(vLight + .5), fl = floor(vBrake + .5), lt = step(7.5, fl); fl -= 8. * lt;
@@ -1892,9 +1909,11 @@ export function vehicleMaterial(U, fine = true) {
 // one instanced mesh per vehicle look; aBrake is per instance (brake lights + 2 * blinker: 1 left, 2 right)
 export function makeFleet(geos, mat, max) {
   const out = {};
+  mat.defines = { ...(mat.defines || {}), WHEELS: '' }; mat.customProgramCacheKey = () => 'fleet-wheels';
   for (const k of Object.keys(geos)) {
     const geo = geos[k].clone(), brake = new THREE.InstancedBufferAttribute(new Float32Array(max), 1); brake.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aBrake', brake);
+    const whl = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2); whl.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aWheel', whl);
     const m = new THREE.InstancedMesh(geo, mat, max); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
     m.setColorAt(0, new THREE.Color(1, 1, 1));
     out[k] = m;

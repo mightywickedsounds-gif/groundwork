@@ -581,3 +581,13 @@ Soak test after batch 17: passed at desktop and phone size.
 
 Tests after batch 18: life passes.
 
+Soak test after batch 18: passed at desktop and phone size.
+
+**Batch 19 (items 66-69): cars that move like cars**
+- **66. Suspension.** Each car's body now dips at the nose when it brakes and squats when it pulls away, leans out of turns (more on tall SUVs, vans and buses), and settles with a little bounce. (Cars already tilted on ramps and with the bank on main roads.)
+- **67. Weight and slopes.** On the over- and underpass ramps, gravity now holds cars back going up and lets them run on a little going down; heavy trucks and buses slow the most climbing. (They were already slower to pull away.)
+- **68. Wheels turn.** The wheels spin as the car rolls (the hubs have spokes so you can see it) and the front wheels steer into the turns.
+- **69. Buses stop at the bus stops.** Each bus shelter now marks a stop in the lanes beside it: buses slow down, pull up there, wait about 9 seconds with their brake lights on, and go on (each bus calls at a stop once). Cars behind wait or go round.
+
+Tests after batch 19: life, law and bridge pass, and the one-day car and walker check runs as before.
+

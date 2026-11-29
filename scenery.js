@@ -107,7 +107,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
   const nearNode = (e, s, m) => { const A = net.nodes.get(e.a), Bn = net.nodes.get(e.b), ta = A && A.edges.size > 1 ? net.trimOf(A) : 0, tb = Bn && Bn.edges.size > 1 ? net.trimOf(Bn) : 0; return s < ta + m || s > e.len - tb - m; };
   const spot = (e, s, side, o) => { const q = along(e.pts, e.cum, s), w = halfW(e) + o; return [q[0] - q[3] * w * side, q[1] + q[2] * w * side, Math.atan2(-q[3] * side, q[2] * side), q]; };
   const P = {}; for (const k of Object.keys(PROPS)) P[k] = [];
-  const lifted = [], paving = [], blades = [], PKW = 1.45;
+  const lifted = [], paving = [], blades = [], busStops = [], PKW = 1.45;
   const wires = [];
   for (const e of net.edges.values()) {
     if (e.ring || e.lv || e.len < 20) continue;
@@ -152,7 +152,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     // speed limit signs on the main roads
     if (big) for (const side of [1, -1]) { const s = side > 0 ? Math.min(e.len - 8, 30) : Math.max(8, e.len - 30); if (nearNode(e, s, 4) || e.len < 60) continue; const [x, z, yaw] = spot(e, s, side, .45); P.speed.push([x, z, yaw + Math.PI / 2]); }
     // bus stops along main roads in town
-    if (big && e.len > 80 && hash(e.id, 77) < .45) { const s = e.len * (.3 + hash(e.id, 78) * .4), side = hash(e.id, 79) < .5 ? 1 : -1; const [x, z, yaw] = spot(e, s, side, WALK_W - .3); if (!blocked(x, z, -1.5)) P.shelter.push([x, z, yaw + Math.PI]); }
+    if (big && e.len > 80 && hash(e.id, 77) < .45) { const s = e.len * (.3 + hash(e.id, 78) * .4), side = hash(e.id, 79) < .5 ? 1 : -1; const [x, z, yaw] = spot(e, s, side, WALK_W - .3); if (!blocked(x, z, -1.5)) { P.shelter.push([x, z, yaw + Math.PI]); busStops.push({ eid: e.id, s, side }); } }
   }
   // street-name blades at the corners: one for each of the two streets that cross there, with its real name
   const nameMemo = new Map(), nameOf = e => {
@@ -311,7 +311,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const FL = [[.25, .4, .9], [1, .85, .2], [.95, .45, .1], [.95, .95, .9], [.7, .3, .7]];   // bluebonnets, coreopsis, firewheel, daisies, winecups
     mk(fm, MAT.flowerTex || (MAT.flowerTex = flowerTex()), (k, c) => { const f = FL[Math.floor(k * FL.length)]; return c.setRGB(f[0], f[1], f[2], THREE.SRGBColorSpace); });
   }
-  G.userData.trees = trees;
+  G.userData.trees = trees; G.userData.busStops = busStops;
   // where people can sit: benches (two places each) and the bus shelters
   G.userData.seats = [...P.bench.map(q => ({ x: q[0], z: q[1], yaw: q[2], k: 'bench' })), ...P.shelter.map(q => ({ x: q[0], z: q[1], yaw: q[2], k: 'shelter' }))];
   return G;

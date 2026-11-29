@@ -1019,6 +1019,19 @@ export class Net {
         if (q.id === car.id) continue;
         const g = q.s - q.len - car.s; if (g > .5 && g < 30 && g < gap) { gap = g; lv = 0; car.gw = 'let'; }
       }
+      // a bus calls at each bus stop on its way: it pulls up at the shelter, waits with its doors open, then goes on
+      if (car.type === 'bus' && this.busStops && !lane.conn) {
+        const st = this.busStops.get(lane.key);
+        if (st) for (const sb of st) {
+          if (car.served && car.served.has(lane.key + sb)) continue;
+          const d = sb - car.s;
+          if (d > -1.5 && d < 60) {
+            if (Math.abs(d) < 1.5 && car.v < .8) { car.dwell = (car.dwell ?? 9) - dt; car.brake = 1; if (car.dwell <= 0) { (car.served || (car.served = new Set())).add(lane.key + sb); car.dwell = undefined; } else { gap = Math.min(gap, .05); lv = 0; } }
+            else v0 = Math.min(v0, Math.sqrt(2 * 1.6 * Math.max(0, d)));
+            break;
+          }
+        }
+      }
       // someone on foot out in the road in front: stop for them (sirens too, just later)
       if (this.peds && this.peds.length) {
         const fx = car.x + car.hx * car.len / 2, fz = car.z + car.hz * car.len / 2, look = 6 + car.v * car.v / 3;
@@ -1073,6 +1086,8 @@ export class Net {
       const v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1) + v * dv / (2 * Math.sqrt(ACC * DEC)));
       const A = ACC * (car.acc || 1);   // trucks and buses pull away more slowly
       let a = A * (1 - Math.pow(v / Math.max(.5, v0), 4)) - A * (ss / Math.max(.1, gap)) ** 2;
+      // up a ramp: gravity holds the car back (a heavy truck or bus more: it has less power for its weight); down one it runs on a little
+      if (lane.edge && lane.edge.lv && !lane.conn) { const gr = (this.laneH(lane, car.s + 2) - this.laneH(lane, car.s - 2)) / 4; a -= gr * 9.8 * (gr > 0 ? (car.acc ? .55 / car.acc : .4) : .25); }
       a = Math.max(-9, Math.min(A, a));
       car.brake = a < -1 || (car.v < .3 && a < .2) ? 1 : 0;
       car.v = Math.max(0, v + a * dt);
