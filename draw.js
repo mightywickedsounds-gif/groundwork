@@ -1866,6 +1866,24 @@ export function vehicleGeos() {
       part(gs, .25, .4, W * .9, h + .05, .9, 0, Ch);
       lamps(gs, L, W, 1.1, 1.1); mirrors(gs, h - .5, 2.3, W); wheels(gs, [h - 1.6, -h + 2.6, -h + 1.4], W, .52);
     }),
+    semi: make(gs => {   // a semi tractor (its origin is the fifth wheel's kingpin; the cab ahead of it): a long hood, a sleeper, chrome stacks
+      const W = 2.5, Bd = BODY, Ch = [.72, .72, .74];
+      gs.push(slab([[.2, .7], [3.9, .7], [4.05, 1.0], [4.0, 1.9], [3.0, 2.05], [2.6, 3.05], [.9, 3.25], [.3, 3.25], [.2, 1.1]], W - .1, Bd, .1));
+      gs.push(glass([[2.95, 2.1], [2.6, 2.95], [1.9, 2.95], [1.9, 2.1]], W - .2, 2.94));
+      part(gs, 4.6, .35, 1.1, 1.7, .55, 0, DARK);                                              // chassis rails
+      part(gs, 1.4, .12, 2.2, -.1, 1.15, 0, [.2, .2, .22]);                                   // the fifth wheel plate
+      for (const sd of [-1, 1]) { part(gs, .14, 1.9, .14, .85, 2.9, sd * 1.05, Ch); part(gs, 1.1, .5, .55, 2.6, .9, sd * 1.08, Ch); }   // exhaust stacks, fuel tanks
+      part(gs, .25, .5, W * .9, 4.05, .85, 0, Ch);                                             // grille and bumper
+      lamps(gs, 8.1, W, 1.0, 1.0, -.2, 4.05); mirrors(gs, 2.9, 2.3, W); wheels(gs, [3.4, -.1, -1.5], W, .52);
+    }),
+    trailer: make(gs => {   // a 53 ft box trailer (origin at its kingpin, the trailer behind it along -x)
+      const L = 14.6, W = 2.55;
+      part(gs, L, 2.75, W, -L / 2 + .9, 2.65, 0, [.94, .94, .93]);
+      part(gs, L, .2, W * .9, -L / 2 + .9, 1.2, 0, DARK);
+      for (const sd of [-1, 1]) part(gs, L - 1, .08, .02, -L / 2 + .9, 1.45, sd * (W / 2 + .01), [.85, .2, .1]);   // reflective tape
+      part(gs, .12, .9, .12, -1.5, .7, 1, [.4, .4, .42]); part(gs, .12, .9, .12, -1.5, .7, -1, [.4, .4, .42]);   // landing gear
+      lamps(gs, 2 * (L - .9), W, 1.0, 1.2, -L + .9, 99); wheels(gs, [-L + 2.6, -L + 3.9], W, .5);
+    }),
     bus: make(gs => {   // yellow school bus with a hood
       const L = 12, W = 2.5, h = L / 2;
       gs.push(slab([[-h, .55], [h - .05, .55], [h, .8], [h - .05, 1.35], [h - 1.3, 1.45], [h - 1.45, 2.95], [-h, 2.95], [-h, .6]], W, BODY, .1));

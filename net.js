@@ -150,6 +150,7 @@ export const TYPES = [            // vehicle kinds: length, width, top speed fac
   { k: 'truck', len: 8.5, w: 2.4, share: .03, slow: .85, acc: .7 },
   { k: 'bus', len: 12, w: 2.5, share: .02, slow: .8, acc: .65 },
 ];
+export const SEMI = { k: 'semi', len: 16.5, w: 2.55, share: 0, slow: .82, acc: .5 };   // a tractor and a 53 ft trailer (through traffic only)
 export const SVC_TYPES = { police: { k: 'police', len: 4.9, w: 1.9 }, ems: { k: 'ems', len: 6.4, w: 2.2, acc: .85 }, fire: { k: 'fire', len: 10, w: 2.5, acc: .7 } };
 
 export class Net {
@@ -854,6 +855,7 @@ export class Net {
     if (this.built !== this.ver) this.rebuild();
     let acc = 0, ty = TYPES[0]; for (const t of TYPES) { acc += t.share; if (kindRoll < acc) { ty = t; break; } }
     if (force) ty = SVC_TYPES[force];
+    else if (ty.k === 'truck' && from.exit && to.exit && colorRoll < .7) ty = SEMI;   // through traffic on the highway: most of the trucks are semis
     const A = (from.lot ? this.lotSpots(from, false) : this.spotOn(from.e, from.x, from.z)).filter(a => !a.lane.cars.some(o => Math.abs(o.s - a.s) < ty.len + 6)), B = to.lot ? this.lotSpots(to, true) : this.spotOn(to.e, to.x, to.z);
     if (!A.length) return 'busy';
     if (!B.length) return 'stranded';
@@ -1087,7 +1089,8 @@ export class Net {
         if (car.holdT > 2) { car.granted.busy = Math.max(0, car.granted.busy - 1); car.granted = null; car.holdT = 0; car.arrT = this.time - 5; }
       } else car.holdT = 0;
       // IDM
-      const v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1) + v * dv / (2 * Math.sqrt(ACC * DEC)));
+      if (this.wet > .3) v0 *= 1 - .15 * this.wet;   // a wet road: a little slower, and a longer gap to the car ahead
+      const v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1) * (1 + .35 * (this.wet || 0)) + v * dv / (2 * Math.sqrt(ACC * DEC)));
       const A = ACC * (car.acc || 1);   // trucks and buses pull away more slowly
       let a = A * (1 - Math.pow(v / Math.max(.5, v0), 4)) - A * (ss / Math.max(.1, gap)) ** 2;
       // up a ramp: gravity holds the car back (a heavy truck or bus more: it has less power for its weight); down one it runs on a little

@@ -421,7 +421,7 @@ export function createLife(net, city, seed = 1) {
       if (g.car !== car) return; g.car = null;
       const to = g.dest; if (!to || to.exit || car.gave) { L.guests.delete(g.id); return; }   // out of town
       const dB = D(to); if (!dB) { L.guests.delete(g.id); return; }
-      g.at = to.id; if (parkAndWalk(g, car, to, 'shop')) return; startWalk(g, carWalk(car, dB), to.id, 'shop'); return;
+      g.at = to.id; if (parkAndWalk(g, car, to, 'shop')) return; doorAt(car); startWalk(g, carWalk(car, dB), to.id, 'shop'); return;
     }
     const p = car.pid && L.people.get(car.pid); if (!p || p.car !== car) return;
     const to = p.dest, B = L.bmap.get(to); p.car = null;
@@ -429,8 +429,11 @@ export function createLife(net, city, seed = 1) {
     if (car.gave) { L.day.late++; arrive(p, to, p.why); return; }
     const dB = D(B); if (!dB) { arrive(p, to, p.why); return; }
     if (parkAndWalk(p, car, B, p.why)) return;   // (a business's or an apartment block's lot, or the driveway at home)
-    startWalk(p, carWalk(car, dB), to, p.why);
+    doorAt(car); startWalk(p, carWalk(car, dB), to, p.why);
   };
+  // a car door swings open where someone gets out at the kerb (or in): the game draws it for a few seconds
+  L.doors = [];
+  function doorAt(car) { if (!car || car.type === 'bus' || car.cyclist) return; L.doors.push({ x: car.x, z: car.z, hx: car.hx, hz: car.hz, len: car.len, w: car.w, y: car.y || 0, t: L.T, side: outSide(car) }); if (L.doors.length > 40) L.doors.shift(); }
 
   // ---------- visitors: through traffic on the edge roads, and out-of-towners stopping at the shops ----------
   L.guests = new Map(); let guestN = 0, guestAcc = 0;

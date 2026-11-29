@@ -1242,7 +1242,7 @@ function hud() {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
-  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; net.schoolOn = schools.length ? schoolTime() : false;
+  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; net.wet = WX.wet; net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)   // (new roads weather a little each day: redraw them)
   city.release(dt, Q.maxCars);
@@ -1307,6 +1307,32 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
 let drawDt = .016, drawLast = 0, wheelA = null, closeV = null;
+// ---- car doors: the driver's door swings open where someone gets out at the kerb, then shuts behind them ----
+const doorM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.05, .75, .06).translate(.52, .72, 0), new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: .35, metalness: .5 }), 40); doorM.count = 0; doorM.frustumCulled = false; scene.add(doorM);
+function drawDoors() {
+  let n = 0; const T = S.time;
+  for (const d of life.doors || []) {
+    const age = (T - d.t) / DAY * 24 * 60; if (age < 0 || age > 2.4) continue;   // (game minutes: open for about two)
+    const open = age < .4 ? age / .4 : age > 2 ? (2.4 - age) / .4 : 1, sd = (d.side[0] - d.x) * -d.hz + (d.side[1] - d.z) * d.hx > 0 ? 1 : -1;
+    const hx = d.x + d.hx * d.len * .14 - d.hz * sd * (d.w / 2), hz = d.z + d.hz * d.len * .14 + d.hx * sd * (d.w / 2), yaw = Math.atan2(-d.hz, d.hx) + Math.PI - sd * open * 1.05;
+    dummy.position.set(hx, d.y, hz); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); doorM.setMatrixAt(n++, dummy.matrix); if (n >= 40) break;
+  }
+  doorM.count = n; doorM.instanceMatrix.needsUpdate = true;
+}
+// ---- driving in the rain: slower, longer gaps, headlights on; spray kicked up behind cars on a wet road ----
+const SP_N = 1200, spPos = new Float32Array(SP_N * 3), spVel = new Float32Array(SP_N * 3), spLife = new Float32Array(SP_N);
+const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
+const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: .5, map: dotTex, color: 0xc9d2d8, transparent: true, opacity: .32, depthWrite: false })); spray.frustumCulled = false; scene.add(spray);
+let spI = 0;
+function tickSpray(dt) {
+  spray.visible = WX.wet > .3 && cam.dist < 300;
+  if (!spray.visible || dt <= 0) return;
+  for (const c of net.cars) { if (c.hide || c.v < 7 || Math.abs(c.x - cam.x) > cam.dist || Math.abs(c.z - cam.z) > cam.dist || Math.random() > WX.wet * .8) continue;
+    for (const sd of [-1, 1]) { const i = spI++ % SP_N, rx = c.x - c.hx * c.len * .45 - c.hz * sd * c.w * .4, rz = c.z - c.hz * c.len * .45 + c.hx * sd * c.w * .4;
+      spPos.set([rx, .25, rz], i * 3); spVel.set([-c.hx * c.v * .25 + (Math.random() - .5), .8 + Math.random(), -c.hz * c.v * .25 + (Math.random() - .5)], i * 3); spLife[i] = .8; } }
+  for (let i = 0; i < SP_N; i++) { if (spLife[i] <= 0) { spPos[i * 3 + 1] = -50; continue; } spLife[i] -= dt; spVel[i * 3 + 1] -= 3 * dt; for (let k = 0; k < 3; k++) spPos[i * 3 + k] += spVel[i * 3 + k] * dt; }
+  spGeo.attributes.position.needsUpdate = true;
+}
 // ---- skid marks: dark tyre marks laid down when a car brakes hard (or swerves), fading over a few game hours ----
 const SKID_N = 1500, skidMat = new THREE.MeshBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const skidM = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, .22).rotateX(-Math.PI / 2), skidMat, SKID_N); skidM.count = 0; skidM.frustumCulled = false; scene.add(skidM);
@@ -1340,7 +1366,7 @@ function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
   const cnt = {}; for (const k of kinds) cnt[k] = 0; nFl = 0; const ft = performance.now() / 1000;
-  const lit = beamMat.opacity > .02; let nb = 0;
+  const lit = beamMat.opacity > .02 || WX.rain > .3; let nb = 0;   // (headlights on in the rain too)
   flashes.length = 0; let nBlob = 0;
   for (const c of net.cars) {
     if (c.hide) continue;   // (still in its parking stall: the parked copy is drawn below)
@@ -1363,6 +1389,17 @@ function drawCars() {
     if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
     skids(c);
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, cy + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
+    if (c.type === 'semi') {   // a semi: the tractor follows the road at the front, the trailer pivots on the fifth wheel and trails behind
+      const g = net.posAt(c, c.s - c.len * .02), fx = g[0] - g[3] * (c.lat || 0), fz = g[1] + g[2] * (c.lat || 0), th = Math.atan2(-g[3], g[2]);
+      const kx = fx - g[2] * 4.3, kz = fz - g[3] * 4.3;
+      if (c._tr === undefined || Math.hypot(c._tr[0] - kx, c._tr[1] - kz) > 30) c._tr = [kx - g[2] * 12, kz - g[3] * 12];
+      let tx = kx - c._tr[0], tz = kz - c._tr[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; c._tr = [kx - tx * 12, kz - tz * 12];
+      dummy.position.set(kx, cy, kz); dummy.rotation.set(0, th, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+      const tm = fleet.trailer, ti = cnt.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set(0, Math.atan2(-tz, tx), 0); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
+      m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0);
+      if (lit) { const f = 4.5 + 6.5; dummy.position.set(kx + g[2] * f, cy + .1, kz + g[3] * f); dummy.rotation.set(0, th, 0); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
+      continue;
+    }
     m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, c.type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : c.type === 'police' || c.type === 'ems' || c.type === 'fire' ? col.setRGB(1, 1, 1) : c.type === 'truck' ? carColor((c.color * 3) % 1, col) : carColor(c.color, col));
     m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (c.siren || c.lights ? 8 : 0);
     if (c.brake || c.sig) carFlares(c.x, cy, c.z, c.hx, c.hz, c.len, c.w, c.brake && c.v > .05 || c.brake && !c.hold, c.sig, ft);
@@ -1517,7 +1554,7 @@ function lighting(hour, t = performance.now() / 1000) {
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
-  beamMat.opacity = night * .5;
+  beamMat.opacity = Math.max(night * .5, WX.rain * .22);
   for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);
   if (M.car) M.car.envMapIntensity = 1.2 - dark * .5;
   return night;
@@ -1939,7 +1976,7 @@ function frame(now) {
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
-  updateOccupancy(); drawCars(); drawDebris(); jointThumps();
+  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); jointThumps();
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);

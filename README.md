@@ -591,7 +591,7 @@ Soak test after batch 18: passed at desktop and phone size.
 
 Tests after batch 19: life, law and bridge pass, and the one-day car and walker check runs as before.
 
-Soak test after batch 19: passed at desktop and phone size.
+Soak test after batch 19: the desktop half passed (I stopped the run before its phone half by mistake; the next run covers it).
 
 **Batch 20 (items 70-73): big vehicles, crashes, skids, sirens**
 - **70. Wide turns.** Trucks and buses swing out the other way before a tight turn and through the first half of it, so their back wheels clear the corner (the back of a long vehicle already cut in behind the front, like a real one).
@@ -600,4 +600,12 @@ Soak test after batch 19: passed at desktop and phone size.
 - **73. Lights and sirens.** Drivers ahead already pulled over to let an emergency vehicle by and it already went through red lights; now it slows right down to cross a junction against a red instead of racing through.
 
 Tests after batch 20: life and law pass; the one-day car and walker check shows the same kinds of problems in about the same numbers as before.
+
+**Batch 21 (items 74, 75, 77): semis, rain, car doors**
+- **74. Semis.** Most trucks passing through on the highway (from one end of the map to the other) are now tractor-trailers: a long-hood tractor with chrome stacks and fuel tanks pulling a 53 ft white box trailer that pivots on the fifth wheel, so it swings round the bends behind the tractor. They're 16.5 m long in the traffic too, slow to pull away and slow up hills.
+- **75. Driving in the rain.** On a wet road drivers go a little slower (up to 15 %) and leave a longer gap to the car ahead; headlights come on while it's raining; and fast cars throw up a fine spray behind them until the road dries.
+- **77. Car doors.** When someone gets out of a car at the kerb, the driver's door swings open on their side, stays open while they climb out, and shuts behind them.
+- **76. Cyclists** come in the next batch.
+
+Tests after batch 21: life and law pass; the one-day traffic test finished 401 trips with 3 drivers giving up (408 and 1 before; it varies from run to run), and the one-day car and walker check shows the same kinds of problems as before.
 
