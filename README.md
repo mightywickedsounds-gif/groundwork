@@ -58,6 +58,9 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `game.js`: the game (title screen, camera, tools, cards, coins, the scanner, day and night, the gridlock meter, saving, sound)
 - `life.js`: the people (names, homes, jobs, bosses, daily routines, walks, visitors) and the money (businesses, levels, goals)
 - `police.js`: police, fire and ambulances; crashes, traffic stops, robberies, carjackings, chases, road rage
+- `country.js`: the land round the town (pasture, limestone rocks and ledges, cactus, ranch fences and cattle guards, and more as the realism list goes on)
+- `sound.js`: every sound, made in code (engines, ambience, downtown, street sounds, weather, sirens), in three channels with their own volumes
+- `rail.js`: the railroad (track, grade crossings with lights and gates, freight trains)
 - `scenery.js`: shop signs with names, street trees, power poles and wires, hydrants, street signs, benches, bus stops, grass and wildflowers
 - `net.js`: the road network and the traffic (lanes, junction rules, lights, roundabouts, route finding, car following)
 - `city.js`: the city (districts, buildings, trips; it lays the roads from the street plan)
@@ -429,3 +432,250 @@ The owner asked to fix everything still known from round 24, then merge. Three t
 
 **Still known:** about a quarter of houses have a driveway too short for a car, so those families still park at the kerb. The growth test's town jams more at its peak than at the end of round 24. Everything was checked in a test browser, not on a real phone.
 
+### Round 26: the realism list (100 items)
+
+The owner sent a list of 100 things to make the town and the land round it look and feel real, to be done a few at a time, in order. Each batch below says what changed. Item numbers are the owner's.
+
+**Batch 1 (items 1-4): the countryside**
+- **1. Pasture instead of flat green.** Land you haven't bought (and everything out to the hills) now looks like Hill Country pasture: bunchgrass and straw, drifting slowly from greener swales to dry rises across the map, with small bare caliche spots and limestone showing through the thin soil. Your own land keeps the old grass. The look comes from the town's own number, so nothing new is saved and old towns look the same each time.
+- **2. Rocks.** Loose limestone boulders and low stepped ledges lie about the open land, more on the dry rises, and more again up the hills where the slope is steep. They keep off roads, buildings and lots.
+- **3. Prickly pear, yucca and agave** grow in the dry open ground outside town (some prickly pear carry purple fruit, some yuccas a tall white flower stalk).
+- **4. Ranch fences.** Barbed wire (four strands) on cedar posts with steel T-posts between, about 14 m out from the middle of the country roads, plus pasture fences along the old survey lines. Where a fence line crosses a two-lane road there's a cattle guard (steel bars over a pit, with concrete wings), and now and then a tube steel gate into the pasture. The wires only show when you're zoomed in.
+
+**Batch 2 (items 5-8): life on the land**
+- **5. Cattle and horses.** Up to nine small herds graze in the pastures outside your land: black, red (white-faced), tan and cream cattle, and a few horses (bay, chestnut, black, grey). They wander a few metres at a time, put their heads down to graze, and stand about with heads up. They stay inside their own patch of pasture, off roads, and stop when the game is paused.
+- **6. Mesquite and scrub.** About a quarter of the oaks in the wild woods are now mesquites (crooked dark stems, an open, feathery yellow-green crown), and lone mesquites and low scrub brush dot the open pasture, more of them on the dry ground.
+- **7. Wildflowers in spring.** The game now has a calendar: each game day moves the date on a week, and a new town starts at the end of March. From mid March to late May, drifts of bluebonnets, Indian paintbrush and yellow coreopsis bloom on the open land, with clumps of them along the country road shoulders. The rest of the year they're gone.
+- **8. Dry creek beds.** Three creeks wind across the land from the hills: pale limestone gravel with a darker channel down the middle, muddy edges fading into the grass, loose stones in the bed, and a line of trees along each bank. Where a road crosses one there's a concrete low-water crossing with white depth gauges. On land you've bought, the creek isn't drawn.
+
+Tests after batches 1-2: life passes, and the soak test (the game playing itself at desktop and phone size, 30 actions each) passes with no page errors and no GPU objects piling up. The browser check (play.cjs) has one failure that was already there before this round: "traffic runs" sees no finished trips in the first 2 minutes of a new town (since round 25, trips end only once the car has stopped). (Batches 1 and 2 went into one commit: the first soak run was cut short.)
+
+**Batch 3 (items 9-12): ponds, empty lots and mowing**
+- **9. Stock ponds.** Up to six ponds in the pastures: brown-green water that reflects the sky, in an uneven hollow with wet mud at the edge and dry, trampled mud round it. Beside each one stands an old steel farm windmill with its wheel turning (slowly, even when the game is paused) and a round galvanized stock tank.
+- **10. Vacant lots look vacant.** Gaps in town where nothing has been built yet (about 20 m by 26 m of street frontage) now show a mown band round the edge, tall straw-coloured weeds in the middle, tyre tracks in from the street on about half of them, and a red and white "For Sale" sign on about a third. When a building goes up there, the lot is gone.
+- **11. Mowing.** Park lawns have mowing stripes. Along the country roads a mown strip runs beside the gravel shoulder (a light pass and a dark pass of the mower, ragged at the outer edge), and beyond it the pasture is left rough, with tall tufts of bunchgrass.
+- **12. Worn footpaths.** Where an empty lot sits on a corner or backs onto another street, a dirt path is worn across it the way people would cut through. (It's drawn only: people on foot still keep to the sidewalks and crosswalks.)
+
+**Batch 4 (items 13-14): the power line and the hills**
+- **13. A high-voltage line** crosses the countryside on one side of town (which side comes from the town's number): wooden H-frame poles about 17 m tall every 140 m, with a crossarm, X bracing and insulators, three sagging conductors and two thinner shield wires on top. It skips a pole rather than stand in a road or on bought land, and the wires show from mid zoom in.
+- **14. Real hills.** The hills round the town are now covered in cedar (thick on the steep slopes and in patches, with a few oaks), pale stepped limestone ledges show where the slope steepens, and loose rock and ledges lie about. The highway and the ranch road no longer stop dead in a field at the edge of the map: they carry on over the hills to the horizon (two lanes, yellow centre line, gravel shoulders), and where a hill is in the way the road runs through a cut with bare limestone faces either side. (The carry-on road is scenery: cars still come and go at the old ends.)
+
+**Batch 5 (items 15-18): sidewalks**
+- **15. Sidewalks look used.** Each concrete panel already had its own shade; now some carry a stain, some a crack across or a short crack in from one edge, and beside about half the street trees a slab is lifted and tilted by the roots.
+- **16. Driveway aprons and curb cuts** were already in the game (round 18 for the parking lots, round 25 for the houses): a concrete apron across the sidewalk with flared sides and a cut curb sloping into the gutter. Left as it was.
+- **17. Curb ramps.** At every crosswalk corner the sidewalk now slopes down to the street in a proper ramp (about 1.8 m wide, with flared sides) and the curb drops with it; the yellow warning pad lies on the slope at the bottom. Before, the pad sat on a flat sidewalk behind a full-height curb.
+- **18. Downtown sidewalks.** In the town centre (once the town is big enough to have one) the sidewalk is paved on up to the shopfronts, the street trees stand in iron grates, there are parking meters along the curb, pots of flowers, cafe tables with red umbrellas outside the diners and cafes, sandwich boards and bike racks outside shops.
+
+**Batch 6 (items 19-22): mailboxes and people on foot**
+- **19. Mailboxes.** Apartments already had a bank of cluster boxes and houses a brick mailbox by the street. Now about half the houses have a black mailbox on a cedar post instead (red flag up), each ranch gate in the country has a grey mailbox on a post out by the road, and downtown streets have a blue collection box here and there.
+- **20. Walking like people.** People keep to the right on the sidewalk (the outer half one way, the inner half coming back), and step aside to their right when they meet someone. At a junction with traffic lights they press the button, wait at the curb, and only start across on the walking figure (never into the countdown); a crossing without lights works as before (look both ways, wait for a gap). Someone waiting gets the lights to hold the green long enough to cross (7 s walk plus 10 s clearance).
+- **21. Walk / don't walk signals** stand at both ends of every crosswalk at a junction with lights: a white walking figure, then a flashing orange hand with the seconds counting down, then a steady hand. They show the real signal timing.
+- **22. More kinds of people:** on an evening stroll some walk a dog (five coat colours, trotting beside them), jog (faster, leaning forward), push a stroller, and kids ride bikes; people walking home from the grocery, market or hardware store carry shopping bags; and some of the over-70s walk with a cane (they were already slower).
+
+Tests after batch 6: life, law, lanes and sim pass (sim with lights on every junction: about the same trips as before), and the step-by-step car and walker check (cars.mjs, one day) shows the same kinds and roughly the same numbers of problems as before this batch (it isn't the same each run). The soak test passed after batch 5.
+
+**Batch 7 (items 23-25): shade, leaves and people taking it easy**
+- **23. Contact shadows.** A soft shadow now runs along the gutter where it meets the curb, all round the town. Buildings already had a soft dark patch on the ground round their base and darker lower walls (round 13); left as they were.
+- **24. Fallen leaves and litter.** Leaves and grit collect in the gutters along the curb, a few all year and a lot more in November (the calendar from batch 2). Under the oaks in town there's a carpet of fallen leaves that thickens in the autumn (not on the low quality setting). On the main roads and downtown, bits of litter (paper, a red cup, a can) lie in the gutter.
+- **25. People sitting and chatting.** In the daytime people sit on the benches in front of the shops and wait at the bus shelters, and small groups of two or three stand chatting outside shops that are open, one of them talking with their hands. They come and go every few minutes, fewer early and late, nobody overnight, and only when you're zoomed in close enough to see them. (They're scenery: they aren't townspeople from the people list.)
+- **26. School crossings** need schools, which the town doesn't have yet: they come with item 51 (civic buildings), and the school zone crossing and crossing guard will be done then.
+
+Soak test after batch 7: passed at desktop and phone size (no page errors, nothing broken, GPU objects flat).
+
+**Batch 8 (items 27-30): roads that wear**
+- **27. Asphalt ages.** Each road now remembers the game day it was laid (saved with the town; roads in older saves count as old). A new road starts near black and greys over about 12 game days, and when you widen a road the new outer lanes are dark against the grey middle until they weather too. The roads a new town starts with are already old.
+- **28. Tyre wear and oil.** Darker tracks run down the wheel paths of every lane, a blotchy oil line down the middle of each lane, and darker oily patches where cars wait at junctions. They build up as the road ages.
+- **29. Worn paint.** Road paint is bright and whole on a new road; on an old one it's dimmer and chipped, and the crosswalk bars are worn through where the tyres run over them.
+- **30. Raised reflectors** sit on the lane lines of the main roads and country highways (yellow on the centre line, white between lanes): little bumps by day, bright points at night.
+
+Tests after batch 8: bridge, build (0 roads crossing without a junction) and lanes pass.
+
+**Batch 9 (items 31-34): street details and smarter lights**
+- **31. Road repairs.** On top of the crack sealant and square repair patches from before, some stretches now have a trench cut across the road (darker filled strip with sealed edges) or a long one down beside the curb, and old roads get the odd pothole (dark hole, lighter broken edge). All placed by position, nothing random.
+- **32. Crowned and banked roads.** The road surface is shaded as if it falls away from the middle to drain, and on the main roads and highways it banks into the bends. Cars on those roads tilt with the bank as they go round.
+- **33. Traffic lights.** Turn lanes get a protected left arrow (only the left turners go, for up to 9 s) before the straight-ahead green whenever someone is waiting to turn; yellow lasts 4 s on main roads and 3 s on streets; the 1.5 s all-red gap was already there; and the first car at the line takes a moment (0.6 to 1.5 s) to get going when the light turns green.
+- **34. Street names on the blades.** The green blades at each corner now show the names of the two streets that cross there (from the street plan; roads you build get a name from a list of local-sounding ones, the same all along a road). They're larger than before so they can be read when zoomed in.
+
+Tests after batch 9: life, law and lanes pass; the one-day traffic test runs about the same with lights on every junction as without (403 against 420 trips, 2 against 3 drivers giving up).
+
+Soak test after batch 9: passed at desktop and phone size.
+
+**Batch 10 (items 35-37): road works, road lettering, speed humps**
+- **35. Work zones.** For four game hours after you build or widen a road, there's a work zone on it: orange cones along the curb, striped barrels at each end, orange ROAD WORK AHEAD signs on the way in, and two workers in hi-vis on the sidewalk. Then the crew packs up. (Looks only: traffic still uses every lane. Closing a lane for real would leave drivers stuck behind it, because they only change lanes to follow their route.)
+- **36. More road markings.** "ONLY" is painted behind each turn-only arrow; some of the longer neighbourhood streets are bike routes with shared-lane markings (a cyclist and two chevrons) in each lane, since the streets aren't wide enough for a separate bike lane. "SCHOOL" is ready for item 51, when schools arrive.
+- **37. Speed humps** on about a third of the quiet house streets (one to three down the street): a raised hump of asphalt across the road with white bars on the crown. Drivers slow to about 13 km/h (8 mph) for them and the cars rock over them.
+
+Tests after batch 10: life and lanes pass; the one-day car and walker check shows the same kinds of problems and numbers as before.
+
+**Batch 11 (items 38-40): bridges, country highways, rain puddles**
+- **38. Expansion joints.** Where an overpass deck meets its abutments there's now a dark steel joint across the road, and when a car near the camera goes over one you hear a low double thump (heavier for trucks and buses).
+- **39. Country highways.** Rumble strips on the shoulder just outside the edge line, white delineator posts every 60 m with a reflector that glows amber at night, small green mile markers, and galvanized guardrail round the outside of the tighter bends and on both sides of each low-water crossing.
+- **40. Rain and puddles.** The weather now has rainy days (about one in five, a few hours of rain at a time; the sky clouds over heavily). The roads stay wet for about five hours after it stops: puddles lie in the low spots by the gutters, glossy enough to reflect the sky, with a warm glint of the lights at night. (The rain itself, wet roads and the rest of the weather come with items 83-84.)
+
+Tests after batch 11: bridge passes.
+
+**Batch 12 (items 41-44): buildings that look lived in**
+- **41. Weathering.** Rain streaks run down the walls from under the windows and from the parapets, dirt is splashed up along the base of every wall, and stucco walls facing south and west are a little bleached by the sun.
+- **42. On the roofs.** The air-conditioning units on flat roofs now have ductwork running back across the roof, with vent stacks and exhaust fans and often a satellite dish; about three houses in ten have a dish at the back of the roof. (Gravel on flat roofs was already there.)
+- **43. Storefronts.** Shop windows are lit at night only while the shop is open (by each business's own hours; a closed shop keeps a dim light on now and then), and each shop has an OPEN sign in the window that glows red while it's open and goes dark when it shuts.
+- **44. Rooms behind the windows.** On the high and medium quality settings every window now has a room behind it with depth (walls, floor, ceiling, furniture, a picture on the wall; shelves of goods behind shop glass), and many have blinds part way down or curtains. The low setting keeps the old flat windows. Lights go on and off with the people: a home's windows are lit by how many of the family are in and awake (everyone has their own bedtime and waking time), shops by their opening hours, offices in working hours. (Item 65, house lights by who is home and awake, is mostly covered by this.)
+
+Tests after batch 12: life passes.
+
+Soak test after batch 11: passed at desktop and phone size.
+
+**Batch 13 (items 45-48): downtown, big stores, the gas station, parking lots**
+- **45. Old downtown fronts.** In the town centre the buildings are now old brick or limestone, with tall narrow upstairs windows under stone lintels, shops and awnings downstairs (as before), and a false front: the street wall carried up above the roof and stepped up in the middle, with a coping along the top, a different height on each building.
+- **46. Big stores** have a concrete loading dock out back with three dock doors, one or two semi trailers backed up to them (usually with the cab still hooked up), and a pair of green dumpsters, wherever there's room behind. Their lots (and the grocery, market and hardware store lots) have cart corrals and a few shopping carts left out in the stalls.
+- **47. The gas station** has a tall price sign by the road (lit at night), its canopy lights up and throws a pool of light on the forecourt at night, and there's an ice chest by the door and an air pump at the edge of the lot.
+- **48. Parking lots.** Oil stains, tall light poles and concrete curb stops were already there; the stall paint is now scuffed and worn, and the carts above.
+
+Tests after batch 13: life passes.
+
+Soak test after batch 13: passed at desktop and phone size.
+
+**Batch 14 (items 49, 50, 52, 53): flats, building sites, pole signs, security lights**
+- **49. Garden apartments** now have balconies on every other flat upstairs (front and back), with a railing and a chair, a pot plant or a bike on some; an open steel stair at one end with landings at each floor; carports over the first row of their parking lot; and, where there's room behind, a pool with a concrete deck and a black iron fence round it.
+- **50. Buildings go up in stages.** A new building no longer appears all at once: first a graded dirt pad with a concrete slab and a portable toilet, then a timber frame that climbs floor by floor (with roof rafters on houses and a stack of lumber), and after about two and a half game hours the finished building. People can still move in and businesses still open straight away (only the look is staged). Towns loaded from a save start finished.
+- **52. Pole signs.** Where two or more shops stand together along a main road outside downtown, a tall pole sign by the road lists them (up to four panels with their names, facing the traffic both ways), lit at night.
+- **53. Security lights** high on the side and back walls of shops, offices, big stores and flats, glowing at night.
+- **51. Civic buildings** (and item 26, school crossings) come in the next batch.
+
+Tests after batch 14: life passes.
+
+Soak test after batch 14: passed at desktop and phone size.
+
+**Batch 15 (items 51 and 26): civic buildings and school zones**
+- **51. Civic buildings.** Four new things to build (Build tool): a Post Office, a Library, a Church and an Elementary School. Like the police and fire stations, the town pays a small upkeep for them and nobody shops there, but they bring jobs (postmaster, librarians, pastor, teachers, a crossing guard...). The church has a pitched roof, ordinary windows and a white steeple with a cross; the school, library and post office fly a flag out front; the school has a playground behind (swings, a slide, a climbing frame on mulch), a yellow school bus out front and a marquee sign by the road.
+- **Kids go to school.** On school days (five days in seven) children who live within walking distance walk to the nearest school between about 7:10 and 8:10 and walk home at a quarter past three. On Sunday mornings about a third of the grown-ups without work that day drive to the nearest church.
+- **26. School zones.** The roads round a school become a school zone: SCHOOL painted in each lane coming in, a yellow school sign with a 20 mph plate at each end with two amber lights that flash for half an hour round the morning bell and the afternoon one, when drivers slow to 20 mph. A crossing guard in hi-vis with a red stop paddle stands at the crosswalk nearest the school while the lights flash.
+
+Tests after batch 15: life and law pass; a separate check put a school and a church in the starting town and saw all 11 of its children at school at once in the morning.
+
+Soak test after batch 15: the desktop half passed; the phone half was cut short by mistake (the next run, after batch 16, covers both).
+
+**Batch 16 (items 54-57): houses that differ, porches, yards**
+- **54. More kinds of house.** About a quarter of houses are now two storeys, and about four in ten have a gable roof (the end walls carried up to the ridge) instead of a hip roof, some of those in grey metal. Picked by each house's own number, so saved towns don't change underneath you.
+- **55. Front porches** on about half the houses: a concrete slab with a step, a shed roof on white posts, and a chair or a porch swing; every front door has a porch light that comes on at dusk while the family is home and awake (left on all night at about one house in six).
+- **56. Front yards.** Most lawns are watered and green, about a quarter are going brown in the heat, and a few have been dug up for a xeriscape yard (mulch and gravel with spiky plants).
+- **57. Back yards** now have things in them: a grill and a patio table with an umbrella on the patio, a shed in a back corner, and here and there a trampoline, a swing set, raised vegetable beds or a clothesline with washing on it (pools were already there).
+
+Tests after batch 16: life passes.
+
+Soak test after batch 16: passed at desktop and phone size.
+
+**Batch 17 (items 58-61): garages, bins and holidays**
+- **58. More than cars at home.** Family cars already live on the driveways (round 25). Now, where the side yard is wide enough, a few houses keep a bass boat on its trailer, a camper, or an old project car under a blue tarp beside the garage.
+- **59. Garage doors open.** A house's garage door rolls up while one of the family's cars turns into the driveway or backs out, and comes down again after; some stand open through the daytime. There's a dark garage behind the door.
+- **60. Trash day.** Each street has its own collection day: the evening before, every house on it puts a green trash bin and a blue recycling bin out at the end of the driveway, and they're taken back in on the evening of the day.
+- **61. Holidays** follow the calendar (a game day is a week): in December about half the houses have strings of Christmas lights along the eaves (coloured, or all warm white), glowing at night; from mid October to Halloween there are pumpkins on the porches (lit from inside after dark); in the first days of July some houses fly a flag.
+- **Fixed on the way:** a drawing value left over from the new garage doors could stretch parked cars into giant shapes; car drawing now always starts from a clean scale.
+
+Tests after batch 17: life passes.
+
+Soak test after batch 17: passed at desktop and phone size.
+
+**Batch 18 (items 62-65): the finishing touches on houses**
+- **62. Small things.** Every house has an air-conditioning unit on one side, white downspouts at the corners and a green hose reel by the front; about one in five has a basketball hoop at the end of the driveway, and now and then a kid's bike lies on the lawn.
+- **63. Dogs.** About a third of the houses with a fenced back yard have a dog (five coat colours, different sizes). It pads about the yard, lies down for a while, and when someone walks past close by it runs to that side of the fence and barks (you hear it when zoomed in, with the sound on). Wooden privacy fences were already round the back yards.
+- **64. Sprinklers.** On watering days (each house waters about one day in three) the lawn sprinkler comes on in the early morning (5:30 to 7:30, not when the ground is already wet from rain): a fan of water swinging to and fro over the front lawn.
+- **65. House lights** already go on and off with the family (batch 12) and porch lights come on at dusk (batch 16); now some living rooms have the TV on at night, a cool flickering blue glow in the window.
+
+Tests after batch 18: life passes.
+
+Soak test after batch 18: passed at desktop and phone size.
+
+**Batch 19 (items 66-69): cars that move like cars**
+- **66. Suspension.** Each car's body now dips at the nose when it brakes and squats when it pulls away, leans out of turns (more on tall SUVs, vans and buses), and settles with a little bounce. (Cars already tilted on ramps and with the bank on main roads.)
+- **67. Weight and slopes.** On the over- and underpass ramps, gravity now holds cars back going up and lets them run on a little going down; heavy trucks and buses slow the most climbing. (They were already slower to pull away.)
+- **68. Wheels turn.** The wheels spin as the car rolls (the hubs have spokes so you can see it) and the front wheels steer into the turns.
+- **69. Buses stop at the bus stops.** Each bus shelter now marks a stop in the lanes beside it: buses slow down, pull up there, wait about 9 seconds with their brake lights on, and go on (each bus calls at a stop once). Cars behind wait or go round.
+
+Tests after batch 19: life, law and bridge pass, and the one-day car and walker check runs as before.
+
+Soak test after batch 19: the desktop half passed (I stopped the run before its phone half by mistake; the next run covers it).
+
+**Batch 20 (items 70-73): big vehicles, crashes, skids, sirens**
+- **70. Wide turns.** Trucks and buses swing out the other way before a tight turn and through the first half of it, so their back wheels clear the corner (the back of a long vehicle already cut in behind the front, like a real one).
+- **71. Crashes** leave broken glass and bits of trim scattered on the road and the skid marks where the drivers tried to stop; it's all swept up when the crash is cleared. (Crashed cars already sat skewed with their hazards on and smoke coming off them.)
+- **72. Skid marks.** A car that brakes hard or swerves lays dark tyre marks on the road under its back wheels; up to 1,500 marks stay down (the oldest go first).
+- **73. Lights and sirens.** Drivers ahead already pulled over to let an emergency vehicle by and it already went through red lights; now it slows right down to cross a junction against a red instead of racing through.
+
+Tests after batch 20: life and law pass; the one-day car and walker check shows the same kinds of problems in about the same numbers as before.
+
+**Batch 21 (items 74, 75, 77): semis, rain, car doors**
+- **74. Semis.** Most trucks passing through on the highway (from one end of the map to the other) are now tractor-trailers: a long-hood tractor with chrome stacks and fuel tanks pulling a 53 ft white box trailer that pivots on the fifth wheel, so it swings round the bends behind the tractor. They're 16.5 m long in the traffic too, slow to pull away and slow up hills.
+- **75. Driving in the rain.** On a wet road drivers go a little slower (up to 15 %) and leave a longer gap to the car ahead; headlights come on while it's raining; and fast cars throw up a fine spray behind them until the road dries.
+- **77. Car doors.** When someone gets out of a car at the kerb, the driver's door swings open on their side, stays open while they climb out, and shuts behind them.
+- **76. Cyclists** come in the next batch.
+
+Tests after batch 21: life and law pass; the one-day traffic test finished 401 trips with 3 drivers giving up (408 and 1 before; it varies from run to run), and the one-day car and walker check shows the same kinds of problems as before.
+
+**Batch 22 (items 76, 78, 79): cyclists, stop signs, car lights**
+- **76. Cyclists.** About one grown-up in ten (16 to 65) rides a bike for trips under 1.8 km instead of driving, unless the roads are wet. A rider in a red helmet keeps to the curb side of the lane at cycling speed; on wider roads traffic passes them, on narrow streets and through junctions cars wait behind. They leave the family car at home on the driveway and get off at the door.
+- **78. Stop signs mean stop.** Drivers now come to a full stop at the line for about a second before going on (they used to just slow right down). About one driver in eight (and the reckless ones) rolls through slowly instead.
+- **79. Car lights.** Headlights come on one car at a time as it gets dark (each driver switches on at their own point), and in the rain; parked cars' lights are off. Cars backing out of parking stalls and driveways show white reversing lights. (Brake lights, blinkers and hazards were already there.)
+
+Tests after batch 22: life, law, lanes and bridge pass; the one-day traffic test finished 389-410 trips with 1-6 drivers giving up over three runs (before: about 400 and 1-3); the one-day car and walker check shows the same kinds of problems as before, plus at most one or two cars briefly overlapping a cyclist.
+
+Soak test after batch 22: passed at desktop and phone size (this covers batches 20-22).
+
+**Batch 23 (items 80-83): the picture, mist and rain**
+- **80. Ambient occlusion** (high quality setting): the town is now drawn into an off-screen picture first, and a pass works out from its depth where light is boxed in (corners, the feet of walls, under eaves and cars, between trees) and shades it softly, before the picture goes to the screen. Medium and low draw straight to the screen as before (phones keep their speed).
+- **81. Cascaded shadows** (high setting): four shadow maps instead of one: a fine one near the camera and coarser ones further out, so shadows stay sharp up close and still reach the distance. Medium and low keep the single sun shadow.
+- **82. Morning mist.** On still mornings (and after rain) a low patchy mist lies over the land from dawn and burns off by mid morning; the haze closes in while it lasts.
+- **83. Rain.** The rainy days from batch 11 now look rainy: streaks of rain falling round the camera, slanting in the wind; the sky goes grey and the light flat (the sun dims to a quarter, shadows fade); roads, lots and sidewalks go darker and glossy while wet, drying out over a few hours after the rain stops.
+
+Tests after batch 23: life passes; checked in the test browser on the high, medium and low settings.
+
+Soak test after batch 23: passed at desktop and phone size.
+
+**Batch 24 (items 84-87): weather, seasons, light, paint**
+- **84. More weather.** Wind now changes from day to day, calm to blustery, gusting through the day and strongest in a storm: the trees sway with it and the rain slants. About half the rainy days are thunderstorms, with lightning lighting up the sky now and then and a jagged bolt coming down somewhere out over the land (the thunder comes with the sounds, item 97).
+- **85. Seasons.** The grass browns off in the late summer heat and goes dormant (tan) through the winter, green again in spring; mesquites lose their leaves in winter (bare twigs) and turn yellow in the autumn, some of the scrub turns red, and in early spring some live oaks look yellowish as they drop last year's leaves. The trees change at the start of each month.
+- **86. Light pools.** On the high setting the six street lights nearest the camera are real lights, so cars and people passing under them are lit; on every setting shop windows throw a pool of warm light onto the walk while the shop is open, and porch lights a small one by the front door.
+- **87. Car paint.** Cars already had a clear coat and reflections; now road dirt and dust are splashed up their lower bodies and sills.
+
+Tests after batch 24: life passes; checked in the test browser on high and low.
+
+Browser check (play.cjs) after batch 23, on the high setting with the new picture pipeline: all passed, no page errors (the "traffic runs" check that failed at the start of this round passed this time).
+
+**Batch 25 (items 88-90): grading, glow, distance**
+- **88. Colour grading** (high setting): a gentle warm-highlights / cool-shadows split, a touch more colour, warmer light at golden hour and bluer at night, and a soft darkening into the corners of the screen.
+- **89. Bloom** (high setting): lamps, headlights, lit windows, signs and the gas station canopy glow softly into the dark round them (stronger at night).
+- **90. Level of detail.** Zoomed far out, the town's trees switch to simpler crowns, and the small things (hydrants, benches, litter, meters, rocks, cactus, fence posts) are left out, since they'd be a pixel or two. The woods round town, the far hills and the distant roads were already drawn simpler.
+
+Tests after batch 25: life passes; checked in the test browser at night, at golden hour and zoomed far out.
+
+Soak test after batch 25: passed at desktop and phone size.
+
+**Batch 26 (items 91-92): birds and a lake**
+- **91. Birds.** By day, turkey vultures circle slowly high over the countryside on the thermals, wings held in a shallow V; a flock of about forty grackles wheels round town from tree to tree, and at dusk comes down to a power line and sits along it in a row until morning. They stay in when it's pouring.
+- **92. A lake** out in one corner of the countryside (which corner, its size and shape come from the town's number), past the land you can buy and clear of the highway and the ranch road: open water that reflects the sky, with ripples that move faster and grow when it's windy, a pale limestone and gravel shore, tall bald cypresses along the edge, and a wooden dock with a small fishing boat. Fences, power poles, trees, rocks and the rest keep out of the water.
+
+Tests after batch 26: life passes; checked in the test browser.
+
+**Batch 27 (items 93-96): sounds of the town**
+All the sound now lives in its own file (`sound.js`) and goes through three channels (traffic, ambience, effects) so they can be mixed (item 100). Sounds are placed: fainter the further off and the higher the camera, and panned left or right by where they are on screen.
+- **93. Engines.** The six cars nearest the camera each get their own engine note that climbs through the gears as they speed up, gets louder and brighter pulling away and drops back when they ease off; trucks, buses and semis are lower and rougher. Tyre noise rises with the traffic and turns to a hiss on a wet road.
+- **94. Ambience.** Wind that gusts and gets louder in a gale and the higher you go; cicadas swelling and pulsing on hot summer afternoons; crickets trilling on warm nights; a dawn chorus of birds (quieter through the day); frogs by the lake on warm nights and in the rain. Quieter downtown, where there's less green.
+- **95. Downtown** (once the town has a centre, and near shops anywhere): the murmur of people about with snatches of talk, and on Friday and Saturday nights a country band playing in a bar.
+- **96. Street sounds.** Walk signals tick while it's safe to cross, car doors shut when people get out at the curb, garage doors hum and rattle up and down, and buses' air brakes hiss when they pull up at a stop.
+- (The horns, sirens, barks, bridge thumps and the game's own chimes were moved over unchanged.)
+
+Tests after batch 27: life passes; in the test browser the audio runs with no errors, and measured levels behave as intended (quiet ambience in town by day, crickets and frogs louder in the country at night, mostly wind when zoomed far out, traffic fading with height). I can't listen in the test browser, so how it actually sounds is unchecked.
+
+**Batch 28 (items 97-98): weather and sirens**
+- **97. Weather sounds.** Rain hisses on everything and roars in a downpour; close in among the houses you hear it pattering on the roofs and cars. Thunder follows each lightning flash, later the further away it struck (sound travels about a kilometre in three seconds): a sharp crack and a long rolling rumble for a close one, a low grumble for a distant one. Wind (from batch 27) gusts with the weather.
+- **98. Sirens with Doppler.** Every police car, ambulance and fire truck running with lights and siren now has its own siren that follows it: a police wail with bursts of yelp, an ambulance's hi-lo, a fire truck's slow wail. The pitch bends up as it comes towards you and drops as it passes, and it pans across the speakers as it goes by. Up to the three nearest are heard at once.
+
+Tests after batch 28: law passes; in the test browser a unit's siren starts and stops with it and thunder rolls and fades as intended (levels measured, not listened to).
+
+**Batch 29 (items 99-100): the railroad, and the mix**
+- **99. A railroad.** A freight line now runs east-west across the countryside about 1.2 km out from the middle of town (on the side away from the lake; its path comes from the town's number), on a ballast bed with ties and rails, out through the hills both ways. Every few game minutes a freight train passes at about 45 mph: two or three locomotives and 18 to 40 cars (box cars, grain hoppers, tank cars, double-stacked containers). Where the line crosses a road there's a crossing: a concrete panel, crossbuck signals with flashing red lights and gates. About 25 seconds before the train arrives the lights flash and the bells ring, the gates come down, and traffic waits; a car already on the tracks drives off. You hear the train's rumble and the clatter of its wheels over the rail joints, and its horn for each crossing (long, long, short, long).
+- **100. The mix.** Low over the streets you mostly hear the traffic; as you zoom out it falls away and the wind and the land take over. In Settings there are now three volume sliders (Traffic, Town and country, Effects) under the Sound on/off button, saved on the device.
+- **Fixed on the way:** the one-off siren sound had a comment covering half its line, which crashed the game when a police call came in (found by the soak test); a scan found no other line like it.
+
+Tests after batch 29: life and law pass; the one-day traffic test ran as before; in the test browser a train comes, the crossing closes, cars wait behind the gates and none stops on the tracks, and the volume sliders change the channel volumes. Sound levels were measured, not listened to; very short sounds (the bells, barks) can't be measured reliably in the test browser because its audio runs behind, so for those I checked that they fire at the right volume instead.
+
+Soak test after batch 29 (the end of round 26): passed at desktop and phone size, with no page errors, nothing broken and no GPU objects piling up.

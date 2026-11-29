@@ -43,8 +43,18 @@ export const BIZ = {
     titles: ['Fire Chief', 'Captain', 'Lieutenant', 'Firefighter', 'Firefighter', 'Engineer', 'Paramedic'], names: ['Flowtown Fire Station'] },
   hospital: { name: 'Hospital', kind: 'office', svc: 1, fw: 40, fd: 30, h: 11, jobs: [10, 16, 24, 32, 44], rate: 0, spend: 30, hours: [0, 24], cost: 4500, up: 2500, upkeep: 160, pop: 120,
     titles: ['Chief of Medicine', 'Head Nurse', 'Doctor', 'Nurse', 'Nurse', 'EMT', 'Paramedic', 'Orderly', 'Receptionist'], names: ['Hill Country Medical Center'] },
+  // civic buildings: the town pays their upkeep; nobody shops there
+  post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 30, pop: 40,
+    titles: ['Postmaster', 'Supervisor', 'Clerk', 'Mail Carrier', 'Mail Carrier', 'Mail Carrier'], names: ['Flowtown Post Office'] },
+  library: { name: 'Library', kind: 'office', svc: 1, fw: 24, fd: 20, h: 6, jobs: [3, 4, 6, 8, 10], rate: 0, spend: 0, hours: [9, 20], cost: 1600, up: 1000, upkeep: 35, pop: 50,
+    titles: ['Head Librarian', 'Librarian', 'Library Assistant', 'Library Assistant'], names: ['Flowtown Public Library', 'Pecan Grove Library'] },
+  church: { name: 'Church', kind: 'shop', svc: 1, fw: 18, fd: 30, h: 7, jobs: [2, 3, 4, 5, 6], rate: 0, spend: 0, hours: [8, 21], cost: 1500, up: 800, upkeep: 10, pop: 35,
+    titles: ['Pastor', 'Associate Pastor', 'Music Director', 'Secretary', 'Custodian'], names: ['First Baptist Church', 'Hill Country Methodist Church', "St. Mary's Church", 'Grace Lutheran Church', 'Cedar Creek Church of Christ'] },
+  school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 120, pop: 45,
+    titles: ['Principal', 'Assistant Principal', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Counselor', 'Nurse', 'Custodian', 'Cafeteria Cook', 'Bus Driver', 'Crossing Guard'], names: ['Bluebonnet Elementary', 'Pecan Creek Elementary', 'Live Oak Elementary', 'Cedar Hills Elementary'] },
 };
-export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'police', 'fire', 'hospital'];
+export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital'];
+export const schoolDay = d => ((d % 7) + 7) % 7 < 5;   // (day 0 is a Monday)
 export const MAX_LVL = 5;
 export const lvlMul = l => Math.pow(1.65, l - 1);
 export const upCost = (t, l) => Math.round(BIZ[t].up * Math.pow(2.05, l - 1) / 10) * 10;
@@ -182,7 +192,8 @@ export function createLife(net, city, seed = 1) {
   function walkRoute(A, B, o) {
     if (!A || !B) return null;
     const pts = A.path ? [...A.path] : [A.door, A.walk];
-    const run = (e, s0, s1, side) => { const st = s1 > s0 ? 2.5 : -2.5; for (let s = s0; st > 0 ? s < s1 : s > s1; s += st) pts.push(swPt(e, s, side, o)); pts.push(swPt(e, s1, side, o)); };
+    // (people keep to the right: on the outer half of the sidewalk going one way, the inner half coming back)
+    const run = (e, s0, s1, side) => { const st = s1 > s0 ? 2.5 : -2.5, oo = Math.max(1.75, Math.min(2.75, o + .32 * (st > 0 ? side : -side))); for (let s = s0; st > 0 ? s < s1 : s > s1; s += st) pts.push(swPt(e, s, side, oo)); pts.push(swPt(e, s1, side, oo)); };
     const quiet = e => e.kind !== 'avenue' && (e.nl || 1) < 2 && !e.tl;
     if (A.e === B.e) {
       // the other side of a busy road: over at the nearer junction's zebra (a quiet street: straight across)
@@ -307,7 +318,23 @@ export function createLife(net, city, seed = 1) {
     if (!pts || pts.length < 2) { arrive(p, to, why); return; }
     const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
     const w = { pid: p.id, pts, cum, s: 0, len: cum[cum.length - 1], v: (p.kid ? 1.25 : 1.05 + hash(p.id, 3, seed) * .5) * (p.age > 70 ? .75 : 1), to, why, ph: hash(p.id, 4, seed) * 6 };
+    // who's out walking: dog walkers, joggers and kids on bikes on an evening stroll, a parent with a stroller,
+    // shopping bags on the way home from the shops, and the old folk slower (and some with a cane)
+    const hk = hash(p.id, Math.floor(L.T / 480), seed + 23), from = L.bmap.get(p.at);
+    if (why === 'walk') {
+      if (p.kid) { if (hk < .6) w.kind = 'bike'; }
+      else if (p.age < 45 && hk < .3) w.kind = 'jog';
+      else if (p.age >= 24 && p.age < 42 && hk < .45) w.kind = 'stroller';
+      else if (hk < .8) w.kind = 'dog';
+    } else if (from && from.biz && ['grocery', 'market', 'hardware'].includes(from.biz.t) && !p.kid) w.kind = 'bags';
+    if (!w.kind && p.age > 70 && hash(p.id, 7, seed) < .5) w.kind = 'cane';
+    if (w.kind === 'jog') w.v *= 2.3; else if (w.kind === 'bike') w.v *= 2.7; else if (w.kind === 'stroller') w.v *= .9;
     w.xs = crossings(w); w.xi = 0;
+    // a crossing at a junction with lights: wait for the walk signal
+    for (const x of w.xs) {
+      const m = x.pts[x.pts.length >> 1], h = net.nearestEdge(m[0], m[1], 14); if (!h) continue;
+      for (const nid of [h.e.a, h.e.b]) { const n = net.nodes.get(nid); if (n && n.sig && Math.hypot(n.x - m[0], n.z - m[1]) < net.trimOf(n) + 6) x.sig = { nid, eid: h.e.id }; }
+    }
     p.state = 'walk'; p.walk = w; L.walkers.push(w);
   }
   // ---------- going places ----------
@@ -323,6 +350,14 @@ export function createLife(net, city, seed = 1) {
       const pts = walkRoute(dA, dB, 1.75 + hash(p.id, 5, seed) * .95);   // (on the concrete: house streets have a grass strip by the curb)
       if (pts) { startWalk(p, pts, to, why); return; }
       if (p.kid) return;
+    }
+    // a few people ride a bike instead (not far, not in the rain, not the very young or old)
+    if (!p.kid && !p.guest && p.age >= 16 && p.age < 66 && d < 1800 && hash(p.id, 41, seed) < .1 && !(net.wet > .2)) {
+      p.state = 'wait'; p.why = why; p.dest = to;
+      city.queue.push({ from: A, to: B, t: 0, pid: p.id, kindRoll: -1, colorRoll: p.carC, toAt: null, fromAt: null,
+        ok: car => { car.pid = p.id; p.car = car; p.state = 'drive'; L.day.trips++; drives(p, car); },
+        fail: () => { p.state = 'in'; arrive(p, to, why); } });
+      return;
     }
     // drive: queue a trip; the driver walks out to the car
     p.state = 'wait'; p.why = why; p.dest = to;
@@ -359,6 +394,8 @@ export function createLife(net, city, seed = 1) {
       const B = BIZ[b.biz.t]; if (B.spend && hrIn(L.hour(), B.hours[0], B.hours[1])) { const c = B.spend * lvlMul(b.biz.lvl) * (.7 + hash(p.id, L.dayNum(), seed) * .6); addCash(b, c); }
       p.until = now() + (why === 'lunch' ? 30 : 25 + hash(p.id, 9, seed) * 40) * DAY / 24 / 60 * 1.6;
     }
+    if (why === 'school') p.until = now() + Math.max(.5, 15.2 - L.hour()) / 24 * DAY;   // home time at a quarter past three
+    if (why === 'church') p.until = now() + Math.max(.5, 11.8 - L.hour()) / 24 * DAY;
     if (why === 'work' && p.workDay !== L.dayNum()) { const sh = L.shift(p); if (sh) { const h = L.hour(), late = ((h - sh[0]) % 24 + 24) % 24; if (late > .25 && late < 8) { p.late = late; L.day.late++; } else p.late = 0; } }
   }
   function addCash(b, c) {
@@ -392,16 +429,20 @@ export function createLife(net, city, seed = 1) {
       if (g.car !== car) return; g.car = null;
       const to = g.dest; if (!to || to.exit || car.gave) { L.guests.delete(g.id); return; }   // out of town
       const dB = D(to); if (!dB) { L.guests.delete(g.id); return; }
-      g.at = to.id; if (parkAndWalk(g, car, to, 'shop')) return; startWalk(g, carWalk(car, dB), to.id, 'shop'); return;
+      g.at = to.id; if (parkAndWalk(g, car, to, 'shop')) return; doorAt(car); startWalk(g, carWalk(car, dB), to.id, 'shop'); return;
     }
     const p = car.pid && L.people.get(car.pid); if (!p || p.car !== car) return;
     const to = p.dest, B = L.bmap.get(to); p.car = null;
     if (!B) { p.state = 'in'; p.at = p.home; return; }
     if (car.gave) { L.day.late++; arrive(p, to, p.why); return; }
     const dB = D(B); if (!dB) { arrive(p, to, p.why); return; }
+    if (car.cyclist) { arrive(p, to, p.why); return; }   // (a bike: off at the door)
     if (parkAndWalk(p, car, B, p.why)) return;   // (a business's or an apartment block's lot, or the driveway at home)
-    startWalk(p, carWalk(car, dB), to, p.why);
+    doorAt(car); startWalk(p, carWalk(car, dB), to, p.why);
   };
+  // a car door swings open where someone gets out at the kerb (or in): the game draws it for a few seconds
+  L.doors = [];
+  function doorAt(car) { if (!car || car.type === 'bus' || car.cyclist) return; L.doors.push({ x: car.x, z: car.z, hx: car.hx, hz: car.hz, len: car.len, w: car.w, y: car.y || 0, t: L.T, side: outSide(car) }); if (L.doors.length > 40) L.doors.shift(); }
 
   // ---------- visitors: through traffic on the edge roads, and out-of-towners stopping at the shops ----------
   L.guests = new Map(); let guestN = 0, guestAcc = 0;
@@ -484,12 +525,19 @@ export function createLife(net, city, seed = 1) {
       } else if (t > p.until) { go(p, p.back && (p.back !== p.work || onShift) ? p.back : p.home, p.back === p.work && onShift ? 'work' : 'home'); p.back = 0; return; }
       return;
     }
-    // no job (children, retired, looking for work): errands in the day, a walk in the evening
+    // no job (children, retired, looking for work): school on weekdays, church on Sunday morning, errands in the day, a walk in the evening
+    if (atHome && p.kid && p.age >= 5 && schoolDay(day) && h > 7.1 && h < 8.1 && p.schoolDay !== day) {
+      p.schoolDay = day; const sc = nearestCivic(p, 'school'); if (sc) { go(p, sc.id, 'school'); return; }
+    }
+    if (atHome && !p.kid && day % 7 === 6 && h > 9.6 && h < 10.4 && p.churchDay !== day) {
+      p.churchDay = day; if (hash(p.id, day, seed + 31) < .35) { const ch = nearestCivic(p, 'church'); if (ch) { p.back = p.home; go(p, ch.id, 'church'); return; } }
+    }
     if (atHome) {
       if (h > 8.5 && h < 19.5 && !p.kid && hash(p.id, Math.floor(t / 6), seed + 17) < .012) { const s = errandSpot(p, h); if (s) { p.back = p.home; go(p, s.id, 'shop'); return; } }
       if (h > 16 && h < 20.5 && hash(p.id, Math.floor(t / 6), seed + 19) < (p.kid ? .01 : .006)) stroll(p);
     } else if (t > p.until) go(p, p.home, 'home');
   }
+  function nearestCivic(p, t) { const hm = L.bmap.get(p.home); if (!hm) return null; let best = null, bd = 2500; for (const b of city.buildings) if (b.biz && b.biz.t === t) { const d = Math.hypot(b.x - hm.x, b.z - hm.z); if (d < bd) { bd = d; best = b; } } return best; }
   // an evening walk round the block
   function stroll(p) {
     const A = D(L.bmap.get(p.home)); if (!A) return;
@@ -536,7 +584,11 @@ export function createLife(net, city, seed = 1) {
       if (x && w.s > x.s1) { w.xi++; w.held = 0; }
       else if (x && !x.go && w.s + w.v * dt >= x.s0 - .8) {   // at the curb: look both ways, wait for a gap (not for ever)
         w.held = (w.held || 0) + dt;
-        if (x.s0 < 1 || w.held > (x.s1 - x.s0 > 9 ? 30 : 15) || roadClear(x.pts)) x.go = true;   // (already out in the road: getting out of a car)
+        const sn = x.sig && net.nodes.get(x.sig.nid), sl = sn && sn.sig && sn.ins && sn.ins.find(l => l.edge.id === x.sig.eid);
+        if (sl) {   // lights here: press the button, cross on the walking figure (only if it has only just come on: not into the countdown)
+          if (sn.sig.call == null) { sn.sig.call = net.time; sn.sig.callPh = sl.sg; }
+          if (x.s0 < 1 || net.pedPhase(sn, sl.sg).st === 'walk' || w.held > 150) x.go = true;
+        } else if (x.s0 < 1 || w.held > (x.s1 - x.s0 > 9 ? 30 : 15) || roadClear(x.pts)) x.go = true;   // (already out in the road: getting out of a car)
         else { w.s = Math.max(w.s, x.s0 - .8); w.ph = Math.round(w.ph / Math.PI) * Math.PI; continue; }
       }
       if (!w.ghost && lotCarAhead(w, dt)) { w.ph = Math.round(w.ph / Math.PI) * Math.PI; continue; }   // a car moving in the lot: let it by
@@ -648,7 +700,7 @@ export function createLife(net, city, seed = 1) {
   // open a business (or a service) at a spot on a street
   L.place = function (t, e, sAt, sg) {
     const B = BIZ[t]; const b = city.build(e, sAt, sg, B.kind, B.fw, B.fd, B.h, { biz: L.newBiz(t) });
-    if (b) { L.sync(); b.biz.name = bizName(b); }
+    if (b) { if (t === 'church') b.roof = 1; L.sync(); b.biz.name = bizName(b); }   // (a church gets a pitched roof)
     return b;
   };
   // a new game: the crossroads village, its first shops (on Main Street) and its first families

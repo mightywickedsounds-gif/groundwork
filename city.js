@@ -13,6 +13,14 @@ const ROAD_CLEAR = 6.2;            // road centre to sidewalk edge (buildings mu
 
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
+// the calendar: each game day moves the date on a week (a year is 52 days), starting at the end of March
+const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], MNAME = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function dateOf(time) {
+  const doy = (88 + time / DAY * 7) % 365; let m = 0, d = doy; while (m < 11 && d >= MDAYS[m]) { d -= MDAYS[m]; m++; }
+  const bump = (a, b, c, e) => doy < a || doy > e ? 0 : doy < b ? (doy - a) / (b - a) : doy < c ? 1 : (e - doy) / (e - c);
+  return { doy, month: m, mday: Math.floor(d) + 1, name: MNAME[m], bloom: bump(62, 88, 118, 145) };   // (wildflowers: mid March to late May)
+}
+
 // how busy the roads are at a given hour (0..24): morning and evening rush
 export function rushCurve(h) {
   const g = (m, w) => Math.exp(-((h - m) ** 2) / (2 * w * w));
@@ -710,7 +718,7 @@ export function createCity(net, seed = 7, plan = 2) {
       tries++;
       if (!q.from.e || !q.to.e) { if (q.t < 60) keep.push(q); else { C.pending++; fail(q, 'stranded'); } continue; }
       if (net.cars.length >= maxCars) { if (q.t < 20) keep.push(q); else { C.pending++; fail(q, 'cap'); } continue; }
-      const r = net.spawn(q.fromAt || { e: q.from.e, x: q.from.fx, z: q.from.fz }, q.toAt || { e: q.to.e, x: q.to.fx, z: q.to.fz }, q.kindRoll ?? Math.random(), q.colorRoll ?? Math.random());   // (at a lot: from/to its driveway)
+      const r = net.spawn(q.fromAt || { e: q.from.e, x: q.from.fx, z: q.from.fz, exit: !!q.from.exit }, q.toAt || { e: q.to.e, x: q.to.fx, z: q.to.fz, exit: !!q.to.exit }, q.kindRoll ?? Math.random(), q.colorRoll ?? Math.random());   // (at a lot: from/to its driveway)
       if (r === 'busy') { if (q.t < 60) keep.push(q); else { C.pending++; fail(q, 'busy'); } continue; }
       if (r === 'stranded') { out.stranded++; q.from.cut = (q.from.cut || 0) + 1; fail(q, 'stranded'); continue; }
       r.home = q.from.id; out.spawned++; if (q.ok) q.ok(r);
