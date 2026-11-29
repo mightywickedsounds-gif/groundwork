@@ -591,3 +591,13 @@ Soak test after batch 18: passed at desktop and phone size.
 
 Tests after batch 19: life, law and bridge pass, and the one-day car and walker check runs as before.
 
+Soak test after batch 19: passed at desktop and phone size.
+
+**Batch 20 (items 70-73): big vehicles, crashes, skids, sirens**
+- **70. Wide turns.** Trucks and buses swing out the other way before a tight turn and through the first half of it, so their back wheels clear the corner (the back of a long vehicle already cut in behind the front, like a real one).
+- **71. Crashes** leave broken glass and bits of trim scattered on the road and the skid marks where the drivers tried to stop; it's all swept up when the crash is cleared. (Crashed cars already sat skewed with their hazards on and smoke coming off them.)
+- **72. Skid marks.** A car that brakes hard or swerves lays dark tyre marks on the road under its back wheels; up to 1,500 marks stay down (the oldest go first).
+- **73. Lights and sirens.** Drivers ahead already pulled over to let an emergency vehicle by and it already went through red lights; now it slows right down to cross a junction against a red instead of racing through.
+
+Tests after batch 20: life and law pass; the one-day car and walker check shows the same kinds of problems in about the same numbers as before.
+

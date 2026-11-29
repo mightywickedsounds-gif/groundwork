@@ -906,7 +906,10 @@ export class Net {
   canEnter(car, conn, distLeft) {
     const n = conn.node;
     if (!this.room(car, conn)) { car.why = 'room'; return false; }
-    if (car.siren || car.flee) return true;   // lights and sirens (or running from them): through
+    if (car.siren || car.flee) {   // lights and sirens (or running from them): through, but an ambulance or fire truck slows right down crossing against a red
+      if (car.siren && n.sig && this.sigState(n, conn.in) !== 'g' && car.v > 6 && distLeft < 25) { car.slowFor = this.time; }
+      return true;
+    }
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll === undefined) car.runRoll = Math.random();
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll < .35) { car.ranRed = this.time; return true; }
     if (n.deg <= 2 && !n.ring && !conn.conflicts.length) return true;   // (two lanes merging into one still take turns)
@@ -1007,6 +1010,7 @@ export class Net {
       const idx = lane.cars.indexOf(car);
       let gap = 1e4, lv = 0, ahead = lane.len - car.s, v0 = lane.vmax * car.slow * (car.siren || car.flee || car.chase ? 1.45 : car.reckless ? 1.22 : 1);
       if (car.aside) v0 = Math.min(v0, 2.5);
+      if (car.slowFor && this.time - car.slowFor < 4) v0 = Math.min(v0, 5.5);   // (lights and siren through a red: carefully)
       if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
       let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside) li--;   // a car pulled over to the side: drive on past it
@@ -1127,7 +1131,12 @@ export class Net {
     for (const car of this.cars) {
       // pulling in at the end of a trip (not into a lot: the lot's driving takes over at the driveway)
       if (car.lane === car.dest && car.destS - car.s < 14 && !car.lane.conn && !car.keep && !car.lotIn) car.latT = kerbLat(car.lane, car.w);
-      const want = car.aside ? (car.lane.conn ? .6 : 2.1) : (car.latT || 0);
+      let want = car.aside ? (car.lane.conn ? .6 : 2.1) : (car.latT || 0);
+      // a long truck or bus swings out the other way before a tight turn (and through the first half of it), so its back wheels clear the corner
+      if (car.len > 7 && !car.aside && !car.latT && !car.chgTo) {
+        const nx = car.lane.conn ? car.lane : car.route[car.ri + 1], sw = nx && nx.conn && nx.turn ? (nx.turn === 1 ? -1.1 : .6) : 0;
+        if (sw) { if (!car.lane.conn && car.lane.len - car.s < 18) want = sw * (1 - (car.lane.len - car.s) / 18); else if (car.lane.conn && car.s < car.lane.len * .55) want = sw * (1 - car.s / (car.lane.len * .55)); }
+      }
       if (car.lat || want || car.latV) {   // eases across (no faster than the car could steer at its speed)
         const w = 1.7, cap = .15 + .3 * car.v;
         car.latV = Math.max(-cap, Math.min(cap, (car.latV || 0) + (w * w * (want - car.lat) - 2 * w * (car.latV || 0)) * dt));
