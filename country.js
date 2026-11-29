@@ -273,7 +273,7 @@ function inst(G, g, list, shadow, recv = true) {
   if (!list.length) return null;
   const m = new THREE.InstancedMesh(g, material(), list.length), d = new THREE.Object3D();
   list.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(q[7] || 0, q[3], q[8] || 0); d.scale.set(q[4], q[5] ?? q[4], q[6] ?? q[4]); d.updateMatrix(); m.setMatrixAt(i, d.matrix); });
-  m.castShadow = shadow; m.receiveShadow = recv; G.add(m); return m;
+  m.castShadow = shadow; m.receiveShadow = recv; G.add(m); if (!['tower', 'hframe', 'gate', 'tank'].some(k => GEO[k] === g)) (G.userData.small || (G.userData.small = [])).push(m); return m;
 }
 
 // a flat ribbon on the ground with vertex colours and alpha: cols = [[offset, [r,g,b,a]], ...] across it, P = centre points

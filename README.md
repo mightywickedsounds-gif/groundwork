@@ -636,3 +636,12 @@ Soak test after batch 23: passed at desktop and phone size.
 
 Tests after batch 24: life passes; checked in the test browser on high and low.
 
+Browser check (play.cjs) after batch 23, on the high setting with the new picture pipeline: all passed, no page errors (the "traffic runs" check that failed at the start of this round passed this time).
+
+**Batch 25 (items 88-90): grading, glow, distance**
+- **88. Colour grading** (high setting): a gentle warm-highlights / cool-shadows split, a touch more colour, warmer light at golden hour and bluer at night, and a soft darkening into the corners of the screen.
+- **89. Bloom** (high setting): lamps, headlights, lit windows, signs and the gas station canopy glow softly into the dark round them (stronger at night).
+- **90. Level of detail.** Zoomed far out, the town's trees switch to simpler crowns, and the small things (hydrants, benches, litter, meters, rocks, cactus, fence posts) are left out, since they'd be a pixel or two. The woods round town, the far hills and the distant roads were already drawn simpler.
+
+Tests after batch 25: life passes; checked in the test browser at night, at golden hour and zoomed far out.
+

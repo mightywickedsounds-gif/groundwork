@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
@@ -56,12 +57,27 @@ const POST = Q.post ? (() => {
   const out = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType });
   const ao = new GTAOPass(scene, camera, w, h); ao.setGBuffer(dt); ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
   ao.updateGtaoMaterial({ radius: 4, distanceExponent: 1.6, thickness: 2.5, scale: 1.7, samples: 12, distanceFallOff: 1 }); ao.updatePdMaterial({ radius: 6, samples: 12 });
+  // bloom: lamps, headlights, lit windows and signs glow softly into the dark round them (only what's brighter than white)
+  const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), .45, .42, 1.05);
+  // colour grading: a gentle warm-highlights / cool-shadows split, a touch more saturation, warmer at golden hour and
+  // bluer at night, and a soft vignette into the corners
+  const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uWarm: { value: 0 }, uNight: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uWarm; uniform float uNight; varying vec2 vUv;
+      void main() { vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(.2126, .7152, .0722));
+        c.rgb = mix(vec3(l), c.rgb, 1.08 - .1 * uNight);
+        float hi = smoothstep(.15, .9, l); c.rgb *= mix(vec3(.97, .99, 1.04), vec3(1.04, 1.0, .95), hi);
+        c.rgb *= mix(vec3(1.), vec3(1.1, .98, .84), uWarm * hi) * mix(vec3(1.), vec3(.9, .96, 1.1), uNight);
+        vec2 d = vUv - .5; c.rgb *= 1. - .22 * smoothstep(.35, .85, length(d * vec2(1.2, 1.)));
+        gl_FragColor = c; }` });
   const outPass = new OutputPass();
-  return { rt, out, ao, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2, h2); },
+  return { rt, out, ao, bloom, grade, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2, h2); bloom.setSize(w2 / 2, h2 / 2); },
     render() {
       renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera);
       ao.render(renderer, out, rt);
-      renderer.setRenderTarget(null); outPass.render(renderer, null, out);
+      bloom.render(renderer, null, out);
+      grade.render(renderer, rt, out);
+      renderer.setRenderTarget(null); outPass.render(renderer, null, rt);
     } };
 })() : null;
 function draw() { if (csm) { csmSetup(); csm.update(); } if (POST) POST.render(); else renderer.render(scene, camera); }
@@ -1589,6 +1605,7 @@ function lighting(hour, t = performance.now() / 1000) {
   sky.env(scene);
   U.uTime.value = t; U.uCloudSh.value = Math.max(0, 1 - night * 1.6) * Math.min(1, sunUp * 4) * Math.min(1, .45 + .8 * cover);
   renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
+  if (POST) { POST.grade.uniforms.uWarm.value = (1 - night) * Math.max(0, 1 - Math.max(0, e0) * 3.2) * (1 - cover * .6); POST.grade.uniforms.uNight.value = night; POST.bloom.strength = .3 + .35 * night; }
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4; warmPoolMat.opacity = night * .45; tickLampLights(night);
   // mist: thicker fog close in, and the low mist sheets
@@ -1609,6 +1626,10 @@ function lighting(hour, t = performance.now() / 1000) {
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
   if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;
   if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
+  // level of detail: far out, simpler tree crowns, and the small things (hydrants, benches, litter, rocks, cactus, posts) left out
+  { const far = cam.dist > 520, vfar = cam.dist > 700;
+    if (cityG && cityG.userData.treeLOD) for (const t of cityG.userData.treeLOD) { const want = far ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; }
+    for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar; }
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);

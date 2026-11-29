@@ -197,6 +197,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const geo = MAT['g' + k] || (MAT['g' + k] = PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
     list.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); });
     m.castShadow = k === 'pole' || k === 'shelter' || Q.shadows > 1; m.receiveShadow = true; G.add(m);
+    if (!['pole', 'shelter'].includes(k)) (G.userData.small || (G.userData.small = [])).push(m);   // (hidden when zoomed far out)
   }
   if (blades.length && typeof document !== 'undefined') {   // the name blades: white on green, the name on both faces
     const names = [...new Set(blades.map(b => b[4]))].slice(0, 128), cols = 4, rows = Math.ceil(names.length / cols), cv = document.createElement('canvas'); cv.width = 1024; cv.height = rows * 48;

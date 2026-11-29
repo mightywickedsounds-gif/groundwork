@@ -1674,6 +1674,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       else col.setRGB(.18 + k * .05, .25 + k * .05, .17 + k * .03, THREE.SRGBColorSpace);         // cedar: dark blue-green
       cm[v].setColorAt(i, col);
     }
+    if (own) { const lite = M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]);
+      g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })); }   // (zoomed far out: simpler crowns)
     for (let v = 0; v < kinds.length; v++) { if (!cnt[v]) continue; cm[v].count = wm[v].count = cnt[v]; cm[v].castShadow = shadow; cm[v].receiveShadow = true; cm[v].customDepthMaterial = leaf.userData.depth; wm[v].castShadow = shadow && Q.shadows > 1; g.add(cm[v], wm[v]); }
   }
   if (shrubs.length) {
