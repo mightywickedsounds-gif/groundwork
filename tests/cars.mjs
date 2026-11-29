@@ -9,7 +9,9 @@ import { createLaw } from '../police.js';
 const days = +(process.argv[2] || 1), seed = +(process.argv[3] || 7), grow = process.env.GROW !== '0';
 const net = new Net(), city = createCity(net, seed), life = createLife(net, city, seed), law = createLaw(net, city, life);
 const vanished = [];
-net.onDone = c => { if (!c.hide && !c.lotIn && c.v > 1.5) vanished.push({ id: c.id, v: +c.v.toFixed(1), gave: !!c.gave, lane: c.lane.key }); life.carDone(c); };
+let popIn = 0, popOut = 0, homeIn = 0, homeOut = 0; const seenCar = new Set();
+net.onDone = c => { if (!c.hide && !c.lotIn && !c.keep && life.exits().every(x => Math.hypot(x.x - c.x, x.z - c.z) > 60)) popOut++;   // (not visitors leaving at the far ends of the roads out of town)
+  if (!c.hide && !c.lotIn && c.v > 1.5 && life.exits().every(x => Math.hypot(x.x - c.x, x.z - c.z) > 60)) vanished.push({ id: c.id, v: +c.v.toFixed(1), gave: !!c.gave, lane: c.lane.key }); life.carDone(c); };
 life.onCarOut = c => law.carOut(c);
 let T = DAY * 6.5 / 24; life.T = T;
 life.startTown(); city.sync(); life.sync();
@@ -66,7 +68,9 @@ for (let i = 0; i < days * DAY / dt; i++) {
     }
   });
   // each car on the road
+  for (const m of life.park.movers) if (String(m.k).startsWith('h:') && !m.counted) { m.counted = 1; if (m.park) homeIn++; else homeOut++; }
   for (const c of net.cars) {
+    if (!seenCar.has(c)) { seenCar.add(c); if (!c.hide && !c.keep && net.time - c.born < .3 && life.exits().every(x => Math.hypot(x.x - c.x, x.z - c.z) > 40 || !c.x)) popIn++; }
     if (c.hide) { prev.delete(c); continue; }
     carSteps++;
     const p = prev.get(c);
@@ -115,6 +119,7 @@ for (let i = 0; i < days * DAY / dt; i++) {
 }
 for (const v of vanished) bump('car vanished while moving' + (v.gave ? ' (gave up)' : ''), v);
 console.log(`steps ${steps}, car-steps ${carSteps}, walker-steps ${walkSteps}, trips ${net.stats.arrived}, gave up ${net.stats.gaveUp}`);
+console.log(`cars that appear at the kerb ${popIn}, disappear at the kerb ${popOut}; into a home driveway ${homeIn}, backed out of one ${homeOut}`);
 for (const k of Object.keys(C).sort()) console.log(String(C[k]).padStart(7), ' ', k, ' e.g.', JSON.stringify(ex[k]));
 if (crooked.length) console.log('crooked angles: median', crooked.sort((a, b) => a - b)[crooked.length >> 1].toFixed(0), 'max', crooked[crooked.length - 1].toFixed(0));
 if (tlRuns.length) { tlRuns.sort((a, b) => a - b); console.log('runs in a turn lane:', tlRuns.length, 'median', tlRuns[tlRuns.length >> 1].toFixed(0), 'm, longest', tlRuns[tlRuns.length - 1].toFixed(0), 'm, over 60 m:', tlRuns.filter(r => r > 60).length); }

@@ -77,12 +77,19 @@ export function createLife(net, city, seed = 1) {
       ins: h(4) < .82, reg: h(5) < .9, temper: h(6), carK: h(7), carC: h(8), lead: .45 + h(9) * .5,
       work: 0, rank: -1, state: 'in', at: b.id, since: now(), until: 0, back: 0, why: 'home', lunchDay: -1, workDay: -1, car: null, walk: null, late: 0 };
   }
+  // someone at home with a car: it's on the driveway (if there's a free spot)
+  function homeCar(p) {
+    if (p.kid || p.parked || p.guest) return;
+    const b = L.bmap.get(p.home); if (!b || b.kind !== 'house') return;
+    const k = L.park.parkNow(b, p.id, p.carK, p.carC); if (k) p.parked = { k, bid: b.id };
+  }
   L.sync = function () {
     L.bmap = new Map(city.buildings.map(b => [b.id, b]));
+    const fresh = [];
     const want = new Set();
     for (const b of city.buildings) {
       if (b.biz) { const B = BIZ[b.biz.t]; b.jobs = B.jobs[b.biz.lvl - 1]; b.biz.staff = (b.biz.staff || []).filter(id => L.people.has(id)); if (!b.biz.name) b.biz.name = bizName(b); }
-      for (let k = 0; k < b.res; k++) { const id = b.id * 256 + k; want.add(id); if (!L.people.has(id)) L.people.set(id, makePerson(b, k)); }
+      for (let k = 0; k < b.res; k++) { const id = b.id * 256 + k; want.add(id); if (!L.people.has(id)) { const p = makePerson(b, k); L.people.set(id, p); fresh.push(p); } }
     }
     for (const [id, p] of L.people) if (!want.has(id)) { leaveJob(p); L.people.delete(id); }
     for (const p of L.people.values()) {
@@ -91,6 +98,7 @@ export function createLife(net, city, seed = 1) {
     }
     for (const b of city.buildings) if (b.biz) b.biz.staff = b.biz.staff.filter(id => { const p = L.people.get(id); return p && p.work === b.id; });
     L.park.prune();
+    for (const p of fresh) if (p.state === 'in' && p.at === p.home) homeCar(p);   // (new families: their cars on the driveway)
     L.ver++;
   };
   function bizName(b) {
@@ -391,7 +399,7 @@ export function createLife(net, city, seed = 1) {
     if (!B) { p.state = 'in'; p.at = p.home; return; }
     if (car.gave) { L.day.late++; arrive(p, to, p.why); return; }
     const dB = D(B); if (!dB) { arrive(p, to, p.why); return; }
-    if (B.biz && parkAndWalk(p, car, B, p.why)) return;
+    if (parkAndWalk(p, car, B, p.why)) return;   // (a business's or an apartment block's lot, or the driveway at home)
     startWalk(p, carWalk(car, dB), to, p.why);
   };
 
@@ -632,6 +640,7 @@ export function createLife(net, city, seed = 1) {
     L.park.parked.clear(); L.park.movers.length = 0;
     for (const p of L.people.values()) {
       const sh = p.work && L.shift(p); p.state = 'in'; p.walk = p.car = null; p.parked = null; p.at = sh && hrIn(h, sh[0], sh[1] - .3) ? p.work : p.home; if (p.at === p.work) p.workDay = L.dayNum();
+      if (p.at === p.home && !p.kid) homeCar(p);
       if (p.at === p.work && !p.kid) { const w = L.bmap.get(p.work), hm = L.bmap.get(p.home); if (w && hm && Math.hypot(w.x - hm.x, w.z - hm.z) > 90) { const k = L.park.parkNow(w, p.id, p.carK, p.carC); if (k) p.parked = { k, bid: w.id }; } }
     }
     L.walkers.length = 0;

@@ -4,7 +4,8 @@
 // - main roads run round each square of land you can buy, but they bow, their corners are shifted (so they meet at
 //   odd angles), and now and then one is just a two-lane street
 // - inside each square: a neighbourhood of curving streets laid over the square's own bent outline: a winding
-//   collector with side streets and cul-de-sacs, a loop, or a collector with a crescent off it
+//   collector with side streets and cul-de-sacs, a loop, a collector with a crescent off it, or (where the highway
+//   runs through) side streets straight across it with back streets behind
 // Everything comes from hashes of the seed and the square, never from random draws: the same town every time, and
 // two neighbouring squares always agree where their streets meet on the line between them.
 // Roads come out as control polygons: { poly, o (road options), name, quad (one curve a -> b bent by poly[1]), loop }
@@ -90,7 +91,7 @@ export function makePlan(seed) {
     return { a, b, poly, on, t, at, name: on ? AVES[Math.floor(H(id, cj, 18) * AVES.length)] : LANES[Math.floor(H(id, cj, 18) * LANES.length)] };
   };
   // one square: its main roads and its streets
-  // try: which neighbourhood pattern (0 collector, 1 loop, 2 crescent) and which way round; by default from the hash
+  // try: which neighbourhood pattern (0 collector, 1 loop, 2 crescent, 3 side streets across) and which way round; by default from the hash
   function district(i, j, kindIn = null, rotIn = null) {
     const W = side(1, i, j), E = side(1, i + 1, j), N = side(0, i, j), So = side(0, i, j + 1);
     const P00 = W.a, P01 = W.b, P10 = E.a, P11 = E.b;
@@ -109,7 +110,7 @@ export function makePlan(seed) {
     const uv = p => (rot ? Q(p[1], p[0]) : Q(p[0], p[1]));
     const streets = [], nm = k => LANES[Math.floor(h(40 + k, 3) * LANES.length)];
     const add = (pts, k, extra = {}) => streets.push({ poly: pts.map(uv), o: ST, name: nm(k), ...extra });
-    const kind = kindIn == null ? h(2, 2) : [.2, .6, .9][kindIn];
+    const kind = kindIn == null ? h(2, 2) : [.2, .6, .9, 1.5][kindIn];
     const V0 = .13, V1 = .87;                                               // how far a cul-de-sac stops short of the main road
     // the collector: from the left side's middle crossing to the right side's, winding
     const cl = L.t[1], cr = R.t[1], w1 = (h(3, 1) - .5) * .2, w2 = (h(3, 2) - .5) * .2;
@@ -122,7 +123,11 @@ export function makePlan(seed) {
       const ue = end === 0 || end === 1 ? u : u + wig * .6;
       add([c, [u + wig, (c[1] + end) / 2], [ue, end]], 10 + k);
     };
-    if (kind < .45) {          // a winding collector, side streets off it both ways
+    if (kind > 1) {            // side streets straight across (land a highway runs through: they cross it square), back streets behind
+      for (let k = 0; k < 3; k++) { const a = T.t[k], b = Bt.t[k]; add([[a, 0], [(a + b) / 2 + (h(11, k) - .5) * .06, .5], [b, 1]], 50 + k, { noCross: true }); }   // (they stop short of a main road running through: cul-de-sacs either side)
+      add([[0, .16 + h(12, 1) * .04], [.5, .14 + h(12, 2) * .06], [1, .16 + h(12, 3) * .04]], 55);
+      add([[0, .82 + h(12, 4) * .04], [.5, .8 + h(12, 5) * .06], [1, .82 + h(12, 6) * .04]], 56);
+    } else if (kind < .45) {   // a winding collector, side streets off it both ways
       add(col, 0);
       branch(T.t[0], T, true, 1); branch(T.t[2], T, true, 2); branch(Bt.t[1], Bt, false, 3);
     } else if (kind < .7) {    // a loop street, joined to the main roads (or the next square) on every side

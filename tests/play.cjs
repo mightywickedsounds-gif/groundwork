@@ -37,7 +37,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
     const car = FT.net.cars.find(c => c.pid > 0) || FT.net.cars.find(c => c.pid); let card = '';
     if (car) { FT.select({ k: 'p', id: car.pid }); card = document.getElementById('card').textContent; }
     FT.select({ k: 'b', id: b.id }); const bcard = document.getElementById('card').textContent; FT.select(null);
-    return { police: !!pd, up: b.biz.lvl === lv + 1, card: card.slice(0, 80), bcard: bcard.slice(0, 60), walkers: L.walkers.length };
+    return { police: !!pd, up: b.biz.lvl === lv + 1, card: card.slice(0, 400), bcard: bcard.slice(0, 60), walkers: L.walkers.length };
   });
   check('a police station can be built', eco.police);
   check('a business can be upgraded', eco.up);

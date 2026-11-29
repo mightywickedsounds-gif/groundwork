@@ -74,7 +74,7 @@ function run(wide) {
   }
   Math.random = orig;
   const s = net.stats;
-  return { changed, lights, buildingsCleared: gone, arrived: s.arrived, gaveUp: s.gaveUp, avgTrip: +(s.tripSec / s.arrived).toFixed(1), stuckMax, carSecsInTurnLanes: Math.round(pk * dt), carSecsInInnerLanes: Math.round(multi * dt), stepMaxMs: +maxMs.toFixed(1) };
+  return { changed, lights, buildingsCleared: gone, res: city.totals().res, arrived: s.arrived, gaveUp: s.gaveUp, avgTrip: +(s.tripSec / s.arrived).toFixed(1), stuckMax, carSecsInTurnLanes: Math.round(pk * dt), carSecsInInnerLanes: Math.round(multi * dt), stepMaxMs: +maxMs.toFixed(1) };
 }
 // ---- 3) widening every road as far as the Lanes tool allows: it stops short of the buildings, nothing is knocked down ----
 {
@@ -118,6 +118,6 @@ console.log('plain streets ', plain);
 console.log('wide arterials', wide);
 check('wide roads get used', wide.carSecsInTurnLanes > 0 && wide.carSecsInInnerLanes > 0);
 check('no more drivers give up than with plain streets (+5)', wide.gaveUp <= plain.gaveUp + 5);
-check('more trips get done', wide.arrived > plain.arrived);
+check('more trips get done (per resident: widening may clear a few buildings)', wide.arrived / wide.res > plain.arrived / plain.res, (plain.arrived / plain.res).toFixed(3) + ' -> ' + (wide.arrived / wide.res).toFixed(3));
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exit(fails ? 1 : 0);

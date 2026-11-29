@@ -61,6 +61,12 @@ export function laneOff(e, i) {
   return (tl ? LANE_W / 2 : 0) + (nl - 1 - i + .5) * LANE_W;
 }
 
+// a cul-de-sac's turning circle at dead end n (edge e): centre, radius, and how far from n the road meets it
+export const BULB_R = 9.5;
+export function bulbAt(n, e) {
+  const fromA = e.a === n.id, q = along(e.pts, e.cum, fromA ? 0 : e.len), d = fromA ? [q[2], q[3]] : [-q[2], -q[3]], hw = halfW(e), k = BULB_R - 4;   // (d: from the end back along the road)
+  return { x: n.x + d[0] * k, z: n.z + d[1] * k, R: BULB_R, t: k + Math.sqrt(BULB_R * BULB_R - hw * hw), d };
+}
 // how far right a car moves to pull in by the curb (about 30 cm off it), from the middle of its lane
 export const kerbLat = (l, w = 1.85) => l && l.edge && !l.conn ? Math.max(.2, halfW(l.edge) - Math.abs(l.off || 0) - w / 2 - .3) : .5;
 
@@ -553,7 +559,7 @@ export class Net {
     let hw = 0, hmin = 1e9; for (const id of n.edges) { const w = halfW(this.edges.get(id)); hw = Math.max(hw, w); hmin = Math.min(hmin, w); }
     const H = Math.max(ROAD_W / 2, hw), xw = H - ROAD_W / 2;   // wider roads need bigger junctions
     if (n.ring) return 5.5 + xw * .6;
-    const deg = n.edges.size; if (deg <= 1) return 0;
+    const deg = n.edges.size; if (deg <= 1) return deg === 1 && n.bulb ? n.bulb.t : 0;   // (a cul-de-sac's turning circle: the lanes stop where it starts)
     const angs = [];
     for (const id of n.edges) { const e = this.edges.get(id); const p = e.a === n.id ? e.pts[1] : e.pts[e.pts.length - 2]; angs.push(Math.atan2(p[1] - n.z, p[0] - n.x)); }
     angs.sort((a, b) => a - b); let mn = 7;
@@ -587,7 +593,8 @@ export class Net {
     }
     const M = Math.max(3, Math.ceil((dist(p0, ctl) + dist(ctl, p1)) / 1.5)); let pts = []; for (let i = 0; i <= M; i++) pts.push(qpt(p0, ctl, p1, i / M));
     if (Math.abs(cr) <= .08 && dt < 0) {   // U-turn: round a loop as wide as the road allows (a car can't turn on the spot)
-      const h = [h0[2], h0[3]], rt = [-h[1], h[0]], m = lerp2(p0, p1, .5), R = Math.max(dist(p0, p1) / 2 + .2, 2.6), c = [m[0] + h[0] * 2.4, m[1] + h[1] * 2.4];
+      const h = [h0[2], h0[3]], rt = [-h[1], h[0]], m = lerp2(p0, p1, .5), bb = n.bulb && n.edges.size === 1 ? n.bulb : null;
+      const R = bb ? bb.R - 2.7 : Math.max(dist(p0, p1) / 2 + .2, 2.6), c = bb ? [bb.x, bb.z] : [m[0] + h[0] * 2.4, m[1] + h[1] * 2.4];   // (round a cul-de-sac's turning circle, keeping right)
       const P = (a, b) => [c[0] + rt[0] * a + h[0] * b, c[1] + rt[1] * a + h[1] * b];
       pts = [p0]; bez(p0, h, P(R, 0), h, pts); bez(P(R, 0), h, P(0, R), [-rt[0], -rt[1]], pts); bez(P(0, R), [-rt[0], -rt[1]], P(-R, 0), [-h[0], -h[1]], pts); bez(P(-R, 0), [-h[0], -h[1]], p1, [-h[0], -h[1]], pts);
     }
@@ -595,7 +602,7 @@ export class Net {
     const ang = Math.atan2(cr, dt), turn = Math.abs(ang) < .5 ? 0 : ang > 0 ? 1 : 2;  // 0 straight, 1 right, 2 left
     const chord = dist(p0, p1), R = Math.abs(ang) > .1 ? chord / (2 * Math.sin(Math.abs(ang) / 2)) : 1e3;
     const c = { key, conn: true, in: L, out: O, node: n, pts, cum, len: Math.max(.5, len), cars: [], turn, ang,
-      vmax: Math.abs(cr) <= .08 && dt < 0 ? 2.2 : Math.min(LIMIT, Math.max(3.2, Math.sqrt(2.6 * R))), conflicts: [], busy: 0, next: [O], spd: LIMIT, prio: L.prio };   // (a U-turn at a dead end: slowly, on full lock)
+      vmax: Math.abs(cr) <= .08 && dt < 0 ? (n.bulb && n.edges.size === 1 ? 4.2 : 2.2) : Math.min(LIMIT, Math.max(3.2, Math.sqrt(2.6 * R))), conflicts: [], busy: 0, next: [O], spd: LIMIT, prio: L.prio };   // (a U-turn at a dead end: slowly, on full lock)
     const o = old.get(c.key); if (o) c.spd = o.spd;
     this.lanes.set(c.key, c); n.conns.push(c); L.next.push(c);
   }
@@ -815,7 +822,7 @@ export class Net {
     const nearJ = (A && A.edges.size > 2 && ck.s < this.trimOf(A) + 45) || (B && B.edges.size > 2 && ck.s > e.len - this.trimOf(B) - 45);
     for (const { l, d, s } of near.values()) {
       const far = d > dmin + 1;   // across the road (a left turn in or out over the other lanes)
-      if (far && nearJ && near.size > 1) continue;
+      if (far && (nearJ || (at.near && !dest)) && near.size > 1) continue;   // (backing out of a house's driveway: into the near lane)
       const pre = dest ? (far ? 6 : 5) : 6.5, q = along(l.pts, l.cum, s), right = (K[0] - q[0]) * -q[3] + (K[1] - q[1]) * q[2] > 0;
       out.push({ lane: l, s: Math.max(1.5, Math.min(l.len - 1.5, dest ? s - pre : s + pre)), sig: right ? 2 : 1 });
     }

@@ -1,5 +1,5 @@
 // The city: street plan, buildings, growth and the trips people make. No drawing here.
-import { rng, closestOnPoly, halfW, ROAD_W, WALK_W, along } from './net.js';
+import { rng, closestOnPoly, halfW, ROAD_W, WALK_W, along, bulbAt } from './net.js';
 import { makePlan, pieces, sample } from './layout.js';
 
 export const BLOCK = 100;          // street grid spacing (m)
@@ -21,7 +21,7 @@ export function rushCurve(h) {
 
 export function createCity(net, seed = 7, plan = 2) {
   // plan 1: the old straight grid (towns saved before round 24 keep it); plan 2: winding roads (layout.js)
-  const C = { buildings: [], trees: [], lots: [], unlocked: [], bid: 1, seed, queue: [], ver: 0, pending: 0, plan, names: [] };
+  const C = { buildings: [], trees: [], lots: [], unlocked: [], bid: 1, seed, queue: [], ver: 0, pending: 0, plan, names: [], bulbs: [] };
   const lineOn = (axis, k, a) => {        // is the street on grid line k (segment index a) part of the plan?
     if (((k % CHUNK) + CHUNK) % CHUNK === 0) return true;   // district edges: avenues, always there
     return hash(axis * 7 + 3, k * 131 + a, seed) > .13;
@@ -41,6 +41,7 @@ export function createCity(net, seed = 7, plan = 2) {
   // does a rectangle (centre, half sizes, angle) touch any road?
   function hitsRoad(x, z, hw, hd, rot, pad = ROAD_CLEAR) {
     const c = Math.cos(rot), s = Math.sin(rot), R0 = Math.hypot(hw, hd) + pad + 3;
+    for (const b of C.bulbs) { if (Math.abs(b.x - x) > R0 + b.R || Math.abs(b.z - z) > R0 + b.R) continue; if (rectDist(b.x, b.z, x, z, hw, hd, rot) < b.R + pad - ROAD_W / 2) return true; }   // (a cul-de-sac's turning circle)
     for (const e of net.edges.values()) {
       const A = e.pts[0], B = e.pts[e.pts.length - 1];
       const xw = Math.max(0, halfW(e) - ROAD_W / 2), R = R0 + xw, pd = pad + xw;   // wider roads clear more
@@ -270,9 +271,25 @@ export function createCity(net, seed = 7, plan = 2) {
     poly.push(keep[cut]);
     return pieces(poly.length === 2 ? [poly[0], [(poly[0][0] + poly[1][0]) / 2, (poly[0][1] + poly[1][1]) / 2], poly[1]] : poly);
   }
+  // a smooth road through sampled points (a control polygon every ~22 m)
+  const through = pts => { const poly = [pts[0]]; let acc = 0;
+    for (let k = 1; k < pts.length - 1; k++) { acc += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); if (acc > 22) { poly.push(pts[k]); acc = 0; } }
+    const z = pts[pts.length - 1]; if (poly.length > 1 && Math.hypot(poly[poly.length - 1][0] - z[0], poly[poly.length - 1][1] - z[1]) < 10) poly.pop(); poly.push(z);
+    return pieces(poly.length === 2 ? [poly[0], [(poly[0][0] + poly[1][0]) / 2, (poly[0][1] + poly[1][1]) / 2], poly[1]] : poly); };
+  // a street that would cross a main road (the highway, the ranch road, a parkway) mid-way: two streets instead, each a cul-de-sac 30 m short of it
+  function shortOfMajor(pcs) {
+    const pts = sample(pcs, 1), cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+    const L = cum[cum.length - 1], cuts = [];
+    for (let k = 0; k < pts.length; k++) { if (cum[k] < 8 || L - cum[k] < 8) continue; const h = net.nearestEdge(pts[k][0], pts[k][1], 1.5); if (h && h.e.kind === 'avenue' && (!cuts.length || cum[k] - cuts[cuts.length - 1] > 20)) cuts.push(cum[k]); }
+    if (!cuts.length) return [pcs];
+    const parts = [], bounds = [0, ...cuts.flatMap(c => [c - 30, c + 30]), L];
+    for (let k = 0; k + 1 < bounds.length; k += 2) { const a = bounds[k], b = bounds[k + 1]; if (b - a < 40) continue; parts.push(through(pts.filter((_, m) => cum[m] >= a && cum[m] <= b))); }
+    return parts;
+  }
   // lay one planned road (check: a neighbourhood street, only where it fits). Returns the new edges
   function road(spec, check) {
-    let pcs = spec.quad ? [spec.poly] : pieces(spec.poly, spec.loop);
+    if (spec.noCross && !spec.pcs) { const parts = shortOfMajor(pieces(spec.poly)); if (parts.length !== 1 || parts[0] !== undefined && parts.length > 1) return parts.flatMap(pc => road({ ...spec, pcs: pc, noCross: false }, check)); }
+    let pcs = spec.pcs || (spec.quad ? [spec.poly] : pieces(spec.poly, spec.loop));
     if (spec.trim) { pcs = trimmed(pcs); if (!pcs) return []; }
     if (check && !spec.loop) {   // an end just short of a junction: onto it (a crossroads, not two junctions side by side)
       pcs = pcs.map(q => q.map(p => [p[0], p[1]]));
@@ -380,7 +397,11 @@ export function createCity(net, seed = 7, plan = 2) {
     for (const a of D.arterials) if (!covered(a)) made.push(...road(a, false));
     // the neighbourhood: its own pattern, or if most of that won't fit (the highway or the ranch road runs through), another
     if (!(i === 0 && j === 0)) {
-      const tries = [null, ...[0, 1, 2].flatMap(k => [[k, false], [k, true]])];
+      // (the highway or the ranch road runs through this land: side streets across it first)
+      const here = nm => nm.pts.some(p => Math.floor((p[0] - g0) / (BLOCK * CHUNK)) === i && Math.floor((p[1] - g0) / (BLOCK * CHUNK)) === j);
+      const hwy = C.names.some(nm => (nm.name === 'Hwy 9' || nm.name === 'Main St') && here(nm)), ranch = C.names.some(nm => nm.name.startsWith('Ranch Rd') && here(nm));
+      // (a highway runs east-west through here: side streets north-south up to it; the ranch road runs north-south: side streets across it)
+      const tries = [null, ...[0, 1, 2, 3].flatMap(k => [[k, false], [k, true]])]; if (hwy || ranch) tries.unshift([3, !hwy]);
       for (const t of tries) {
         const Dt = t ? P.district(i, j, t[0], t[1]) : D, snap = net.serialize(), got = [], nm0 = C.names.length;
         for (const s of Dt.streets) got.push(...road(s, true));
@@ -396,7 +417,7 @@ export function createCity(net, seed = 7, plan = 2) {
     // traffic lights where main roads cross
     lights();
     const nb0 = C.buildings.length, mine = [...net.edges.values()].filter(e => { const m = along(e.pts, e.cum, e.len / 2); return Math.floor((m[0] - g0) / (BLOCK * CHUNK)) === i && Math.floor((m[1] - g0) / (BLOCK * CHUNK)) === j; });
-    if (!bare) fillDistrict(mine, rng((i * 9973 + j * 7919 + seed * 31) >>> 0));
+    if (!bare) { C.sync(); fillDistrict(mine, rng((i * 9973 + j * 7919 + seed * 31) >>> 0)); }
     for (let n = nb0; n < C.buildings.length; n++) C.buildings[n].chunk = C.unlocked.length;
     avenueTrees(made);
     C.ver++;
@@ -441,8 +462,28 @@ export function createCity(net, seed = 7, plan = 2) {
 
   // after the roads change: knock down what a road now runs through, find each building's street
   let seenVer = -1;
+  // the turning circles at the ends of cul-de-sacs (new towns): where one fits clear of buildings, lots and other roads
+  function bulbs() {
+    const out = [];
+    if (C.plan === 2) for (const n of net.nodes.values()) {
+      if (n.edges.size !== 1) continue;
+      const e = net.edges.get([...n.edges][0]); if (!e || e.kind !== 'street' || e.oneway || e.lv || e.ring || !inCity(n.x, n.z)) continue;
+      const b = bulbAt(n, e), R = b.R + WALK_W; if (e.len < b.t + 12) continue;
+      if (C.buildings.some(o => Math.abs(o.x - b.x) < 60 && Math.abs(o.z - b.z) < 60 && rectDist(b.x, b.z, o.x, o.z, o.w / 2, o.d / 2, o.rot || 0) < R + (o.kind === 'house' ? 1.5 : .8))) continue;
+      if (C.lots.some(o => Math.abs(o.x - b.x) < 80 && Math.abs(o.z - b.z) < 80 && rectDist(b.x, b.z, o.x, o.z, o.w / 2, o.d / 2, o.rot || 0) < R)) continue;
+      let clash = false; for (const f of net.edges.values()) { if (f === e || f.bb[0] > b.x + 40 || f.bb[1] < b.x - 40 || f.bb[2] > b.z + 40 || f.bb[3] < b.z - 40) continue; if (closestOnPoly(f.pts, f.cum, b.x, b.z).d < R + halfW(f) + 1) { clash = true; break; } }
+      if (!clash) out.push({ ...b, n });
+    }
+    return out;
+  }
   C.sync = function () {
     if (seenVer === net.ver) return [];
+    { // turning circles: set on the nodes (the lanes and the drawing use them); a change rebuilds the roads
+      const B = bulbs(), key = o => o.n.id + ':' + o.x.toFixed(1) + ',' + o.z.toFixed(1), was = C.bulbs.filter(b => net.nodes.get(b.n.id) === b.n && b.n.bulb).map(key).sort().join(), now = B.map(key).sort().join();
+      for (const n of net.nodes.values()) if (n.bulb && !B.some(b => b.n === n)) delete n.bulb;
+      for (const b of B) b.n.bulb = { x: b.x, z: b.z, R: b.R, t: b.t };
+      C.bulbs = B; if (was !== now) net.ver++;
+    }
     seenVer = net.ver;
     const gone = [];
     let cut = 0;
@@ -489,7 +530,7 @@ export function createCity(net, seed = 7, plan = 2) {
   let regrowT = 0, commitT = 0, fresh = 0, tries = 0;
   const zoneAt = (e, p) => zoneOf(p[0], p[1]) === 'core' ? 'core' : e.kind === 'avenue' || halfW(e) > 5.5 ? 'corridor' : 'home';
   // the usable stretch of a street (clear of the junctions at its ends)
-  C.span = function (e) { const A = net.nodes.get(e.a), B = net.nodes.get(e.b); return [(A.edges.size > 1 ? net.trimOf(A) : 0) + 4, e.len - (B.edges.size > 1 ? net.trimOf(B) : 0) - 4]; };
+  C.span = function (e) { const A = net.nodes.get(e.a), B = net.nodes.get(e.b); return [net.trimOf(A) + 4, e.len - net.trimOf(B) - 4]; };   // (trimOf: 0 at a plain dead end, the turning circle at a cul-de-sac)
   // put a building facing street e at sAt on side sg (frontage fw, depth fd, gap from the sidewalk). Returns it or null
   function placeOn(e, sAt, sg, kind, fw, fd0, gap, h, roof, extra = {}, R = Math.random) {
     const front = halfW(e) + WALK_W + gap, p = along(e.pts, e.cum, sAt), r = [-p[3] * sg, p[2] * sg];
@@ -598,7 +639,7 @@ export function createCity(net, seed = 7, plan = 2) {
   // plan 2: the old town at the crossroads of the highway (Main Street) and the ranch road, a few streets behind it
   function startTown2(shops) {
     C.unlocked.push([0, 0, 1]);
-    base();
+    base(); C.sync();   // (the cul-de-sacs' turning circles first: the houses keep clear of them)
     const R = rng((seed * 7 + 11) >>> 0), P = plan2();
     // Main Street: the highway's pieces through the old town, west to east
     const onMain = e => { const m = along(e.pts, e.cum, e.len / 2); return e.kind === 'avenue' && (e.nl || 1) === 2 && Math.abs(m[0]) < 150 && Math.abs(m[1] - P.mainAt(m[0])[1]) < 2; };
@@ -607,9 +648,9 @@ export function createCity(net, seed = 7, plan = 2) {
     // houses along the side streets
     let houses = 0;
     const streets = [...net.edges.values()].filter(e => e.kind === 'street' && e.len > 40 && inCity(e.cx, e.cz)).sort((a, b) => Math.hypot(a.cx, a.cz + 50) - Math.hypot(b.cx, b.cz + 50));
-    for (const e of streets) { const [s0, s1] = C.span(e);
+    for (const pass of [0, 1]) for (const e of streets) { const [s0, s1] = C.span(e);   // (a second pass fills gaps until there are a dozen houses)
       for (const sg of [1, -1]) for (let s = s0 + 9; s < s1 - 8 && houses < 12; s += 17 + R() * 3) {
-        if (R() < .35) continue;
+        if (!pass && R() < .35) continue;
         const [kind, fw, fd, gap, h, roof] = homePlan('home', R);
         if (placeOn(e, s, sg, kind, fw, fd, gap, h, roof, { res: 2 + (R() * 3 | 0) }, R)) houses++;
       } }
