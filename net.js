@@ -71,6 +71,7 @@ export function bulbAt(n, e) {
 // how far right a car moves to pull in by the curb (about 30 cm off it), from the middle of its lane
 export const kerbLat = (l, w = 1.85) => l && l.edge && !l.conn ? Math.max(.2, halfW(l.edge) - Math.abs(l.off || 0) - w / 2 - .3) : .5;
 
+const isLeftLane = L => !!L.pk || ((L.mv & 4) && !(L.mv & 1));   // a lane only for turning left
 export function rng(seed) {
   let s = seed >>> 0 || 1;
   return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -712,6 +713,7 @@ export class Net {
           g.ls.push(it.L); it.L.sg = groups.indexOf(g);
         }
         n.sig.groups = groups.length; if (n.sig.phase >= groups.length) n.sig.phase = 0;
+        n.sig.yT = [...n.edges].some(id => { const f = this.edges.get(id); return f && (f.kind === 'avenue' || (f.nl || 1) > 1); }) ? 4 : 3;   // yellow: 4 s on the main roads, 3 s on streets
       }
     }
     // move cars onto the new lanes
@@ -883,9 +885,11 @@ export class Net {
     if (s.t < PED_WALK) return { st: 'walk', left: 0 };
     return { st: 'flash', left: Math.max(0, Math.ceil((s.end ?? 32) - s.t)) };
   }
+  leftWaiting(n, g) { return n.ins.some(L => L.sg === g && isLeftLane(L) && L.cars.some(c => L.len - c.s < 30)); }
   sigState(n, L) {          // 'g' | 'y' | 'r' for approach lane L
     const s = n.sig; if (!s) return 'g';
     if (L.sg !== s.phase) return 'r';
+    if (s.st === 'l') return isLeftLane(L) ? 'g' : 'r';   // the protected left arrow: only the left-turn lanes go
     return s.st === 'g' ? 'g' : s.st === 'y' ? 'y' : 'r';
   }
   canEnter(car, conn, distLeft) {
@@ -902,6 +906,8 @@ export class Net {
     if (n.sig) {
       const st = this.sigState(n, conn.in);
       if (st === 'r') { car.why = 'red'; return false; }
+      // the first car at the line takes a moment to notice the green and get going
+      if (car.v < .5 && distLeft < 6 && this.time - (n.sig.gStart ?? -99) < .6 + ((car.id * .618) % 1) * .9) { car.why = 'react'; return false; }
       if (st === 'y' && distLeft > car.v * car.v / (2 * 3.5) + 1) { car.why = 'red'; return false; }
     }
     for (const c of conn.conflicts) if (c.busy > 0) { car.why = 'busy'; return false; }
@@ -937,8 +943,10 @@ export class Net {
         const pedHold = s.call != null && this.time - s.call < 40 && s.callPh !== s.phase ? PED_WALK + PED_CLEAR : 0;
         s.end = !waitingHere && waitingElse ? Math.max(7, pedHold) : 32;
         if (s.t > s.end) { s.st = 'y'; s.t = 0; s.call = null; }
-      } else if (s.st === 'y' && s.t > 3) { s.st = 'a'; s.t = 0; }
-      else if (s.st === 'a' && s.t > 1.5) { s.st = 'g'; s.t = 0; s.phase = (s.phase + 1) % s.groups; }
+      } else if (s.st === 'y' && s.t > (s.yT || 3)) { s.st = 'a'; s.t = 0; }   // (yellow: longer on the faster roads)
+      else if (s.st === 'a' && s.t > 1.5) {   // after the all-red: the next direction, with a protected left arrow first if anyone's waiting to turn left
+        s.phase = (s.phase + 1) % s.groups; s.t = 0; s.gStart = this.time; s.st = this.leftWaiting(n, s.phase) ? 'l' : 'g';
+      } else if (s.st === 'l' && (s.t > 9 || (s.t > 3.5 && !this.leftWaiting(n, s.phase)))) { s.st = 'g'; s.t = 0; }
     }
     for (const l of this.lanes.values()) { if (l.cars.length > 1) l.cars.sort((a, b) => b.s - a.s); l.inc = 0; l.mq = null; l.vis = null; }
     // a car still easing over after a lane change is mostly in its old lane: the cars there keep behind it too

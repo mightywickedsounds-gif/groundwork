@@ -160,8 +160,8 @@ export function makeMaterials(maxAniso = 8, U = null) {
     tex: { brick: photo('brick', A), stone: photo('stone', A), stucco: photo('stucco', A), gravel: photo('gravel', A), shingle: photo('shingle', A), lawn: photo('lawn', A) },
   };
   // road paint: its vertex colour says how worn it is (new: bright and whole; old: dimmer, chipped and worn through in places)
-  const WEAR = `{ float wear = clamp((1. - vColor.r) * 4.2, 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
-     float chip = smoothstep(.7 - wear * .34, .76 - wear * .34, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
+  const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
+     float chip = smoothstep(.72 - wear * .26, .78 - wear * .26, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
   M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
   M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
   // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
@@ -179,7 +179,16 @@ export function makeMaterials(maxAniso = 8, U = null) {
             float wt = (1. - smoothstep(.14, .42, abs(abs(x) - .86))) * (.6 + .4 * pn1(vPw * .7));
             float od = (1. - smoothstep(.08, .36, abs(x))) * smoothstep(.35, .75, pn1(vPw * 1.9) * .6 + pn1(vPw * 5.) * .4);
             diffuseColor.rgb *= (1. - .11 * wt * (.3 + .7 * ageF)) * (1. - .2 * od * ageF) * (1. - .3 * vRoad.z * (1. - smoothstep(.3, 1.4, abs(x))) * smoothstep(.3, .7, pn1(vPw * 1.3)) * (.3 + .7 * ageF));
-          } }`);
+            // utility work: a trench cut across the road now and then (darker, newer asphalt with sealed edges), a long one
+            // down beside the curb on some stretches, and on old roads the odd pothole
+            float al = vMapUv.x / .085, tc = floor(al / 41.), tp = mod(al, 41.) - 20.5, th = ph1(vec2(tc, floor(vPw.x / 300.) + floor(vPw.y / 300.) * 7.));
+            if (th > .82 && abs(tp) < .4) diffuseColor.rgb *= abs(tp) > .33 ? .55 : .8;
+            float lc = floor(al / 90.), lh = ph1(vec2(lc + 3., floor(vPw.y / 250.)));
+            if (lh > .78 && mode < .6 && abs(abs(lat) - 2.6 - lh) < .3 && mod(al, 90.) > 12. && mod(al, 90.) < 70.) diffuseColor.rgb *= abs(abs(lat) - 2.6 - lh) > .24 ? .55 : .82;
+          }
+          vec2 pc = floor(vPw / 7.), pf = fract(vPw / 7.) - .5 - (vec2(ph1(pc + 2.), ph1(pc + 5.)) - .5) * .6; float ph = ph1(pc + 11.);
+          if (ph > .985 - ageF * .01 && ageF > .6 && mode > .1) { float d = length(pf * 7.) * (1. + .3 * (pn1(vPw * 3.) - .5)); diffuseColor.rgb *= d < .32 ? .35 : d < .42 ? 1.25 : 1.; }
+        }`);
     };
     M.asphalt.customProgramCacheKey = () => 'asphalt-aged'; }
   // the same concrete for slabs laid out in world space (house driveways, decks), and a plain one with no joints (gutters, curbs)
@@ -228,11 +237,16 @@ export function buildRoads(net, M, opt = {}) {
         // Its texture coordinates run along and across the road (tens of metres) so the shader can find the wheel paths
       const aB = ageOf(e.born), aW = e.wid != null && e.oldHw && e.oldHw < hw - .2 ? ageOf(e.wid) : aB, mode = e.ring ? 1 : e.oneway ? .75 : e.tl ? .5 : .25, cc = cumOf(c);
       const ow = aW !== aB ? e.oldHw : -1, wE = hw + (bare ? .12 : 0), cuts = ow > 0 ? [-wE, -ow, ow, wE] : [-wE, wE];
+      const bank = c.map((_, k) => { if (!(e.kind === 'avenue' || (e.nl || 1) > 1 || (opt.rural && opt.rural(e))) || k === 0 || k === c.length - 1) return 0;
+        const a = Math.atan2(c[k][1] - c[k - 1][1], c[k][0] - c[k - 1][0]), b = Math.atan2(c[k + 1][1] - c[k][1], c[k + 1][0] - c[k][0]); let d = b - a; d = Math.atan2(Math.sin(d), Math.cos(d));
+        return Math.max(-.06, Math.min(.06, -d / Math.max(1, (cc[k + 1] - cc[k - 1]) / 2) * 14)); });
       for (let j = 0; j + 1 < cuts.length; j++) {
         const age = ow > 0 && j !== 1 ? aW : aB, ids = [];
         for (let k = 0; k < c.length; k++) for (const o of [cuts[j], cuts[j + 1]]) {
           const x = c[k][0] + nr[k][0] * o, z = c[k][1] + nr[k][1] * o; A.curX = [age, mode, stopNear(e, x, z)];
-          ids.push(A.v(x, Y_ROAD, z, 0, 1, 0, cc[k] / 10, (mode === .75 ? o + hw : o) / 10));
+          // crowned (the surface falls away from the middle to drain) and banked into the bends on the main roads
+          const tilt = (e.oneway || e.ring ? 0 : .045 * o / wE) + bank[k];
+          ids.push(A.v(x, Y_ROAD, z, nr[k][0] * tilt, 1, nr[k][1] * tilt, cc[k] / 10, (mode === .75 ? o + hw : o) / 10));
         }
         for (let k = 0; k + 1 < c.length; k++) { A.up(ids[2 * k], ids[2 * k + 2], ids[2 * k + 3]); A.up(ids[2 * k], ids[2 * k + 3], ids[2 * k + 1]); }
       }

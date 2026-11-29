@@ -330,6 +330,7 @@ let sceneryG = null, countryG = null;
 function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
+  if (sceneryG && sceneryG.userData.bladeTex) sceneryG.userData.bladeTex.dispose();
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q, M); scene.add(sceneryG);
   disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE, tex: { grass: grassTex, dry: dryTex }, groundMat }); scene.add(countryG);
   townMask(city, maskData); maskTex.needsUpdate = true;
@@ -1152,7 +1153,9 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
   if (sig && on) { const sd = sig === 1 ? -1 : 1; for (const f of [h, -h]) flare(x + hx * f + rx * (w / 2 - .1) * sd, y + .7, z + hz * f + rz * (w / 2 - .1) * sd, sz * .8, AMBER);
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
+let drawDt = .016, drawLast = 0;
 function drawCars() {
+  { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   const cnt = {}; for (const k of kinds) cnt[k] = 0; nFl = 0; const ft = performance.now() / 1000;
   const lit = beamMat.opacity > .02; let nb = 0;
   flashes.length = 0; let nBlob = 0;
@@ -1161,7 +1164,10 @@ function drawCars() {
     const look = LOOK(c), m = fleet[look], i = cnt[look]++; if (i >= m.instanceMatrix.count) continue;
     const yaw = Math.atan2(-c.hz, c.hx) + (c.spin || 0);
     const cy = c.y || 0;
-    dummy.position.set(c.x, cy, c.z); dummy.rotation.set(0, yaw, (c.crashed ? .02 : 0) + (c.pitch || 0)); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+    // turning: how fast the heading swings, times speed = sideways pull; on the banked main roads the car tilts with the road into the bend
+    { const hp = c._hd ?? yaw; let dy = yaw - hp; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c._hd = yaw; const lat = Math.max(-6, Math.min(6, dy / Math.max(1e-3, drawDt) * (c.v || 0)));
+      const big = c.lane && c.lane.edge && (c.lane.edge.kind === 'avenue' || (c.lane.edge.nl || 1) > 1); c._lat = (c._lat || 0) + (lat - (c._lat || 0)) * Math.min(1, drawDt * 4); c._bank = big ? -c._lat * .006 : 0; }
+    dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set(c._bank || 0, yaw, (c.crashed ? .02 : 0) + (c.pitch || 0)); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
     if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, cy + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
     m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, c.type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : c.type === 'police' || c.type === 'ems' || c.type === 'fire' ? col.setRGB(1, 1, 1) : c.type === 'truck' ? carColor((c.color * 3) % 1, col) : carColor(c.color, col));

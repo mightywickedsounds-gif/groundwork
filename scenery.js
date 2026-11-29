@@ -12,12 +12,14 @@ const merge = list => { const g = mergeGeometries(list); g.computeBoundingSphere
 const MAT = {};
 const mat = (k, o) => MAT[k] || (MAT[k] = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, ...o }));
 
+// street names for roads you build yourself (the town's own roads have names from the street plan)
+const SPARE = ['Live Oak St', 'Cypress Dr', 'Mesquite Ln', 'Pecan St', 'Bluebonnet Dr', 'Comal St', 'Llano St', 'Guadalupe St', 'Juniper Way', 'Sycamore Ln', 'Hackberry Dr', 'Elm Ct', 'Cedar Ridge Dr', 'Limestone Ln', 'Ranch View Dr', 'Prairie Ln', 'Mockingbird Ln', 'Hillcrest Dr', 'River Oaks Dr', 'Agarita Ln', 'Post Oak Rd', 'Persimmon St', 'Caliche Rd', 'Windmill Dr'];
 // ---------- props (each merged into one geometry, then instanced) ----------
 const PROPS = {
   pole: () => merge([tint(new THREE.CylinderGeometry(.13, .17, 9.5, 7).translate(0, 4.75, 0), [.36, .27, .19]), tint(new THREE.BoxGeometry(.14, .14, 2.4).translate(0, 8.9, 0), [.33, .25, .18]),
     ...[-1.05, -.35, .35, 1.05].map(z => tint(new THREE.CylinderGeometry(.05, .05, .18, 5).translate(0, 9.06, z), [.85, .85, .8])), tint(new THREE.CylinderGeometry(.28, .28, .75, 8).translate(.32, 7.6, 0), [.55, .57, .58])]),
   hydrant: () => merge([tint(new THREE.CylinderGeometry(.16, .19, .62, 8).translate(0, .31, 0), [.75, .1, .08]), tint(new THREE.SphereGeometry(.17, 8, 5, 0, 6.3, 0, 1.6).translate(0, .62, 0), [.85, .7, .1]), tint(new THREE.CylinderGeometry(.07, .07, .42, 6).rotateZ(Math.PI / 2).translate(0, .42, 0), [.75, .1, .08])]),
-  blade: () => merge([tint(new THREE.CylinderGeometry(.045, .05, 3.2, 6).translate(0, 1.6, 0), [.55, .56, .58]), tint(new THREE.BoxGeometry(1.5, .26, .04).translate(.55, 3.05, 0), [.05, .38, .2]), tint(new THREE.BoxGeometry(.04, .26, 1.5).translate(0, 2.75, .55), [.05, .38, .2]), tint(new THREE.BoxGeometry(.05, .5, .5).rotateX(Math.PI / 4).translate(0, 2.2, 0), [.75, .08, .06])]),
+  blade: () => merge([tint(new THREE.CylinderGeometry(.045, .05, 3.65, 6).translate(0, 1.82, 0), [.55, .56, .58]), tint(new THREE.BoxGeometry(.05, .5, .5).rotateX(Math.PI / 4).translate(0, 2.2, 0), [.75, .08, .06])]),   // (the name blades on top: their own mesh)
   speed: () => merge([tint(new THREE.CylinderGeometry(.04, .045, 2.6, 6).translate(0, 1.3, 0), [.55, .56, .58]), tint(new THREE.BoxGeometry(.04, .9, .62).translate(0, 2.35, 0), [.95, .95, .93])]),
   bench: () => merge([tint(new THREE.BoxGeometry(1.8, .08, .45).translate(0, .45, 0), [.35, .22, .14]), tint(new THREE.BoxGeometry(1.8, .4, .06).translate(0, .72, -.2), [.35, .22, .14]), tint(new THREE.BoxGeometry(.08, .45, .45).translate(-.8, .22, 0), [.12, .12, .13]), tint(new THREE.BoxGeometry(.08, .45, .45).translate(.8, .22, 0), [.12, .12, .13])]),
   bin: () => merge([tint(new THREE.CylinderGeometry(.27, .24, .9, 10).translate(0, .45, 0), [.15, .26, .2]), tint(new THREE.CylinderGeometry(.29, .29, .06, 10).translate(0, .92, 0), [.1, .1, .1])]),
@@ -105,7 +107,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
   const nearNode = (e, s, m) => { const A = net.nodes.get(e.a), Bn = net.nodes.get(e.b), ta = A && A.edges.size > 1 ? net.trimOf(A) : 0, tb = Bn && Bn.edges.size > 1 ? net.trimOf(Bn) : 0; return s < ta + m || s > e.len - tb - m; };
   const spot = (e, s, side, o) => { const q = along(e.pts, e.cum, s), w = halfW(e) + o; return [q[0] - q[3] * w * side, q[1] + q[2] * w * side, Math.atan2(-q[3] * side, q[2] * side), q]; };
   const P = {}; for (const k of Object.keys(PROPS)) P[k] = [];
-  const lifted = [], paving = [], PKW = 1.45;
+  const lifted = [], paving = [], blades = [], PKW = 1.45;
   const wires = [];
   for (const e of net.edges.values()) {
     if (e.ring || e.lv || e.len < 20) continue;
@@ -152,12 +154,22 @@ export function buildScenery(net, city, life, Q, MM = null) {
     // bus stops along main roads in town
     if (big && e.len > 80 && hash(e.id, 77) < .45) { const s = e.len * (.3 + hash(e.id, 78) * .4), side = hash(e.id, 79) < .5 ? 1 : -1; const [x, z, yaw] = spot(e, s, side, WALK_W - .3); if (!blocked(x, z, -1.5)) P.shelter.push([x, z, yaw + Math.PI]); }
   }
-  // street-name blades at the corners
+  // street-name blades at the corners: one for each of the two streets that cross there, with its real name
+  const nameMemo = new Map(), nameOf = e => {
+    if (nameMemo.has(e.id)) return nameMemo.get(e.id);
+    let nm = city.nameOf ? city.nameOf(e) : null;
+    if (!nm) { const ch = net.roadChain ? net.roadChain(e) : [e], k = Math.min(...ch.map(f => f.id)); nm = SPARE[Math.floor(hash(k, 97, city.seed | 0) * SPARE.length)]; }
+    nameMemo.set(e.id, nm); return nm;
+  };
   for (const n of net.nodes.values()) {
     if (n.edges.size < 3 || n.ring) continue;
-    const e = net.edges.get([...n.edges][0]); if (!e) continue;
+    const es = [...n.edges].map(id => net.edges.get(id)).filter(f => f && !f.lv); const e = es[0]; if (!e) continue;
     const s = e.a === n.id ? net.trimOf(n) + 1 : e.len - net.trimOf(n) - 1, q = along(e.pts, e.cum, s), w = halfW(e) + WALK_W - .4;
-    P.blade.push([q[0] - q[3] * w, q[1] + q[2] * w, Math.atan2(-q[3], q[2])]);
+    const px = q[0] - q[3] * w, pz = q[1] + q[2] * w; P.blade.push([px, pz, Math.atan2(-q[3], q[2])]);
+    const hd = f => { const h = net.endHeading(f, n.id, false); return [h[0], h[1]]; }, dA = hd(e), nA = nameOf(e);
+    let best = null, bd = 2; for (const f of es) { if (f === e) continue; const d = hd(f), dot = Math.abs(d[0] * dA[0] + d[1] * dA[1]); if (nameOf(f) !== nA && dot < bd) { bd = dot; best = f; } }
+    blades.push([px - dA[0] * .8, pz - dA[1] * .8, Math.atan2(dA[1], dA[0]), 3.3, nA]);
+    if (best) { const dB = hd(best); blades.push([px - dB[0] * .8, pz - dB[1] * .8, Math.atan2(dB[1], dB[0]), 2.92, nameOf(best)]); }
   }
   // in front of the shops: benches, bins, planters; mailbox banks at the apartments (gas station posts stand at the pumps: draw.js)
   for (const b of B) {
@@ -185,6 +197,18 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const geo = MAT['g' + k] || (MAT['g' + k] = PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
     list.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); });
     m.castShadow = k === 'pole' || k === 'shelter' || Q.shadows > 1; m.receiveShadow = true; G.add(m);
+  }
+  if (blades.length && typeof document !== 'undefined') {   // the name blades: white on green, the name on both faces
+    const names = [...new Set(blades.map(b => b[4]))].slice(0, 128), cols = 4, rows = Math.ceil(names.length / cols), cv = document.createElement('canvas'); cv.width = 1024; cv.height = rows * 48;
+    const x = cv.getContext('2d');
+    names.forEach((nm, i) => { const cx = (i % cols) * 256, cy = Math.floor(i / cols) * 48; x.fillStyle = '#0d6b3a'; x.fillRect(cx, cy, 256, 48); x.strokeStyle = '#f2f2ee'; x.lineWidth = 3; x.strokeRect(cx + 4, cy + 4, 248, 40);
+      x.fillStyle = '#f7f7f2'; x.font = '800 27px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; let f = 27; while (x.measureText(nm).width > 236 && f > 14) { f -= 1; x.font = `800 ${f}px Overpass, sans-serif`; } x.fillText(nm, cx + 128, cy + 26); });
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    const m = new THREE.MeshStandardMaterial({ map: t, roughness: .5 });
+    m.onBeforeCompile = sh => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCell;').replace('#include <uv_vertex>', `#include <uv_vertex>\n vMapUv = (vec2(mod(aCell, ${cols}.), ${rows - 1}. - floor(aCell / ${cols}.)) + uv) / vec2(${cols}., ${rows}.);`); };
+    const g = new THREE.BoxGeometry(2.1, .36, .035), im = new THREE.InstancedMesh(g, m, blades.length), cell = new Float32Array(blades.length);
+    blades.forEach((b, i) => { dummy.position.set(b[0], .16 + b[3], b[1]); dummy.rotation.set(0, -b[2], 0); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); cell[i] = Math.max(0, names.indexOf(b[4])); });
+    g.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 1)); im.castShadow = Q.shadows > 1; G.add(im); G.userData.bladeTex = t;
   }
   // slabs lifted by tree roots, and the wider downtown sidewalk: the same concrete panels as the sidewalk
   if (MM && MM.walk) for (const [list, mk] of [[lifted, (q, d) => { d.position.set(q[0], .165, q[1]); d.rotation.set(q[4], q[2], q[5], 'YXZ'); d.scale.set(1.45, .06, q[3]); }], [paving, (q, d) => { d.position.set(q[0], .16 - .03, q[1]); d.rotation.set(0, q[2], 0); d.scale.set(1.5, .06, 2.5); }]]) {

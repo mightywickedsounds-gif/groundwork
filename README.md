@@ -488,3 +488,11 @@ Soak test after batch 7: passed at desktop and phone size (no page errors, nothi
 
 Tests after batch 8: bridge, build (0 roads crossing without a junction) and lanes pass.
 
+**Batch 9 (items 31-34): street details and smarter lights**
+- **31. Road repairs.** On top of the crack sealant and square repair patches from before, some stretches now have a trench cut across the road (darker filled strip with sealed edges) or a long one down beside the curb, and old roads get the odd pothole (dark hole, lighter broken edge). All placed by position, nothing random.
+- **32. Crowned and banked roads.** The road surface is shaded as if it falls away from the middle to drain, and on the main roads and highways it banks into the bends. Cars on those roads tilt with the bank as they go round.
+- **33. Traffic lights.** Turn lanes get a protected left arrow (only the left turners go, for up to 9 s) before the straight-ahead green whenever someone is waiting to turn; yellow lasts 4 s on main roads and 3 s on streets; the 1.5 s all-red gap was already there; and the first car at the line takes a moment (0.6 to 1.5 s) to get going when the light turns green.
+- **34. Street names on the blades.** The green blades at each corner now show the names of the two streets that cross there (from the street plan; roads you build get a name from a list of local-sounding ones, the same all along a road). They're larger than before so they can be read when zoomed in.
+
+Tests after batch 9: life, law and lanes pass; the one-day traffic test runs about the same with lights on every junction as without (403 against 420 trips, 2 against 3 drivers giving up).
+
