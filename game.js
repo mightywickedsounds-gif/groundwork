@@ -281,7 +281,7 @@ function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0 });
-  buildWork();
+  buildWork(); buildPuddles();
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
   // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
   for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
@@ -1338,7 +1338,8 @@ function lighting(hour, t = performance.now() / 1000) {
   const sunUp = Math.max(0, e);
   // the weather changes from day to day: clear, a few clouds, partly cloudy (it blends across the day)
   const dayF = S ? S.time / DAY : 0, wh = d => { const v = Math.sin(Math.floor(d) * 12.9898 + ((S && S.seed) || 0) * .0137) * 43758.5453; return v - Math.floor(v); };
-  const f = dayF - Math.floor(dayF), cover = .12 + .72 * (wh(dayF) * (1 - f) + wh(dayF + 1) * f);
+  const f = dayF - Math.floor(dayF); let cover = .12 + .72 * (wh(dayF) * (1 - f) + wh(dayF + 1) * f);
+  const wx = weatherAt(S ? S.time : 0); WX.rain = wx.rain; WX.wet = wx.wet; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
   U.uCover.value = cover; sky.U.uCloud.value = cover;
   sun.intensity = (3.7 * Math.pow(sunUp, .3) * (1 - night)) * (1 - .3 * cover * cover) + .9 * night;
   const warm = 1 - Math.min(1, Math.max(0, e0) * 3.4);   // (warm light only around sunrise and sunset)
@@ -1357,6 +1358,8 @@ function lighting(hour, t = performance.now() / 1000) {
   renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4;
+  puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
+  if (countryG && countryG.userData.glow) countryG.userData.glow(night);
   { const k = .55 + night * 2.2; reflMatW.color.setRGB(.6 * k, .62 * k, .64 * k); reflMatY.color.setRGB(.7 * k, .55 * k, .15 * k); }
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
@@ -1369,6 +1372,50 @@ function lighting(hour, t = performance.now() / 1000) {
   for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);
   if (M.car) M.car.envMapIntensity = 1.2 - dark * .5;
   return night;
+}
+// ---- weather: on about one day in five it rains for a few hours; the roads stay wet (puddles) for a while after ----
+const WX = { rain: 0, wet: 0 };
+function weatherAt(time) {
+  const seed = (S && S.seed) || 0, H = time / DAY * 24, rnd = (d, k) => { const v = Math.sin(d * 91.7 + k * 17.3 + seed * .0131) * 43758.5453; return v - Math.floor(v); };
+  let rain = 0, wet = 0, gloom = 0;
+  for (const d of [Math.floor(time / DAY) - 1, Math.floor(time / DAY)]) {
+    if (rnd(d, 1) > .2) continue;
+    const t0 = d * 24 + 5 + rnd(d, 2) * 13, t1 = t0 + 1.5 + rnd(d, 3) * 4;
+    if (H > t0 - .4 && H < t1 + .4) rain = Math.max(rain, Math.min(1, (H - t0 + .4) / .8, (t1 + .4 - H) / .8) * (.6 + .4 * rnd(d, 4)));
+    if (H > t0) wet = Math.max(wet, H < t1 ? Math.min(1, (H - t0) / .5) : Math.max(0, 1 - (H - t1) / 5));
+    gloom = Math.max(gloom, .95 * Math.max(0, 1 - Math.max(t0 - 3 - H, H - t1 - 2, 0) / 3));
+  }
+  return { rain, wet, gloom };
+}
+// puddles: in the low spots by the gutters, glossy and dark, reflecting the sky (and a warm glint of the street lights at night)
+let puddleM = null;
+const puddleMat = (() => {
+  const S2 = 128, c = document.createElement('canvas'); c.width = c.height = S2; const g2 = c.getContext('2d'), img = g2.createImageData(S2, S2);
+  for (let y = 0; y < S2; y++) for (let x = 0; x < S2; x++) { const u = x / S2 * 2 - 1, v = y / S2 * 2 - 1, a = Math.atan2(v, u), r = Math.hypot(u, v) / (.75 + .18 * Math.sin(a * 3 + 1) + .08 * Math.sin(a * 7)); const al = Math.max(0, Math.min(255, (1 - r) * 900)); img.data[(y * S2 + x) * 4] = img.data[(y * S2 + x) * 4 + 1] = img.data[(y * S2 + x) * 4 + 2] = al; img.data[(y * S2 + x) * 4 + 3] = 255; }   // (an alpha map reads the green channel)
+  g2.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(c);
+  return new THREE.MeshStandardMaterial({ color: 0x5d6670, alphaMap: t, transparent: true, opacity: 0, roughness: .06, metalness: .75, envMapIntensity: 1.3, emissive: 0x000000, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+})();
+function buildPuddles() {
+  if (puddleM) { scene.remove(puddleM); puddleM.dispose(); puddleM = null; }
+  const L = [];
+  for (const e of net.edges.values()) {
+    if (e.lv || e.ring || e.len < 20) continue; const hw = halfW(e);
+    for (let s = 8; s < e.len - 8; s += 13) { const h = hsh(e.id * 131 + Math.floor(s), 7); if (h > .32) continue; const sd = h < .16 ? 1 : -1, q = along(e.pts, e.cum, s), o = hw - .9 - h * 2.5, r = 1.6 + h * 8;
+      L.push([q[0] - q[3] * o * sd, q[1] + q[2] * o * sd, Math.atan2(-q[3], q[2]), r]); }
+  }
+  if (!L.length) return;
+  puddleM = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), puddleMat, L.length);
+  L.forEach((q, i) => { dummy.position.set(q[0], .047, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(q[3] * 1.5, 1, q[3]); dummy.updateMatrix(); puddleM.setMatrixAt(i, dummy.matrix); });
+  dummy.scale.set(1, 1, 1); puddleM.receiveShadow = true; puddleM.renderOrder = 2; scene.add(puddleM);
+}
+// expansion joints on the bridges: a thump when a car goes over one near the camera
+function jointThumps() {
+  const J = roadsG && roadsG.userData.joints; if (!J || !J.length || cam.dist > 260) return;
+  for (const j of J) for (const c of net.cars) {
+    if (c.hide || Math.abs(c.x - j[0]) > 6 || Math.abs(c.z - j[2]) > 6) continue;
+    const d = (c.x - j[0]) * Math.cos(j[3]) - (c.z - j[2]) * Math.sin(j[3]), was = c._jd && c._jd.get(j); (c._jd || (c._jd = new Map())).set(j, d);
+    if (was != null && Math.sign(was) !== Math.sign(d) && Math.abs(was - d) < 3) sound.thump(Math.min(1, 140 / (cam.dist + Math.hypot(c.x - cam.x, c.z - cam.z))), c.type === 'truck' || c.type === 'bus');
+  }
 }
 // the clock runs three times faster late at night (little traffic, nothing to wait for)
 const clockRate = h => (h >= 21.5 || h < 5) ? 3 : 1;
@@ -1499,9 +1546,15 @@ const sound = (() => {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .2); g.gain.setValueAtTime(v, t + 3.2); g.gain.linearRampToValueAtTime(0, t + 3.6);
     o.connect(f).connect(g).connect(ctx.destination); o.start(t); o.stop(t + 3.7);
   }
+  // a bridge joint: a low double thump (a heavier one for trucks and buses)
+  function thump(v, heavy) {
+    if (!ctx || !on || v < .05) return; const t = ctx.currentTime;
+    for (const dt of [0, heavy ? .16 : .09]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(heavy ? 70 : 95, t + dt); o.frequency.exponentialRampToValueAtTime(40, t + dt + .12);
+      g.gain.setValueAtTime(0, t + dt); g.gain.linearRampToValueAtTime(.12 * v, t + dt + .008); g.gain.exponentialRampToValueAtTime(.0001, t + dt + .16); o.connect(g).connect(ctx.destination); o.start(t + dt); o.stop(t + dt + .2); }
+  }
   function honk(x, z) { if (!ctx || !on) return; const d = Math.hypot(x - cam.x, z - cam.z), v = Math.min(1, 160 / (cam.dist + d)); if (v > .25) horn(v * 1.4); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); return on; }
-  return { start, tick, magic, coin, siren, honk, toggle, get on() { return on; } };
+  return { start, tick, magic, coin, siren, honk, thump, toggle, get on() { return on; } };
 })();
 
 // ---------------- menus ----------------
@@ -1589,7 +1642,7 @@ function frame(now) {
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
-  drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
@@ -1606,7 +1659,7 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },

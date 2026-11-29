@@ -210,7 +210,7 @@ export function buildRoads(net, M, opt = {}) {
   const PKW = 1.45, PW = new Geo(), parkway = e => e.kind === 'street' && (e.nl || 1) === 1 && !e.tl && !e.ring && !e.oneway && Math.hypot(e.cx, e.cz) > (opt.coreR || 0);
   const nodes = net.nodes, ringCenters = new Map(), deco = [];
   for (const n of nodes.values()) if (n.ring && !ringCenters.has(n.ring)) ringCenters.set(n.ring, net.ringCenter(n.ring));
-  const lamps = [], reflectors = [];
+  const lamps = [], reflectors = [], joints = [];
   const day = opt.day ?? 0, ageOf = b => b == null || b < -50 ? 1 : Math.max(0, Math.min(1, (day - b) / 12));   // 0 brand new .. 1 weathered (12 days)
   // how close a point is to where cars stop for a junction (oil drips, darker asphalt)
   const stopNear = (e, x, z) => { let f = 0; for (const nid of [e.a, e.b]) { const n = nodes.get(nid); if (!n || n.edges.size < 3) continue; const d = Math.hypot(x - n.x, z - n.z) - (n.trim || 0); f = Math.max(f, 1 - Math.max(0, d) / 16); } return f; };
@@ -399,6 +399,7 @@ export function buildRoads(net, M, opt = {}) {
     for (const q of sp) for (const [s, dir] of [[q[0], -1], [q[1], 1]]) {
       if (s <= F0 || s >= F1) continue;
       const p = along(e.pts, e.cum, s), y = edgeH(e, s), n = [-p[3], p[2]], d = [p[2] * dir, 0, p[3] * dir];
+      if (up) joints.push([p[0], y + Y_ROAD + .012, p[1], Math.atan2(-p[3], p[2]), hw * 2 + .2]);   // a steel expansion joint where the deck meets the abutment
       const L = [p[0] - n[0] * BO, p[1] - n[1] * BO], R = [p[0] + n[0] * BO, p[1] + n[1] * BO], col = up ? [.8, .8, .8] : [.7, .7, .7];
       const y0 = up ? 0 : CEIL, y1 = up ? y - DECK : 0;
       if (y1 - y0 < .1) continue;
@@ -620,7 +621,11 @@ export function buildRoads(net, M, opt = {}) {
     m.renderOrder = -10; m.frustumCulled = false; g.add(m);
   }
   if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4)));
-  g.userData.reflectors = reflectors;
+  g.userData.reflectors = reflectors; g.userData.joints = joints;
+  if (joints.length) {   // the joints: dark steel finger plates across the deck
+    const jm = new THREE.InstancedMesh(M.jointGeo || (M.jointGeo = new THREE.BoxGeometry(.32, .02, 1)), M.jointMat || (M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 })), joints.length), d = new THREE.Object3D();
+    joints.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(0, q[3], 0); d.scale.set(1, 1, q[4]); d.updateMatrix(); jm.setMatrixAt(i, d.matrix); }); jm.receiveShadow = true; g.add(jm);
+  }
   add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.roadMark); add(MY, M.roadMarkY); add(IS, M.island);
   add(PW, M.parkway || (M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5)));
   if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6)));

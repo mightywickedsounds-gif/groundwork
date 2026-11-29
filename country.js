@@ -668,6 +668,55 @@ export function buildCountry(net, city, Q, opt = {}) {
   }
   const cap = Q.shadows > 0 ? 9000 : 3500, every = Math.max(1, hillTrees.length / cap);   // (thinned evenly all the way round)
   G.userData.trees = G.userData.trees.concat(hillTrees.filter((_, k) => Math.floor(k / every) !== Math.floor((k - 1) / every)));
+  // ---- the country highways: rumble strips on the shoulder, white delineator posts, mile markers, guardrails on the bends ----
+  const rum = { p: [], uv: [], i: [] }, dels = [], delGlow = [], miles = [], rails = [], railPosts = [];
+  for (const e of net.edges.values()) {
+    if (!rural(e) || e.lv || e.ring || e.len < 40) continue;
+    const hw = halfW(e);
+    for (const side of [-1, 1]) {
+      // rumble strip: just outside the edge line, a groove every 30 cm (one textured strip)
+      let prev = null;
+      for (let s = 3; s <= e.len - 3; s += 4) {
+        const q = along(e.pts, e.cum, s), row = [];
+        for (const o of [hw + .15, hw + .55]) { row.push(rum.p.length / 3); rum.p.push(q[0] - q[3] * o * side, .031, q[1] + q[2] * o * side); rum.uv.push(s / .3, o === hw + .15 ? 0 : 1); }
+        if (prev) rum.i.push(prev[0], row[0], row[1], prev[0], row[1], prev[1]); prev = row;
+      }
+      for (let s = 20 + hash(e.id, side, 51) * 30; s < e.len - 10; s += 60) {   // delineators: a white post with a reflector facing the traffic
+        const q = along(e.pts, e.cum, s), o = hw + 3.7, x = q[0] - q[3] * o * side, z = q[1] + q[2] * o * side; if (!K.open(x, z, .5) && !K.town(x, z)) continue;
+        dels.push([x, 0, z, Math.atan2(-q[3], q[2]) + (side > 0 ? 0 : Math.PI), 1]); delGlow.push([x, 0, z, Math.atan2(-q[3], q[2]) + (side > 0 ? 0 : Math.PI), 1]);
+      }
+      if (side > 0) for (let s = 120 + hash(e.id, 52) * 200; s < e.len - 20; s += 400) { const q = along(e.pts, e.cum, s), o = hw + 4.2; miles.push([q[0] - q[3] * o, 0, q[1] + q[2] * o, Math.atan2(-q[3], q[2]), 1]); }
+      // guardrail round the outside of the tighter bends
+      let run = null;
+      for (let s = 15; s < e.len - 15; s += 2) {
+        const a = along(e.pts, e.cum, s - 12), b = along(e.pts, e.cum, s + 12); let d = Math.atan2(b[3], b[2]) - Math.atan2(a[3], a[2]); d = Math.atan2(Math.sin(d), Math.cos(d));
+        const R = 24 / Math.max(1e-4, Math.abs(d)), outside = d * side < 0;   // (turning one way: the rail goes on the other side)
+        const q = along(e.pts, e.cum, s), o = hw + 2.9, x = q[0] - q[3] * o * side, z = q[1] + q[2] * o * side;
+        if (R < 320 && outside && !K.town(x, z)) { railPosts.push([x, 0, z, Math.atan2(-q[3], q[2]), 1]); if (run) rails.push([(run[0] + x) / 2, 0, (run[1] + z) / 2, Math.atan2(-(z - run[1]), x - run[0]), Math.hypot(x - run[0], z - run[1]), 1, 1]); run = [x, z]; }
+        else run = null;
+      }
+    }
+  }
+  // guardrails each side of a low-water crossing too (a drop into the creek)
+  for (const sl of slabs) for (const sg of [-1, 1]) for (let f = -9; f <= 9; f += 2) {
+    const yaw = sl[3], dx = Math.sin(yaw), dz = Math.cos(yaw), nx = dz, nz = -dx, o = sl[4] / 2 + .4, x = sl[0] + dx * f + nx * o * sg, z = sl[2] + dz * f + nz * o * sg;
+    railPosts.push([x, 0, z, yaw - Math.PI / 2, 1]); if (f > -9) { const px = x - dx * 2, pz = z - dz * 2; rails.push([(px + x) / 2, 0, (pz + z) / 2, yaw - Math.PI / 2, 2, 1, 1]); }
+  }
+  if (rum.i.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(rum.p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(rum.uv, 2)); g.setIndex(rum.i);
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(rum.p.map((v, k) => k % 3 === 1 ? 1 : 0), 3));
+    if (!GEO.rumMat && typeof document !== 'undefined') { const c = document.createElement('canvas'); c.width = 16; c.height = 4; const x = c.getContext('2d'); x.fillStyle = 'rgba(0,0,0,0)'; x.fillRect(0, 0, 16, 4); x.fillStyle = 'rgba(20,20,22,.55)'; x.fillRect(0, 0, 6, 4);
+      const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; GEO.rumMat = new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: .9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); }
+    if (GEO.rumMat) { const m = new THREE.Mesh(g, GEO.rumMat); m.receiveShadow = true; G.add(m); }
+  }
+  inst(G, geo('delPost', () => tint(new THREE.BoxGeometry(.1, 1.15, .06).translate(0, .57, 0), lin(.92, .92, .9))), dels, false);
+  inst(G, geo('milePost', () => merge([tint(new THREE.BoxGeometry(.06, 1.3, .06).translate(0, .65, 0), lin(.55, .56, .58)), tint(new THREE.BoxGeometry(.03, .55, .3).translate(.04, 1.3, 0), lin(.05, .38, .2)), tint(new THREE.BoxGeometry(.032, .3, .2).translate(.045, 1.27, 0), lin(.9, .9, .88))])), miles, false);
+  inst(G, geo('railPost', () => tint(new THREE.BoxGeometry(.15, .8, .15).translate(0, .4, 0), lin(.6, .58, .5))), railPosts, false);
+  inst(G, geo('rail', () => tint(new THREE.BoxGeometry(1, .32, .08).translate(0, .62, .1), lin(.72, .74, .75))), rails, Q.shadows > 1);
+  if (delGlow.length) { GEO.delGlowMat = GEO.delGlowMat || new THREE.MeshBasicMaterial({ color: 0x664a14, toneMapped: false });
+    const m = new THREE.InstancedMesh(geo('delGlow', () => new THREE.BoxGeometry(.08, .18, .02).translate(0, 1, .04)), GEO.delGlowMat, delGlow.length), d = new THREE.Object3D();
+    delGlow.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(0, q[3] - Math.PI / 2, 0); d.updateMatrix(); m.setMatrixAt(i, d.matrix); }); G.add(m); }
+  G.userData.glow = n => { if (GEO.delGlowMat) GEO.delGlowMat.color.setRGB(.35 + n * 1.6, .26 + n * 1.1, .08 + n * .3); };
   G.userData.vacant = seen;   // (for the footpaths: where the empty lots are)
   G.userData.animals = beasts.length; G.userData.info = { hf: hf.slice(20, 23).map(t => [t[0] | 0, t[2] | 0]), corr: CORR.map(c => c[Math.min(c.length - 1, 12)].map(v => v | 0)), ponds: towers.map(t => [t[0] | 0, t[2] | 0]), vacant: seen.slice(0, 4).map(v => [v[0] | 0, v[1] | 0]), creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
   G.userData.tick = dt => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); };

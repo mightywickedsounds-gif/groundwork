@@ -505,3 +505,10 @@ Soak test after batch 9: passed at desktop and phone size.
 
 Tests after batch 10: life and lanes pass; the one-day car and walker check shows the same kinds of problems and numbers as before.
 
+**Batch 11 (items 38-40): bridges, country highways, rain puddles**
+- **38. Expansion joints.** Where an overpass deck meets its abutments there's now a dark steel joint across the road, and when a car near the camera goes over one you hear a low double thump (heavier for trucks and buses).
+- **39. Country highways.** Rumble strips on the shoulder just outside the edge line, white delineator posts every 60 m with a reflector that glows amber at night, small green mile markers, and galvanized guardrail round the outside of the tighter bends and on both sides of each low-water crossing.
+- **40. Rain and puddles.** The weather now has rainy days (about one in five, a few hours of rain at a time; the sky clouds over heavily). The roads stay wet for about five hours after it stops: puddles lie in the low spots by the gutters, glossy enough to reflect the sky, with a warm glint of the lights at night. (The rain itself, wet roads and the rest of the weather come with items 83-84.)
+
+Tests after batch 11: bridge passes.
+
