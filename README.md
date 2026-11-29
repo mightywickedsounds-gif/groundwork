@@ -541,3 +541,12 @@ Soak test after batch 13: passed at desktop and phone size.
 
 Tests after batch 14: life passes.
 
+Soak test after batch 14: passed at desktop and phone size.
+
+**Batch 15 (items 51 and 26): civic buildings and school zones**
+- **51. Civic buildings.** Four new things to build (Build tool): a Post Office, a Library, a Church and an Elementary School. Like the police and fire stations, the town pays a small upkeep for them and nobody shops there, but they bring jobs (postmaster, librarians, pastor, teachers, a crossing guard...). The church has a pitched roof, ordinary windows and a white steeple with a cross; the school, library and post office fly a flag out front; the school has a playground behind (swings, a slide, a climbing frame on mulch), a yellow school bus out front and a marquee sign by the road.
+- **Kids go to school.** On school days (five days in seven) children who live within walking distance walk to the nearest school between about 7:10 and 8:10 and walk home at a quarter past three. On Sunday mornings about a third of the grown-ups without work that day drive to the nearest church.
+- **26. School zones.** The roads round a school become a school zone: SCHOOL painted in each lane coming in, a yellow school sign with a 20 mph plate at each end with two amber lights that flash for half an hour round the morning bell and the afternoon one, when drivers slow to 20 mph. A crossing guard in hi-vis with a red stop paddle stands at the crosswalk nearest the school while the lights flash.
+
+Tests after batch 15: life and law pass; a separate check put a school and a church in the starting town and saw all 11 of its children at school at once in the morning.
+

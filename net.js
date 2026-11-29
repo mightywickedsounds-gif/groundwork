@@ -72,6 +72,7 @@ export function bulbAt(n, e) {
 export const kerbLat = (l, w = 1.85) => l && l.edge && !l.conn ? Math.max(.2, halfW(l.edge) - Math.abs(l.off || 0) - w / 2 - .3) : .5;
 
 // speed humps on some quiet house streets (picked by where the street is): one at a third and two thirds of the way
+export const SCHOOL_V = 8.9;   // 20 mph
 export const HUMP_H = .08, HUMP_L = 3.6, HUMP_V = 3.6;
 const hashN = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 export function humpsOf(e) {
@@ -1006,6 +1007,7 @@ export class Net {
       const idx = lane.cars.indexOf(car);
       let gap = 1e4, lv = 0, ahead = lane.len - car.s, v0 = lane.vmax * car.slow * (car.siren || car.flee || car.chase ? 1.45 : car.reckless ? 1.22 : 1);
       if (car.aside) v0 = Math.min(v0, 2.5);
+      if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
       let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside) li--;   // a car pulled over to the side: drive on past it
       if (li >= 0) { const L = lane.cars[li]; gap = L.s - L.len - car.s; lv = L.v; car.gw = 'leader'; car.ldr = L; } else { car.gw = 'free'; car.ldr = null; }

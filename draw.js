@@ -559,6 +559,9 @@ export function buildRoads(net, M, opt = {}) {
     const ch = net.roadChain ? net.roadChain(e) : [e], k0 = Math.min(...ch.map(f => f.id)); if (((k0 * 2654435761) >>> 0) % 100 > 30) continue;
     for (let s0 = 25; s0 < e.len - 25; s0 += 55) for (const sd of [1, -1]) { const p = along(e.pts, e.cum, s0 + sd * 4), o = laneOff(e, 0) + .55, dx = p[2] * sd, dz = p[3] * sd; word(2, p[0] - p[3] * o * sd, p[1] + p[2] * o * sd, dx, dz, 2.4, 1.1); }
   }
+  // school zones: SCHOOL painted in each lane coming in at both ends
+  if (opt.school) for (const id of opt.school) { const e = net.edges.get(id); if (!e || e.len < 40 || e.lv || e.ring) continue;
+    for (const L of e.lanes || []) { if (L.pk || L.len < 30) continue; const q = along(L.pts, L.cum, 14); word(1, q[0], q[1], q[2], q[3], 3.2, 2.2); } }
   // speed humps: a raised hump of asphalt across the street with white bars on the crown
   for (const e of net.edges.values()) for (const hs of e.humps || []) {
     const hw = hwOf(e), rows = [], aH = ageOf(e.born); A.curX = [aH, 0, 0];
@@ -1013,7 +1016,7 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
   g.userData.blist = B;
-  const boxesC = [];   // coloured boxes: odds and ends round the buildings and lots
+  const boxesC = [], spires = [];   // coloured boxes: odds and ends round the buildings and lots
   const T = M.tex;
   // each building's own frame: x axis (cos, sin), front = the side facing its street
   const frame = b => {
@@ -1047,7 +1050,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     dummy.position.set(b.x, 0, b.z); dummy.rotation.set(0, ry, 0); dummy.scale.set(b.w, b.h, b.d); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix);
     const c = facadeOf(b); col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); bm.setColorAt(i, col); wallA[i] = c[3];
     const core = Math.hypot(b.x, b.z) < 175 && b.kind !== 'house';
-    info.set([STYLE[b.kind] ?? 3, b.h, b.tone, core ? 1 : 0], i * 4);
+    const civic = b.biz && (b.biz.t === 'church' || b.biz.t === 'library' || b.biz.t === 'post' || b.biz.t === 'school');
+    info.set([b.biz && b.biz.t === 'church' ? 2 : civic ? 1 : STYLE[b.kind] ?? 3, b.h, b.tone, core && !civic ? 1 : 0], i * 4);   // (civic buildings: ordinary windows, no shopfront)
     const F = frame(b), hr = (k) => ((b.tone * 9301 + b.id * 49297 + k * 233) % 1000) / 1000;
     if (b.roof) {
       const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3;
@@ -1129,7 +1133,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         if (b.kind === 'big') for (let x = -b.w / 2 + 8; x < b.w / 2 - 6; x += 12) for (let z = -b.d / 2 + 8; z < b.d / 2 - 6; z += 14) { const p = at(x, z); bits.push([p[0], b.h, p[1], 2.4, .25, 2.4, ry, -1]); }
       }
       // shopfront canopy along the street side of stores and town-centre buildings
-      if ((b.kind === 'shop' || b.kind === 'big' || core) && F.hw > 4) {
+      if ((b.kind === 'shop' || b.kind === 'big' || core) && F.hw > 4 && !(b.biz && b.biz.t === 'church')) {
         const dep = b.kind === 'big' ? 3.5 : 2.4, len = b.kind === 'big' ? Math.min(24, F.hw) : F.hw * 2 - 1.5, y = b.kind === 'big' ? 4.4 : 3.25;
         const a = AWN[Math.floor(b.tone * 53) % AWN.length];
         awn.push([b.x + F.n[0] * (F.hf + dep / 2), b.z + F.n[1] * (F.hf + dep / 2), len, dep, y, Math.atan2(-F.t[1], F.t[0]), a]);
@@ -1458,6 +1462,42 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         boxesC.push([c[0], 1.15, c[1], L2, .05, .05, yw, .08, .08, .09], [c[0], .1, c[1], L2, .05, .05, yw, .08, .08, .09]);
         for (let f = 0; f <= 1.001; f += 1 / Math.round(L2 / 1.2)) boxesC.push([A2[0] + (B2[0] - A2[0]) * f, 0, A2[1] + (B2[1] - A2[1]) * f, .04, 1.2, .04, yw, .08, .08, .09]); }
     }
+  }
+  // schools: a flagpole out front, a playground behind (swings, a slide, a climbing frame on mulch), a yellow bus by the door
+  // churches: a steeple over the front door; libraries and post offices: a flagpole
+  const flags = [];
+  for (const b of B) {
+    if (!b.biz || !['school', 'church', 'library', 'post'].includes(b.biz.t)) continue;
+    const F = frame(b), P = (n2, t2) => [b.x + F.n[0] * n2 + F.t[0] * t2, b.z + F.n[1] * n2 + F.t[1] * t2], yawT = Math.atan2(-F.t[1], F.t[0]);
+    if (b.biz.t !== 'church') { const fp = P(F.hf + 6, F.hw * .55); flags.push([fp[0], fp[1], yawT]); }
+    if (b.biz.t === 'church') {
+      const tw = P(F.hf - 2, 0); boxesC.push([tw[0], 0, tw[1], 3.4, b.h + 4.5, 3.4, yawT, ...facadeOf(b).slice(0, 3)]);
+      spires.push([tw[0], b.h + 4.5, tw[1], yawT]);
+    }
+    if (b.biz.t === 'school') {
+      const pg = P(-(F.hf + 12), 0), ok = !(opt.net && (h2 => h2 && h2.d < halfW(h2.e) + WALK_W + 12)(opt.net.nearestEdge(pg[0], pg[1], 30)));
+      if (ok) {
+        const R = (n2, t2) => P(-(F.hf + 12) + n2, t2);
+        mulch.flat(R(-8, -12), R(-8, 12), R(8, 12), R(8, -12), .045);
+        for (const t2 of [-8, -4]) { const c = R(0, t2); boxesC.push([c[0], 2.5, c[1], .12, .12, 3.4, yawT + Math.PI / 2, .75, .15, .1]);   // swing frame top bar
+          for (const [dn, dt] of [[-1.3, -1.6], [1.3, -1.6], [-1.3, 1.6], [1.3, 1.6]]) { const q2 = R(dn * .5, t2 + dt); boxesC.push([q2[0], 0, q2[1], .1, 2.55, .1, yawT, .75, .15, .1]); }
+          for (const dt of [-.8, .8]) { const q2 = R(0, t2 + dt); boxesC.push([q2[0], .5, q2[1], .5, .06, .25, yawT, .1, .1, .1], [q2[0], .56, q2[1], .03, 1.95, .03, yawT, .5, .5, .5]); } }
+        { const c = R(0, 4); boxesC.push([c[0], 0, c[1], 2, 2, 2, yawT, .15, .35, .7], [c[0], 2, c[1], 2.2, .15, 2.2, yawT, .95, .75, .1]); const sl = R(2.4, 4); boxesC.push([sl[0], .9, sl[1], .9, .08, 3.6, yawT + .0, .9, .2, .15]); }
+        { const c = R(0, 9); for (let k = 0; k < 4; k++) for (let j = 0; j < 3; j++) { const q2 = R(-1.5 + k, 8 + j); boxesC.push([q2[0], 0, q2[1], .06, 1.6, .06, yawT, .2, .5, .25]); } boxesC.push([c[0], 1.6, c[1], 3.2, .06, 2.2, yawT, .2, .5, .25]); }
+      }
+      const bus = P(F.hf + 4.5, -F.hw * .3); boxesC.push([bus[0], .45, bus[1], 11, 2.6, 2.5, yawT, .95, .65, .05], [bus[0], .15, bus[1], 10, .4, 2.2, yawT, .08, .08, .08], [bus[0], 2.1, bus[1], 10.6, .6, 2.52, yawT, .12, .14, .16]);
+      const mq = P(F.hf + 9, -F.hw * .75); boxesC.push([mq[0], 0, mq[1], .3, 1.2, .3, yawT, .4, .4, .42], [mq[0], 1.2, mq[1], 2.8, 1.2, .35, yawT, .92, .9, .84]);   // the marquee by the road
+    }
+  }
+  if (flags.length) {
+    const fg = M.flagGeo || (M.flagGeo = mergeGeometries([paint(new THREE.CylinderGeometry(.05, .08, 9, 6).translate(0, 4.5, 0), [.82, .82, .84]), paint(new THREE.SphereGeometry(.1, 6, 4).translate(0, 9.05, 0), [.85, .7, .2]),
+      paint(new THREE.BoxGeometry(1.6, .95, .02).translate(.85, 8.3, 0), [.7, .1, .12]), paint(new THREE.BoxGeometry(.62, .52, .025).translate(.36, 8.52, 0), [.12, .2, .45])]));
+    const fm = new THREE.InstancedMesh(fg, M.signal || (M.signal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: .3 })), flags.length);
+    flags.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[2] + .6, 0); dummy.updateMatrix(); fm.setMatrixAt(i, dummy.matrix); }); fm.castShadow = true; g.add(fm);
+  }
+  if (spires.length) {
+    const sm = new THREE.InstancedMesh(M.spireGeo || (M.spireGeo = mergeGeometries([paint(new THREE.ConeGeometry(2.3, 7, 4).rotateY(Math.PI / 4).translate(0, 3.5, 0), [.92, .92, .9]), paint(new THREE.BoxGeometry(.12, 1.6, .12).translate(0, 7.6, 0), [.85, .75, .3]), paint(new THREE.BoxGeometry(.8, .12, .12).translate(0, 7.9, 0), [.85, .75, .3])])), M.signal, spires.length);
+    spires.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.updateMatrix(); sm.setMatrixAt(i, dummy.matrix); }); sm.castShadow = true; g.add(sm);
   }
   // security lights high on the side and back walls of shops, offices, big stores and flats (they glow at night)
   for (const b of B) {

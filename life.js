@@ -43,8 +43,18 @@ export const BIZ = {
     titles: ['Fire Chief', 'Captain', 'Lieutenant', 'Firefighter', 'Firefighter', 'Engineer', 'Paramedic'], names: ['Flowtown Fire Station'] },
   hospital: { name: 'Hospital', kind: 'office', svc: 1, fw: 40, fd: 30, h: 11, jobs: [10, 16, 24, 32, 44], rate: 0, spend: 30, hours: [0, 24], cost: 4500, up: 2500, upkeep: 160, pop: 120,
     titles: ['Chief of Medicine', 'Head Nurse', 'Doctor', 'Nurse', 'Nurse', 'EMT', 'Paramedic', 'Orderly', 'Receptionist'], names: ['Hill Country Medical Center'] },
+  // civic buildings: the town pays their upkeep; nobody shops there
+  post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 30, pop: 40,
+    titles: ['Postmaster', 'Supervisor', 'Clerk', 'Mail Carrier', 'Mail Carrier', 'Mail Carrier'], names: ['Flowtown Post Office'] },
+  library: { name: 'Library', kind: 'office', svc: 1, fw: 24, fd: 20, h: 6, jobs: [3, 4, 6, 8, 10], rate: 0, spend: 0, hours: [9, 20], cost: 1600, up: 1000, upkeep: 35, pop: 50,
+    titles: ['Head Librarian', 'Librarian', 'Library Assistant', 'Library Assistant'], names: ['Flowtown Public Library', 'Pecan Grove Library'] },
+  church: { name: 'Church', kind: 'shop', svc: 1, fw: 18, fd: 30, h: 7, jobs: [2, 3, 4, 5, 6], rate: 0, spend: 0, hours: [8, 21], cost: 1500, up: 800, upkeep: 10, pop: 35,
+    titles: ['Pastor', 'Associate Pastor', 'Music Director', 'Secretary', 'Custodian'], names: ['First Baptist Church', 'Hill Country Methodist Church', "St. Mary's Church", 'Grace Lutheran Church', 'Cedar Creek Church of Christ'] },
+  school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 120, pop: 45,
+    titles: ['Principal', 'Assistant Principal', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Counselor', 'Nurse', 'Custodian', 'Cafeteria Cook', 'Bus Driver', 'Crossing Guard'], names: ['Bluebonnet Elementary', 'Pecan Creek Elementary', 'Live Oak Elementary', 'Cedar Hills Elementary'] },
 };
-export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'police', 'fire', 'hospital'];
+export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital'];
+export const schoolDay = d => ((d % 7) + 7) % 7 < 5;   // (day 0 is a Monday)
 export const MAX_LVL = 5;
 export const lvlMul = l => Math.pow(1.65, l - 1);
 export const upCost = (t, l) => Math.round(BIZ[t].up * Math.pow(2.05, l - 1) / 10) * 10;
@@ -376,6 +386,8 @@ export function createLife(net, city, seed = 1) {
       const B = BIZ[b.biz.t]; if (B.spend && hrIn(L.hour(), B.hours[0], B.hours[1])) { const c = B.spend * lvlMul(b.biz.lvl) * (.7 + hash(p.id, L.dayNum(), seed) * .6); addCash(b, c); }
       p.until = now() + (why === 'lunch' ? 30 : 25 + hash(p.id, 9, seed) * 40) * DAY / 24 / 60 * 1.6;
     }
+    if (why === 'school') p.until = now() + Math.max(.5, 15.2 - L.hour()) / 24 * DAY;   // home time at a quarter past three
+    if (why === 'church') p.until = now() + Math.max(.5, 11.8 - L.hour()) / 24 * DAY;
     if (why === 'work' && p.workDay !== L.dayNum()) { const sh = L.shift(p); if (sh) { const h = L.hour(), late = ((h - sh[0]) % 24 + 24) % 24; if (late > .25 && late < 8) { p.late = late; L.day.late++; } else p.late = 0; } }
   }
   function addCash(b, c) {
@@ -501,12 +513,19 @@ export function createLife(net, city, seed = 1) {
       } else if (t > p.until) { go(p, p.back && (p.back !== p.work || onShift) ? p.back : p.home, p.back === p.work && onShift ? 'work' : 'home'); p.back = 0; return; }
       return;
     }
-    // no job (children, retired, looking for work): errands in the day, a walk in the evening
+    // no job (children, retired, looking for work): school on weekdays, church on Sunday morning, errands in the day, a walk in the evening
+    if (atHome && p.kid && p.age >= 5 && schoolDay(day) && h > 7.1 && h < 8.1 && p.schoolDay !== day) {
+      p.schoolDay = day; const sc = nearestCivic(p, 'school'); if (sc) { go(p, sc.id, 'school'); return; }
+    }
+    if (atHome && !p.kid && day % 7 === 6 && h > 9.6 && h < 10.4 && p.churchDay !== day) {
+      p.churchDay = day; if (hash(p.id, day, seed + 31) < .35) { const ch = nearestCivic(p, 'church'); if (ch) { p.back = p.home; go(p, ch.id, 'church'); return; } }
+    }
     if (atHome) {
       if (h > 8.5 && h < 19.5 && !p.kid && hash(p.id, Math.floor(t / 6), seed + 17) < .012) { const s = errandSpot(p, h); if (s) { p.back = p.home; go(p, s.id, 'shop'); return; } }
       if (h > 16 && h < 20.5 && hash(p.id, Math.floor(t / 6), seed + 19) < (p.kid ? .01 : .006)) stroll(p);
     } else if (t > p.until) go(p, p.home, 'home');
   }
+  function nearestCivic(p, t) { const hm = L.bmap.get(p.home); if (!hm) return null; let best = null, bd = 2500; for (const b of city.buildings) if (b.biz && b.biz.t === t) { const d = Math.hypot(b.x - hm.x, b.z - hm.z); if (d < bd) { bd = d; best = b; } } return best; }
   // an evening walk round the block
   function stroll(p) {
     const A = D(L.bmap.get(p.home)); if (!A) return;
@@ -669,7 +688,7 @@ export function createLife(net, city, seed = 1) {
   // open a business (or a service) at a spot on a street
   L.place = function (t, e, sAt, sg) {
     const B = BIZ[t]; const b = city.build(e, sAt, sg, B.kind, B.fw, B.fd, B.h, { biz: L.newBiz(t) });
-    if (b) { L.sync(); b.biz.name = bizName(b); }
+    if (b) { if (t === 'church') b.roof = 1; L.sync(); b.biz.name = bizName(b); }   // (a church gets a pitched roof)
     return b;
   };
   // a new game: the crossroads village, its first shops (on Main Street) and its first families

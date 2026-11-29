@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Net, ONEWAY_W, WALK_W, along, halfW } from './net.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
-import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost } from './life.js';
+import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
 import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
@@ -145,7 +145,7 @@ pedLook.setUsage(THREE.DynamicDrawUsage); pedWalk.setUsage(THREE.DynamicDrawUsag
 pedMesh.setColorAt(0, new THREE.Color(1, 1, 1));
 
 function fresh(seed = (Math.random() * 1e6) | 0) {
-  firstCity = true;
+  firstCity = true; schoolKey = '';
   net = new Net(); city = createCity(net, seed); city.coreR = 0;
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
   S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false };
@@ -155,7 +155,7 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
 }
 function load() {
-  firstCity = true;
+  firstCity = true; schoolKey = '';
   try {
     const d = JSON.parse(localStorage.getItem(SAVE)); if (!d || d.v !== 2) return false;
     net = new Net(); net.load(d.net); city = createCity(net, d.city.seed); city.load(d.city); city.sync();
@@ -282,8 +282,8 @@ const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0]
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
-  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0 });
-  buildWork(); buildPuddles();
+  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges });
+  buildWork(); buildPuddles(); buildSchoolZone();
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
   // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
   for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
@@ -406,6 +406,10 @@ function rebuildCity() {
       dummy.scale.set(1, 1, 1); scene.add(leafDecal);
     }
   }
+  // school zones: the roads within 150 m of a school
+  { const sc = city.buildings.filter(b => b.biz && b.biz.t === 'school'), ids = new Set();
+    for (const e of net.edges.values()) if (!e.lv && !e.ring && sc.some(b => { const c = along(e.pts, e.cum, e.len / 2); return Math.hypot(c[0] - b.x, c[1] - b.z) < 150 || Math.hypot(e.pts[0][0] - b.x, e.pts[0][1] - b.z) < 90 || Math.hypot(e.pts.at(-1)[0] - b.x, e.pts.at(-1)[1] - b.z) < 90; })) ids.add(e.id);
+    const k = [...ids].sort().join(); if (k !== schoolKey) { schoolKey = k; net.schoolEdges = ids; seenNet = -1; } schools = sc; }
   // people sitting on the benches and at the bus stops, and standing chatting outside the shops
   idleSpots = { seats: sceneryG.userData.seats || [], shops: city.buildings.filter(b => b.biz && b.e && BIZ[b.biz.t] && BIZ[b.biz.t].spend && !BIZ[b.biz.t].svc) };
   const CP = cityG.userData.canopyPools;   // gas station canopies throw a pool of light on the forecourt at night
@@ -420,6 +424,50 @@ function rebuildCity() {
 }
 const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, toneMapped: false });
 let leafDecal = null;
+let schoolKey = '', schools = [];
+// school zone signs (a yellow school sign with two amber lights that flash while the zone is on, and the 20 mph plate),
+// and a crossing guard in hi-vis with a stop paddle at the crosswalk nearest each school while children are coming and going
+let szG = null, guardM = null;
+const beaconMat = new THREE.MeshBasicMaterial({ color: 0x332200, toneMapped: false });
+const szGeo = (() => {
+  const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  return mergeGeometries([P(new THREE.CylinderGeometry(.05, .05, 3.4, 6).translate(0, 1.7, 0), [.55, .56, .58]), P(new THREE.BoxGeometry(.75, .75, .04).rotateZ(Math.PI / 4).translate(0, 2.6, .04), [.78, .85, .12]),
+    P(new THREE.BoxGeometry(.6, .8, .04).translate(0, 1.6, .04), [.95, .95, .93]), P(new THREE.BoxGeometry(.5, .08, .045).translate(0, 1.75, .045), [.1, .1, .1]), P(new THREE.BoxGeometry(.5, .08, .045).translate(0, 1.5, .045), [.1, .1, .1])]);
+})();
+const beaconGeo = mergeGeometries([new THREE.SphereGeometry(.11, 8, 6).translate(-.3, 3.25, .06), new THREE.SphereGeometry(.11, 8, 6).translate(.3, 3.25, .06)]);
+function buildSchoolZone() {
+  if (szG) { scene.remove(szG); szG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); szG = null; } guardM = null;
+  if (!net.schoolEdges || !net.schoolEdges.size) return;
+  const L = [];
+  for (const id of net.schoolEdges) { const e = net.edges.get(id); if (!e || e.len < 40) continue; const hw = halfW(e) + .6;
+    for (const [s0, sd] of [[8, 1], [e.len - 8, -1]]) { const q = along(e.pts, e.cum, s0), r = e.oneway ? (e.oneway === sd ? 1 : 0) : 1; if (!r) continue;
+      L.push([q[0] - q[3] * hw * sd, q[1] + q[2] * hw * sd, Math.atan2(-q[2] * sd, -q[3] * sd)]); } }
+  if (!L.length) return;
+  szG = new THREE.Group();
+  const sm = new THREE.InstancedMesh(szGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5 }), L.length), bm = new THREE.InstancedMesh(beaconGeo, beaconMat, L.length);
+  L.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); sm.setMatrixAt(i, dummy.matrix); bm.setMatrixAt(i, dummy.matrix); });
+  sm.castShadow = Q.shadows > 1; szG.add(sm, bm);
+  // the crossing guards: at the zebra nearest each school
+  const G2 = [];
+  for (const b of schools) { let best = null, bd = 200; for (const n of net.nodes.values()) { if (n.edges.size < 3 || n.ring) continue; const d = Math.hypot(n.x - b.x, n.z - b.z); if (d < bd) { bd = d; best = n; } }
+    if (!best) continue; const e = net.edges.get([...best.edges][0]), t = Math.max(1, net.trimOf(best) - 2.1), q = along(e.pts, e.cum, e.a === best.id ? t : e.len - t), o = halfW(e) + .7;
+    G2.push([q[0] - q[3] * o, q[1] + q[2] * o, Math.atan2(q[3], -q[2]) + Math.PI / 2]); }
+  if (G2.length) {
+    guardM = new THREE.InstancedMesh(personGeo(), pedMat, G2.length); const look = new THREE.InstancedBufferAttribute(new Float32Array(G2.length * 3), 3), walk = new THREE.InstancedBufferAttribute(new Float32Array(G2.length), 1);
+    guardM.geometry.setAttribute('aLook', look); guardM.geometry.setAttribute('aWalk', walk);
+    const pad = new THREE.InstancedMesh(mergeGeometries([new THREE.CylinderGeometry(.025, .025, .9, 5).rotateZ(-1.2).translate(.3, 1.35, .28), new THREE.CylinderGeometry(.24, .24, .03, 8).rotateX(Math.PI / 2).translate(.7, 1.55, .28)]), new THREE.MeshStandardMaterial({ color: 0xb31b14, roughness: .5 }), G2.length);
+    G2.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.setScalar(1); dummy.updateMatrix(); guardM.setMatrixAt(i, dummy.matrix); pad.setMatrixAt(i, dummy.matrix); guardM.setColorAt(i, col.setRGB(.85, 1, .1)); look.setXYZ(i, hsh(i, 3), hsh(i, 4), hsh(i, 5)); });
+    guardM.castShadow = pad.castShadow = Q.shadows > 1; szG.add(guardM, pad); guardM.userData.pad = pad;
+  }
+  scene.add(szG);
+}
+function tickSchoolZone(t) {
+  if (!szG) return; const on = schoolTime();
+  beaconMat.color.setRGB(on && (t % 1) < .5 ? 2.2 : .2, on && (t % 1) < .5 ? 1.4 : .13, 0);
+  if (guardM) { guardM.visible = guardM.userData.pad.visible = on; }
+}
+// school zone times: half an hour either side of the morning bell and the afternoon one, on school days
+const schoolTime = () => { const h = (S.time / DAY * 24) % 24; return schoolDay(Math.floor(S.time / DAY)) && ((h > 7.25 && h < 8.3) || (h > 14.8 && h < 15.75)); };
 // ---- building sites ----
 const STAGE_T = DAY * 2.5 / 24;   // two and a half game hours from a bare pad to a finished building
 let firstCity = true, siteG = null, siteStage = '', tickSitesT = 0;
@@ -1184,7 +1232,7 @@ function hud() {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
-  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY;
+  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)   // (new roads weather a little each day: redraw them)
   city.release(dt, Q.maxCars);
@@ -1731,7 +1779,7 @@ function frame(now) {
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
-  updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
