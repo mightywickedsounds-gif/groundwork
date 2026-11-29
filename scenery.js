@@ -104,7 +104,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
   for (const l of city.lots) addR(l.x, l.z, Math.hypot(l.w, l.d) / 2, { x: l.x, z: l.z, hw: l.w / 2 + 1, hd: l.d / 2 + 1, r: l.rot || 0 });
   for (const r of driveRects(net, city)) addR(r.x, r.z, Math.hypot(r.hw, r.hd) + 1, r);
   const blocked = (x, z, pad = 0) => { const L = grid.get(key(x, z)); if (!L) return false; for (const o of L) { const c = Math.cos(o.r), s = Math.sin(o.r), dx = x - o.x, dz = z - o.z, lx = dx * c + dz * s, lz = -dx * s + dz * c; if (Math.abs(lx) < o.hw + pad && Math.abs(lz) < o.hd + pad) return true; } return false; };
-  const nearNode = (e, s, m) => { const A = net.nodes.get(e.a), Bn = net.nodes.get(e.b), ta = A && A.edges.size > 1 ? net.trimOf(A) : 0, tb = Bn && Bn.edges.size > 1 ? net.trimOf(Bn) : 0; return s < ta + m || s > e.len - tb - m; };
+  const nearNode = (e, s, m) => { const A = net.nodes.get(e.a), Bn = net.nodes.get(e.b), ta = A && (A.edges.size > 1 || A.bulb) ? net.trimOf(A) : 0, tb = Bn && (Bn.edges.size > 1 || Bn.bulb) ? net.trimOf(Bn) : 0; return s < ta + m || s > e.len - tb - m; };   // (a cul-de-sac: the turning circle starts where its trim is)
   const spot = (e, s, side, o) => { const q = along(e.pts, e.cum, s), w = halfW(e) + o; return [q[0] - q[3] * w * side, q[1] + q[2] * w * side, Math.atan2(-q[3] * side, q[2] * side), q]; };
   const P = {}; for (const k of Object.keys(PROPS)) P[k] = [];
   const lifted = [], paving = [], blades = [], busStops = [], PKW = 1.45;
@@ -191,6 +191,9 @@ export function buildScenery(net, city, life, Q, MM = null) {
       if (hb > .55) { const p = at(-Math.min(b.w, b.d) * .45, 2.6); if (!blocked(p[0], p[1], -1.2)) P.rack.push([p[0], p[1], yaw]); }
     }
   }
+  // nothing out in a cul-de-sac's turning circle (the straight street's sidewalk line runs on into it)
+  { const BL = city.bulbs || [], out = q => !BL.some(b => Math.hypot(q[0] - b.x, q[1] - b.z) < b.R + .4);
+    if (BL.length) { for (const k of Object.keys(P)) P[k] = P[k].filter(out); for (const L of [lifted, paving, trees]) { const keep = L.filter(out); L.length = 0; L.push(...keep); } } }
   // instance the props
   for (const [k, list] of Object.entries(P)) {
     if (!list.length) continue;

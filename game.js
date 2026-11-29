@@ -2007,16 +2007,23 @@ const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new
 const rainMat = new THREE.LineBasicMaterial({ color: 0xb8c4cf, transparent: true, opacity: .35, depthWrite: false });
 const rainLines = new THREE.LineSegments(rainGeo, rainMat); rainLines.frustumCulled = false; rainLines.visible = false; scene.add(rainLines);
 let rainT = 0;
+const rainF = new THREE.Vector3();
+// the drops fall in the air between the camera and the town (not down at street level, hundreds of metres below the
+// camera, where they barely moved on screen and looked like slow snow): fast, with streaks as long as a camera sees them
 function tickRain(dt) {
   rainLines.visible = WX.rain > .02; if (!rainLines.visible) return;
-  rainT += dt; const box = Math.min(260, 40 + cam.dist * .6), H = Math.min(140, 30 + cam.dist * .35), n = Math.floor(RAIN_N * Math.min(1, WX.rain * 1.2)), L = 1.4 + cam.dist * .004, wx = .06 + WX.wind * .4, wz = .03 + WX.wind * .15;
+  rainT += dt; camera.getWorldDirection(rainF);
+  const D = Math.min(110, 22 + cam.dist * .14), hs = D * .85, P = camera.position, cx = P.x + rainF.x * D, cy = P.y + rainF.y * D, cz = P.z + rainF.z * D;
+  const n = Math.floor(RAIN_N * Math.min(1, WX.rain * 1.2)), wx = .08 + WX.wind * .45, wz = .04 + WX.wind * .2, H = 2 * hs;
   for (let i = 0; i < RAIN_N; i++) {
-    const k = i * 6; if (i >= n) { rainPos[k + 1] = rainPos[k + 4] = -99; continue; }
-    const a = rainSeed[i * 3], b = rainSeed[i * 3 + 1], c = rainSeed[i * 3 + 2], y = H - ((rainT * (11 + c * 3) + c * H) % H);
-    const x = cam.x + (a - .5) * 2 * box + y * wx, z = cam.z + (b - .5) * 2 * box + y * wz;
+    const k = i * 6; if (i >= n) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }
+    const a = rainSeed[i * 3], b = rainSeed[i * 3 + 1], c = rainSeed[i * 3 + 2], v = 17 + c * 6, L = v * .1;   // (a tenth of a second of fall: the streak a camera sees)
+    const f = H - ((rainT * v + c * 977) % H), y = cy - hs + f;
+    const x = cx + (a - .5) * H + f * wx, z = cz + (b - .5) * H + f * wz;
+    if ((x - P.x) ** 2 + (y - P.y) ** 2 + (z - P.z) ** 2 < 100) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }   // (none right against the lens)
     rainPos[k] = x; rainPos[k + 1] = y; rainPos[k + 2] = z; rainPos[k + 3] = x - wx * L; rainPos[k + 4] = y - L; rainPos[k + 5] = z - wz * L;
   }
-  rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .18 + .25 * WX.rain;
+  rainGeo.attributes.position.needsUpdate = true; rainMat.opacity = .16 + .22 * WX.rain;
 }
 // ---- morning haze: on still mornings (and after rain) the distance closes in a little until mid morning (the fog only:
 // the old drifting mist sheets looked like white blotches and cost a lot to draw) ----
