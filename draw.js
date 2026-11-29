@@ -1,7 +1,7 @@
 // Everything you see: roads, junctions, markings, buildings, trees, cars, people, signals.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ONEWAY_W, WALK_W, LANE_W, along, halfW, laneOff, rng, closestOnPoly, edgeH, FLAT } from './net.js';
+import { ONEWAY_W, WALK_W, LANE_W, along, halfW, laneOff, rng, closestOnPoly, edgeH, FLAT, HUMP_H, HUMP_L } from './net.js';
 import { frame as FR, layout as LAYOUT, entries as ENTRIES, pumpZone } from './parking.js';
 
 
@@ -536,14 +536,50 @@ export function buildRoads(net, M, opt = {}) {
       }
     }
   }
-  // arrows painted in each lane before a junction: which way that lane may go
+  // arrows painted in each lane before a junction: which way that lane may go ("ONLY" behind a turn-only arrow)
+  const TX = new Geo(); let txMesh = null;
+  const word = (cell, x, z, dx, dz, len, w) => {   // a painted word or symbol from the atlas, read by drivers coming along (dx, dz)
+    const u0 = (cell % 2) / 2, u1 = u0 + .5, v1 = 1 - Math.floor(cell / 2) / 2, v0 = v1 - .5, P = (f, sd) => [x + dx * f - dz * sd, z + dz * f + dx * sd];
+    const c = [[P(-len / 2, -w / 2), u0, v0], [P(-len / 2, w / 2), u1, v0], [P(len / 2, w / 2), u1, v1], [P(len / 2, -w / 2), u0, v1]].map(([p, u, v]) => TX.v(p[0], Y_MARK + .002, p[1], 0, 1, 0, u, v));
+    TX.up(c[0], c[1], c[2]); TX.up(c[0], c[2], c[3]);
+  };
   for (const n of nodes.values()) {
     if (n.ring || n.edges.size < 3 || !n.ins) continue;
     for (const L of n.ins) {
       const e = L.edge; if (e.ring || !(L.pk || (e.nl || 1) > 1 || e.tl) || L.len < 12 || !L.mv) continue;
-      for (const back of L.pk || L.len < 40 || e.lv ? [4.6] : [4.6, 26]) { const p = along(L.pts, L.cum, L.len - back); turnArrow(MK, p[0], p[1], p[2], p[3], L.mv); }
+      const aL = ageOf(e.born), pl = 1 - .14 * aL; MK.cur = [pl, pl, pl];
+      for (const back of L.pk || L.len < 40 || e.lv ? [4.6] : [4.6, 26]) { const p = along(L.pts, L.cum, L.len - back); turnArrow(MK, p[0], p[1], p[2], p[3], L.mv);
+        if ((L.pk || L.mv === 2 || L.mv === 4) && L.len - back - 9 > 1 && !e.lv) { const q = along(L.pts, L.cum, L.len - back - 6.6); word(0, q[0], q[1], q[2], q[3], 2.6, 1.6); } }
     }
   }
+  // shared-lane bike markings down some of the longer neighbourhood streets (the town's bike routes: no room for a lane of their own)
+  for (const e of net.edges.values()) {
+    if (e.kind !== 'street' || e.oneway || e.ring || e.lv || e.tl || (e.nl || 1) > 1 || e.len < 120) continue;
+    const ch = net.roadChain ? net.roadChain(e) : [e], k0 = Math.min(...ch.map(f => f.id)); if (((k0 * 2654435761) >>> 0) % 100 > 30) continue;
+    for (let s0 = 25; s0 < e.len - 25; s0 += 55) for (const sd of [1, -1]) { const p = along(e.pts, e.cum, s0 + sd * 4), o = laneOff(e, 0) + .55, dx = p[2] * sd, dz = p[3] * sd; word(2, p[0] - p[3] * o * sd, p[1] + p[2] * o * sd, dx, dz, 2.4, 1.1); }
+  }
+  // speed humps: a raised hump of asphalt across the street with white bars on the crown
+  for (const e of net.edges.values()) for (const hs of e.humps || []) {
+    const hw = hwOf(e), rows = [], aH = ageOf(e.born); A.curX = [aH, 0, 0];
+    for (let k = 0; k <= 8; k++) { const f = -HUMP_L / 2 + HUMP_L * k / 8, p = along(e.pts, e.cum, hs + f), y = Y_ROAD + .004 + HUMP_H * Math.cos(f / (HUMP_L / 2) * Math.PI / 2) ** 2;
+      rows.push([A.v(p[0] + p[3] * hw, y, p[1] - p[2] * hw), A.v(p[0] - p[3] * hw, y, p[1] + p[2] * hw)]); }
+    for (let k = 0; k < 8; k++) { A.up(rows[k][0], rows[k + 1][0], rows[k + 1][1]); A.up(rows[k][0], rows[k + 1][1], rows[k][1]); }
+    const p = along(e.pts, e.cum, hs); MK.cur = [1, 1, 1];
+    for (let o = -hw + .9; o < hw - .6; o += 1.4) { const a = [p[0] - p[3] * o, p[1] + p[2] * o], b = [p[0] - p[3] * (o + .55), p[1] + p[2] * (o + .55)];
+      MK.flat([a[0] - p[2] * .5, a[1] - p[3] * .5], [b[0] - p[2] * .5, b[1] - p[3] * .5], [b[0] + p[2] * .5, b[1] + p[3] * .5], [a[0] + p[2] * .5, a[1] + p[3] * .5], Y_ROAD + HUMP_H + .02); }
+  }
+  if (TX.p.length) { const m = new THREE.Mesh(TX.build(), M.roadWords || (M.roadWords = (() => {
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#e8e7e1'; x.strokeStyle = '#e8e7e1';
+    // (each cell is stretched along the lane on the road, like real road lettering: drawn upright here, the top toward the junction)
+    x.font = '800 76px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('ONLY', 128, 68);
+    x.font = '800 54px Overpass, sans-serif'; x.fillText('SCHOOL', 384, 68);
+    x.save(); x.translate(128, 192); x.scale(1.6, .5); x.lineWidth = 8; x.lineCap = 'round'; x.lineJoin = 'round';   // a cyclist with two chevrons ahead
+    for (const cx of [-26, 26]) { x.beginPath(); x.arc(cx, 40, 22, 0, 7); x.stroke(); }
+    x.beginPath(); x.moveTo(-26, 40); x.lineTo(-6, 4); x.lineTo(26, 4); x.lineTo(26, 40); x.moveTo(-6, 4); x.lineTo(0, 40); x.moveTo(26, 4); x.lineTo(32, -10); x.moveTo(-12, -6); x.lineTo(2, -6); x.stroke();
+    for (const cy of [-50, -80]) { x.beginPath(); x.moveTo(-34, cy + 22); x.lineTo(0, cy); x.lineTo(34, cy + 22); x.stroke(); }
+    x.restore();
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: .35, roughness: .65, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); })())); txMesh = m; }
   // roundabout islands
   for (const [rid, C] of ringCenters) {
     if (!C) continue;
@@ -566,7 +602,7 @@ export function buildRoads(net, M, opt = {}) {
       deco.push([C[0], C[1], 0, Math.min(2, ri * .35)]);
     }
   }
-  const g = new THREE.Group();
+  const g = new THREE.Group(); if (txMesh) g.add(txMesh);
   if (deco.length) {
     const shrub = new THREE.IcosahedronGeometry(1, 1).scale(1, .65, 1).translate(0, .45, 0), rock = new THREE.IcosahedronGeometry(1, 0).scale(1, .55, .8).translate(0, .2, 0);
     for (const [kind, geo, mat] of [[0, shrub, M.islandShrub || (M.islandShrub = new THREE.MeshStandardMaterial({ color: 0x3c5a2a, roughness: .9 }))], [1, rock, M.boulder || (M.boulder = new THREE.MeshStandardMaterial({ color: 0xbdb3a0, roughness: .95 }))]]) {

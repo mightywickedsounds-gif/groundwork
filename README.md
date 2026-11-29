@@ -496,3 +496,12 @@ Tests after batch 8: bridge, build (0 roads crossing without a junction) and lan
 
 Tests after batch 9: life, law and lanes pass; the one-day traffic test runs about the same with lights on every junction as without (403 against 420 trips, 2 against 3 drivers giving up).
 
+Soak test after batch 9: passed at desktop and phone size.
+
+**Batch 10 (items 35-37): road works, road lettering, speed humps**
+- **35. Work zones.** For four game hours after you build or widen a road, there's a work zone on it: orange cones along the curb, striped barrels at each end, orange ROAD WORK AHEAD signs on the way in, and two workers in hi-vis on the sidewalk. Then the crew packs up. (Looks only: traffic still uses every lane. Closing a lane for real would leave drivers stuck behind it, because they only change lanes to follow their route.)
+- **36. More road markings.** "ONLY" is painted behind each turn-only arrow; some of the longer neighbourhood streets are bike routes with shared-lane markings (a cyclist and two chevrons) in each lane, since the streets aren't wide enough for a separate bike lane. "SCHOOL" is ready for item 51, when schools arrive.
+- **37. Speed humps** on about a third of the quiet house streets (one to three down the street): a raised hump of asphalt across the road with white bars on the crown. Drivers slow to about 13 km/h (8 mph) for them and the cars rock over them.
+
+Tests after batch 10: life and lanes pass; the one-day car and walker check shows the same kinds of problems and numbers as before.
+

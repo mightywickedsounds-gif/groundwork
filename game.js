@@ -229,12 +229,59 @@ const dummy = new THREE.Object3D(), col = new THREE.Color();
 function disposeGroup(g) { if (!g) return; scene.remove(g); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
 let ageDay = 0, youngRoads = false, reflM = [];
+// ---- work zones: for a few game hours after a road is built or widened, cones along the curb, barrels at each end,
+// orange signs on the way in and a couple of workers in hi-vis (looks only: traffic still uses every lane) ----
+const WORK_H = 4 / 24;   // how long a work zone stays (days)
+let workG = null, workUntil = -1;
+const WORKG = (() => {
+  const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const O = [1, .32, .02], Wt = [.95, .95, .92];
+  const cone = mergeGeometries([P(new THREE.BoxGeometry(.4, .04, .4).translate(0, .02, 0), [.1, .1, .1]), P(new THREE.ConeGeometry(.15, .68, 10).translate(0, .38, 0), O), P(new THREE.CylinderGeometry(.093, .11, .1, 10).translate(0, .44, 0), Wt)]);
+  const barrel = mergeGeometries([P(new THREE.CylinderGeometry(.29, .3, .2, 12).translate(0, .1, 0), [.1, .1, .1]), ...[0, 1, 2, 3].map(k => P(new THREE.CylinderGeometry(.28, .29, .2, 12).translate(0, .3 + k * .2, 0), k % 2 ? Wt : O))]);
+  const stand = mergeGeometries([P(new THREE.BoxGeometry(.05, 1.3, .05).rotateZ(.25).translate(-.15, .62, 0), [.3, .3, .3]), P(new THREE.BoxGeometry(.05, 1.3, .05).rotateZ(-.25).translate(.15, .62, 0), [.3, .3, .3])]);
+  const face = new THREE.PlaneGeometry(.9, .9).rotateZ(Math.PI / 4).translate(0, 1.45, .04);
+  return { cone, barrel, stand, face };
+})();
+const workMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 });
+const workSignMat = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.translate(128, 128); x.rotate(-Math.PI / 4);
+  x.fillStyle = '#ff7f12'; x.fillRect(-128, -128, 256, 256); x.strokeStyle = '#111'; x.lineWidth = 10; x.strokeRect(-112, -112, 224, 224); x.fillStyle = '#111'; x.font = '800 44px Overpass, sans-serif'; x.textAlign = 'center';
+  x.fillText('ROAD', 0, -30); x.fillText('WORK', 0, 18); x.fillText('AHEAD', 0, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, roughness: .5, side: THREE.DoubleSide }); })();
+function buildWork() {
+  if (workG) { scene.remove(workG); workG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); workG = null; }
+  if (!S) return;
+  const day = S.time / DAY, L = { cone: [], barrel: [], sign: [], crew: [] }; workUntil = -1;
+  for (const e of net.edges.values()) {
+    const t0 = Math.max(e.born ?? -99, e.wid ?? -99); if (e.lv || e.ring || day - t0 < 0 || day - t0 > WORK_H) continue;
+    workUntil = Math.max(workUntil, t0 + WORK_H);
+    const A = net.nodes.get(e.a), B = net.nodes.get(e.b), s0 = (A && A.edges.size > 1 ? net.trimOf(A) : 0) + 6, s1 = e.len - (B && B.edges.size > 1 ? net.trimOf(B) : 0) - 6; if (s1 - s0 < 8) continue;
+    const hw = halfW(e), sides = e.wid != null && e.wid >= (e.born ?? -99) && !e.oneway ? [1, -1] : [1];
+    const at = (s, o, sd) => { const q = along(e.pts, e.cum, s); return [q[0] - q[3] * o * sd, q[1] + q[2] * o * sd, Math.atan2(-q[3], q[2])]; };
+    for (const sd of sides) {
+      for (let s = s0 + 2; s < s1 - 2; s += 5) { const p = at(s, hw - .4, sd); L.cone.push([p[0], p[1], 0]); }
+      for (const [sa, dir] of [[s0, 1], [s1, -1]]) { for (let k = 0; k < 3; k++) { const p = at(sa + dir * k * 1.3, hw - .45 - k * .3, sd); L.barrel.push([p[0], p[1], 0]); } const g = at(sa - dir * 14, hw + 1.4, sd); L.sign.push([g[0], g[1], g[2] + (dir * sd > 0 ? 0 : Math.PI) - Math.PI / 2]); }
+      const m = (s0 + s1) / 2; for (let k = 0; k < 2; k++) { const p = at(m + k * 2.2, hw + 1 + k * .4, sd); L.crew.push([p[0], p[1], p[2] + (k ? 2.6 : -.4), e.id * 3 + k]); }
+    }
+  }
+  if (!L.cone.length && !L.barrel.length) return;
+  workG = new THREE.Group();
+  const inst = (geo, mat, list, y = .02) => { if (!list.length) return null; const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((q, i) => { dummy.position.set(q[0], y, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); m.castShadow = Q.shadows > 1; workG.add(m); return m; };
+  inst(WORKG.cone, workMat, L.cone, .03); inst(WORKG.barrel, workMat, L.barrel, .03); inst(WORKG.stand, workMat, L.sign, .16); inst(WORKG.face, workSignMat, L.sign, .16);
+  if (L.crew.length) {   // the crew: hi-vis orange shirts
+    const m = new THREE.InstancedMesh(personGeo(), pedMat, L.crew.length), look = new THREE.InstancedBufferAttribute(new Float32Array(L.crew.length * 3), 3), walk = new THREE.InstancedBufferAttribute(new Float32Array(L.crew.length), 1);
+    m.geometry.setAttribute('aLook', look); m.geometry.setAttribute('aWalk', walk);
+    L.crew.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.setScalar(1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, .45, .05)); look.setXYZ(i, hsh(q[3], 3), .3 + hsh(q[3], 4) * .2, hsh(q[3], 5)); });
+    m.castShadow = Q.shadows > 1; workG.add(m);
+  }
+  scene.add(workG);
+}
 const reflGeo = new THREE.BoxGeometry(.11, .025, .11), reflMatW = new THREE.MeshBasicMaterial({ color: 0xcfd3d6, toneMapped: false }), reflMatY = new THREE.MeshBasicMaterial({ color: 0xd8b23a, toneMapped: false });
 const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0 });
+  buildWork();
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
   // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
   for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
@@ -1091,7 +1138,8 @@ function hud() {
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
   S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY;
-  if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;   // (new roads weather a little each day: redraw them)
+  if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
+  if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)   // (new roads weather a little each day: redraw them)
   city.release(dt, Q.maxCars);
   net.step(dt);
   life.step(dt);

@@ -71,6 +71,14 @@ export function bulbAt(n, e) {
 // how far right a car moves to pull in by the curb (about 30 cm off it), from the middle of its lane
 export const kerbLat = (l, w = 1.85) => l && l.edge && !l.conn ? Math.max(.2, halfW(l.edge) - Math.abs(l.off || 0) - w / 2 - .3) : .5;
 
+// speed humps on some quiet house streets (picked by where the street is): one at a third and two thirds of the way
+export const HUMP_H = .08, HUMP_L = 3.6, HUMP_V = 3.6;
+const hashN = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+export function humpsOf(e) {
+  if (e.kind !== 'street' || (e.nl || 1) !== 1 || e.tl || e.oneway || e.ring || e.lv || !(e.len > 55)) return [];
+  if (hashN(Math.round(e.cx / 7), Math.round(e.cz / 7)) > .35) return [];
+  return e.len > 200 ? [e.len * .28, e.len * .5, e.len * .72] : e.len > 120 ? [e.len * .35, e.len * .65] : [e.len * .5];
+}
 const isLeftLane = L => !!L.pk || ((L.mv & 4) && !(L.mv & 1));   // a lane only for turning left
 export function rng(seed) {
   let s = seed >>> 0 || 1;
@@ -615,6 +623,7 @@ export class Net {
     const trims = new Map(); for (const n of this.nodes.values()) { n.trim = this.trimOf(n); trims.set(n.id, n.trim); n.ins = []; n.outs = []; n.conns = []; n.deg = n.edges.size; }
     // where turn lanes open: a road with turn lanes, at a junction where its drivers can turn left
     for (const e of this.edges.values()) {
+      e.humps = humpsOf(e);
       e.pk = [0, 0];
       if (!e.tl || e.ring) continue;
       for (const end of [0, 1]) {
@@ -651,6 +660,7 @@ export class Net {
             li: i, pk, off: lo, Fa: s0 / L, Fb: (L - t1) / L, chg: [], mv: 0 };
           lane.len = lane.cum[lane.cum.length - 1];
           lane.k = lane.len / Math.max(1, L - t0 - t1);
+          lane.humpS = e.humps.map(hs => { const F = dir > 0 ? hs / e.len : 1 - hs / e.len; return (F - lane.Fa) / Math.max(1e-6, lane.Fb - lane.Fa) * lane.len; }).filter(x => x > 2 && x < lane.len - 2);
           const o = old.get(lane.key); if (o) lane.spd = o.spd;
           this.lanes.set(lane.key, lane); this.links.push(lane); e.lanes.push(lane); grp.push(lane);
           if (!pk) from.outs.push(lane);
@@ -996,6 +1006,7 @@ export class Net {
       const idx = lane.cars.indexOf(car);
       let gap = 1e4, lv = 0, ahead = lane.len - car.s, v0 = lane.vmax * car.slow * (car.siren || car.flee || car.chase ? 1.45 : car.reckless ? 1.22 : 1);
       if (car.aside) v0 = Math.min(v0, 2.5);
+      if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
       let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside) li--;   // a car pulled over to the side: drive on past it
       if (li >= 0) { const L = lane.cars[li]; gap = L.s - L.len - car.s; lv = L.v; car.gw = 'leader'; car.ldr = L; } else { car.gw = 'free'; car.ldr = null; }
       if (lane.vis && !car.aside) for (const o of lane.vis) {
@@ -1141,9 +1152,11 @@ export class Net {
   }
   // road height under a lane at s (0 at junctions and on ordinary roads)
   laneH(l, s) {
-    if (!l || l.conn || !l.edge.lv) return 0;
-    const F = l.Fa + Math.max(0, Math.min(1, s / l.len)) * (l.Fb - l.Fa), e = l.edge;
-    return edgeH(e, (l.dir > 0 ? F : 1 - F) * e.len);
+    if (!l || l.conn) return 0;
+    let h = 0;
+    if (l.edge.lv) { const F = l.Fa + Math.max(0, Math.min(1, s / l.len)) * (l.Fb - l.Fa), e = l.edge; h = edgeH(e, (l.dir > 0 ? F : 1 - F) * e.len); }
+    if (l.humpS) for (const hs of l.humpS) { const d = Math.abs(s - hs); if (d < HUMP_L / 2) h += HUMP_H * Math.cos(d / (HUMP_L / 2) * Math.PI / 2) ** 2; }   // over a speed hump
+    return h;
   }
   hAt(car, s) {
     const l = car.lane;
