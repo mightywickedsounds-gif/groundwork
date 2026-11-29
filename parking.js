@@ -1,6 +1,6 @@
 // Parking lots: their layout (rows of stalls, aisles, driveways to the street) and the cars that drive in, park,
 // and back out again. Shared by the drawing (draw.js) and the town (life.js). No three.js here (runs in Node).
-import { along, closestOnPoly, halfW, TYPES } from './net.js';
+import { along, closestOnPoly, halfW, TYPES, WALK_W } from './net.js';
 
 const STALL_W = 2.6, ROW_GAP = 5.2, AISLE = 6.4;
 // a lot's own frame: x along its rows, z across them (for a lot in front of a building, +z points to the street)
@@ -34,6 +34,19 @@ export function layout(l) {
 // a gas station's forecourt: the strip of the lot (in its own frame, z from..to) left for the pump canopy, or null
 export const PUMP_FROM = 3.2 + 5.2 + 6.4;
 export function pumpZone(l) { const z0 = l.z - l.d / 2, z1 = l.z + l.d / 2; return l.fuel && z1 - z0 - PUMP_FROM >= 11 ? [z0 + PUMP_FROM, z1 - .8] : null; }
+// a house's driveway (shared with the drawing): from the house front to the street, beside the house (b.tone picks the side).
+// n = toward the street, q(t, across) = a point t metres out from the house centre, K = where it meets the kerb, slots = up to two cars
+export function driveway(b) {
+  if (!b || b.kind !== 'house' || !b.e || !b.e.pts) return null;
+  let fx = b.fx - b.x, fz = b.fz - b.z; const L = Math.hypot(fx, fz); if (L < 4) return null; fx /= L; fz /= L;
+  const px = -fz, pz = fx, c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0);
+  const hf = Math.abs(fx * c + fz * sn) * b.w / 2 + Math.abs(-fx * sn + fz * c) * b.d / 2;   // half the house toward the street
+  const hp = Math.abs(px * c + pz * sn) * b.w / 2 + Math.abs(-px * sn + pz * c) * b.d / 2;   // ... and across
+  const hw = halfW(b.e), len = L - hf - hw - WALK_W; if (len <= 1.5) return null;
+  const o = (b.tone < .5 ? -1 : 1) * Math.max(0, hp - 2.9);
+  const q = (t, a = 0) => [b.x + fx * t + px * (o + a), b.z + fz * t + pz * (o + a)];
+  return { n: [fx, fz], p: [px, pz], hf, hp, len, o, q, kerb: L - hw, slots: len >= 6.1 ? [-1.3, 1.3] : [], at: hf + Math.max(3.85, len - 2.65) };   // (at: where a car stands, clear of a garage wing and short of the sidewalk)
+}
 // where a lot meets its street: the side facing the nearest road, one or two driveways across the sidewalk
 export function entries(l, net) {
   let best = null, bd = 90;
@@ -115,7 +128,22 @@ export function createParking(net, city) {
     return ok;
   };
   // where a trip to or from a building with a lot starts or ends: in the lane by one of its driveways (`lot` = the kerb point there)
-  P.gate = function (b, pick = 0) { const L = P.lotFor(b); if (!L) return null; const en = L.E[Math.abs(Math.floor(pick)) % L.E.length]; return { e: en.e, x: en.K[0], z: en.K[1], lot: en.K }; };
+  // ---------- house driveways: the family's cars, nose in; they back out into the street ----------
+  const hkey = (b, i) => 'h:' + b.id + ':' + i;
+  const freeSlot = b => { const D = driveway(b); if (!D) return -1; for (let i = 0; i < D.slots.length; i++) if (!P.parked.has(hkey(b, i))) return i; return -1; };
+  const big = type => ['truck', 'bus', 'ems', 'fire', 'police'].includes(type);
+  // a slot: the car's middle, and its heading (nose to the house)
+  const slotPose = (D, i) => ({ c: D.q(D.at, D.slots[i]), IN: [-D.n[0], -D.n[1]] });
+  // can a car (of this kind) park in the building's lot (or the house's driveway) right now?
+  P.hasFree = function (b, kindRoll, type) {
+    if (!b) return false; type = type || (kindRoll != null ? typeOf(kindRoll) : 'car');
+    if (['truck', 'bus', 'ems', 'fire'].includes(type)) return false;
+    if (b.kind === 'house') return !big(type) && freeSlot(b) >= 0;
+    const L = P.lotFor(b); return !!(L && freeStall(L, L.E[0]));
+  };
+  P.gate = function (b, pick = 0) {
+    if (b && b.kind === 'house') { const D = driveway(b); if (!D || !D.slots.length) return null; const K = D.q(D.kerb); return { e: b.e, x: K[0], z: K[1], lot: K, near: true }; }   // (backing out: into the near lane only)
+    const L = P.lotFor(b); if (!L) return null; const en = L.E[Math.abs(Math.floor(pick)) % L.E.length]; return { e: en.e, x: en.K[0], z: en.K[1], lot: en.K }; };
   const key = (l, r, i) => l.bid + ':' + r + ':' + i;
   const entNear = (L, x, z) => L.E.reduce((b, e) => Math.hypot(e.K[0] - x, e.K[1] - z) < Math.hypot(b.K[0] - x, b.K[1] - z) ? e : b, L.E[0]);
   // the free stall nearest the building's door that a car coming in at this driveway can turn into
@@ -152,9 +180,13 @@ export function createParking(net, city) {
     for (const m of P.movers) if (m.onRoad && m !== mv && (m.go || m.v > .3)) { const q = P.pose(m); for (const p of pts) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 5) return false; }   // (one already turning)
     return true;
   }
+  // a line to drive along an aisle, kept clear of the parked cars' tails (shallow lots have a narrow aisle) and inside the lot
+  const aisleZ = (row, lay, z) => { const tail = row.flip ? row.z : row.z + ROW_GAP, away = row.flip ? -1 : 1, near = tail + away * 1.55, far = away > 0 ? lay.z1 - 1.1 : lay.z0 + 1.1;
+    return away > 0 ? Math.min(far, Math.max(near, z)) : Math.max(far, Math.min(near, z)); };
   // a car has arrived at a building with a lot: it turns in at the driveway, finds a stall and parks. done(x, z) once parked
   P.arrive = function (car, b, pid, done) {
     if (car.type === 'truck' || car.type === 'bus' || car.type === 'ems' || car.type === 'fire') return false;   // (too big for a stall: they stop at the kerb)
+    if (b && b.kind === 'house') return arriveHome(car, b, pid, done);
     const L = P.lotFor(b); if (!L) return false;
     const ent = entNear(L, car.x, car.z), f = freeStall(L, ent); if (!f) return false;
     const F = frame(L.l), w = toW(F), lay = layout(L.l), row = lay.rows[f.r], st = f.st, wb = car.len * .6;
@@ -162,14 +194,14 @@ export function createParking(net, city) {
     const g = net.posAt(car, car.s - car.len * .2), lat = car.lat || 0, g0 = [g[0] - g[3] * lat, g[1] + g[2] * lat];   // the car's front wheels, where they are now
     const hv = car.rx === undefined ? [g[2], g[3]] : [g0[0] - car.rx, g0[1] - car.rz], hl = Math.hypot(hv[0], hv[1]) || 1, h = [hv[0] / hl, hv[1] / hl];
     const deep = Math.min(3, Math.max(1, (Kl[1] - Pl[1]) * .8)), poses = [[g0, h], [w.p(xin, Kl[1] - deep), IN]];
-    const end = [w.p(st.x, st.z + nose * wb / 2), w.h(0, nose)], mouth = [w.p(st.x, st.z - nose * 1.2), w.h(0, nose)];
-    const dir = Math.sign(st.x - xin) || 1, zl = row.aisle + dir * KEEP * .9;
+    const end = [w.p(st.x, st.z + nose * wb / 2), w.h(0, nose)], mouth = [w.p(st.x, st.z - nose * 3.4), w.h(0, nose)];   // (square to the stall before it goes in: no clipping the cars either side)
+    const dir = Math.sign(st.x - xin) || 1, zl = aisleZ(row, lay, row.aisle - nose * 1.0);   // (swings in from the far side of the aisle)
     if (!row.flip && Math.abs(st.x - xin) < 2 * R_TURN + .6) {   // straight ahead from the driveway: ease across into it
       if (Kl[1] - deep - Pl[1] > .5) poses.push([w.p(xin, Pl[1]), IN]);
       poses.push(mouth, end);
     } else {
       if (Pl[1] - zl > R_TURN + .8 && Kl[1] - deep - Pl[1] > .5) poses.push([w.p(xin, Pl[1]), IN]);
-      const a3 = xin + dir * R_TURN, a4 = st.x - dir * R_TURN;
+      const a3 = xin + dir * R_TURN, a4 = st.x - dir * (R_TURN + .6);
       poses.push([w.p(a3, zl), w.h(dir, 0)]);
       if ((a4 - a3) * dir > .4) poses.push([w.p(a4, zl), w.h(dir, 0)]);
       poses.push(mouth, end);
@@ -188,22 +220,26 @@ export function createParking(net, city) {
   // into the street where `car` (waiting hidden in its lane) takes over
   P.leave = function (k, car, wait, ready) {
     const sp = P.parked.get(k); if (!sp) return false;
+    if (sp.house) return leaveHome(k, sp, car, wait, ready);
     const b = city.buildings.find(o => o.id === sp.bid), L = P.lotFor(b); if (!L) { P.parked.delete(k); return false; }
     const [, r, i] = k.split(':').map(Number), lay = layout(L.l), row = lay.rows[r], st = row && row.stalls.find(s => s.i === i); if (!st) { P.parked.delete(k); return false; }
     const F = frame(L.l), w = toW(F), wb = car.len * .6, nose = row.flip ? 1 : -1;
     const tg = along(car.lane.pts, car.lane.cum, Math.max(0, car.s - car.len * .2));   // where its front wheels will be in the lane
     const ent = entNear(L, tg[0], tg[1]), Pl = F.L(ent.P[0], ent.P[1]), Kl = F.L(ent.K[0], ent.K[1]), xout = Pl[0] - KEEP, OUT = w.h(0, 1);
-    const dOut = Math.sign(xout - st.x) || 1, zl = row.aisle + dOut * KEEP * .9;
+    const dOut = Math.sign(xout - st.x) || 1, zl = aisleZ(row, lay, row.aisle + dOut * KEEP * .9);
     // backing out: the rear wheels lead, swinging away from the way out so it ends up facing it
-    const rb = Math.max(1.6, Math.min(R_TURN, dOut > 0 ? st.x - (lay.x0 + .4) : (lay.x1 - .4) - st.x));
-    const r0 = [st.x, st.z - nose * wb / 2], rEnd = [st.x - dOut * rb, zl];
-    const back = leg([[w.p(...r0), w.h(0, -nose)], [w.p(...rEnd), w.h(-dOut, 0)]], wb, 1.6, 0, true);
+    const room = dOut > 0 ? st.x - (lay.x0 + .4) : (lay.x1 - .4) - st.x, rb = Math.max(1.6, Math.min(R_TURN + 1, room)), str = Math.max(0, Math.min(wb * .8, room - rb));
+    const r0 = [st.x, st.z - nose * wb / 2], rEnd = [st.x - dOut * rb, aisleZ(row, lay, row.aisle - nose * .6)];   // (backs right out into the aisle before pulling away)
+    const bp = [[w.p(...r0), w.h(0, -nose)], [w.p(...rEnd), w.h(-dOut, 0)]];
+    if (str > .5) { bp.push([w.p(rEnd[0] - dOut * str, rEnd[1]), w.h(-dOut, 0)]); rEnd[0] -= dOut * str; }   // ... and on, straight, until it's square to the aisle
+    const back = leg(bp, wb, 1.6, 0, true);
     // then forward (planned once it has backed out, from where it really is): along the aisle, up the driveway to the stop bar, out into the lane
     const rest = [], f0x = rEnd[0] + dOut * wb, deep = Math.min(3, Math.max(1, (Kl[1] - Pl[1]) * .8));
     if ((xout - dOut * R_TURN - f0x) * dOut > .4) rest.push([w.p(xout - dOut * R_TURN, zl), w.h(dOut, 0)]);
     if (Kl[1] - deep - (zl + R_TURN) > .5) rest.push([w.p(xout, zl + R_TURN), OUT]);
     rest.push([w.p(xout, Kl[1] - deep), OUT], [[tg[0], tg[1]], [tg[2], tg[3]]]);
     const cr = OUT[0] * tg[3] - OUT[1] * tg[2];
+    sp.moving = true;   // (drawn as the car backing out from now on, not as a parked one too)
     P.movers.push({ legs: [back], li: 0, v: 0, wb, len: car.len, type: sp.type, color: sp.color, id: sp.id, pid: sp.pid, k, wait, car, ready,
       sig: 0, turn: cr > 0 ? 2 : 1, e: ent.e, blk: [], rest, bar: w.p(xout, Pl[1] + (Kl[1] - Pl[1]) * .3), K: ent.K });
     return true;
@@ -211,17 +247,73 @@ export function createParking(net, city) {
   function drive(m) {   // backed out: the way on from here
     const f = frontBack(m), L = Math.hypot(f.hx, f.hz) || 1, h = [f.hx / L, f.hz / L], g = [f.lead[0] + h[0] * m.wb, f.lead[1] + h[1] * m.wb];
     const fwd = leg([[g, h], ...m.rest], m.wb, 4.6, 4.5);
-    m.legs.push(fwd); m.sBar = sNear(fwd, m.bar); m.sK = sNear(fwd, m.K); m.cross = crossing(fwd, m.K, m.sK, fwd.len);
+    m.legs.push(fwd); m.sK = sNear(fwd, m.K); if (m.bar) { m.sBar = sNear(fwd, m.bar); m.cross = crossing(fwd, m.K, m.sK, fwd.len); }
+  }
+  // home: turn in off the street, up the driveway, nose in
+  function arriveHome(car, b, pid, done) {
+    const i = freeSlot(b); if (i < 0 || big(car.type)) return false;
+    const D = driveway(b), S = slotPose(D, i), IN = S.IN, wb = car.len * .6, K = D.q(D.kerb), k = hkey(b, i);
+    const g = net.posAt(car, car.s - car.len * .2), lat = car.lat || 0, g0 = [g[0] - g[3] * lat, g[1] + g[2] * lat];
+    const hv = car.rx === undefined ? [g[2], g[3]] : [g0[0] - car.rx, g0[1] - car.rz], hl = Math.hypot(hv[0], hv[1]) || 1, h = [hv[0] / hl, hv[1] / hl];
+    const lg = leg([[g0, h], [D.q(D.kerb - 1.2, D.slots[i]), IN], [[S.c[0] + IN[0] * wb / 2, S.c[1] + IN[1] * wb / 2], IN]], wb, 4, 0), sK = sNear(lg, K);
+    const cr = h[0] * IN[1] - h[1] * IN[0], far = cr < 0 && !b.e.oneway;   // (a left turn in, across the oncoming lane: wait for a gap)
+    P.parked.set(k, { x: S.c[0], z: S.c[1], yaw: yawAt(IN[0], IN[1]), type: car.type, color: car.color, id: car.id, pid, bid: b.id, house: true, moving: true });
+    P.movers.push({ legs: [lg], li: 0, v: Math.min(car.v, lg.vp[1] + 2), wb, len: car.len, type: car.type, color: car.color, id: car.id, pid, k, done, park: true,
+      sig: cr > 0 ? 2 : 1, onRoad: true, sK, blk: [net.block(car.lane, car.s, car.len)], at: [g0[0], g0[1], h[0], h[1]], e: b.e, cross: far ? crossing(lg, K, lg.s + 3, sK) : null, go: !far });
+    return k;
+  }
+  // leaving home: the driver walks out, then the car backs down the driveway to the curb, waits for the lane to be clear,
+  // backs out into it swinging round to face the way it's going, and pulls away (the hidden `car` in the lane takes over)
+  function leaveHome(k, sp, car, wait, ready) {
+    const b = city.buildings.find(o => o.id === sp.bid), D = driveway(b), i = +k.split(':')[2]; if (!D || !(i < D.slots.length)) { P.parked.delete(k); return false; }
+    const S = slotPose(D, i), OUT = D.n, wb = car.len * .6, K = D.q(D.kerb), L = car.lane;
+    const tg = along(L.pts, L.cum, Math.max(0, car.s - car.len * .2)), t = [tg[2], tg[3]];   // its front wheels' place in the lane, and the way the lane runs
+    const cK = closestOnPoly(L.pts, L.cum, K[0], K[1]), Kl = along(L.pts, L.cum, cK.s);
+    const r0 = [S.c[0] + OUT[0] * wb / 2, S.c[1] + OUT[1] * wb / 2], rb = D.q(D.kerb - .4, D.slots[i]), Er = [Kl[0] - t[0] * 3.4, Kl[1] - t[1] * 3.4];
+    const down = leg([[r0, OUT], [rb, OUT]], wb, 1.4, 0, true), out = leg([[rb, OUT], [Er, [-t[0], -t[1]]]], wb, 1.6, 0, true);
+    const cross = [-7, -4, -1, 2, 5].map(a => [Kl[0] + t[0] * a, Kl[1] + t[1] * a]);
+    sp.moving = true;
+    P.movers.push({ legs: [down, out], li: 0, v: 0, wb, len: car.len, type: sp.type, color: sp.color, id: sp.id, pid: sp.pid, k, wait, car, ready,
+      sig: 0, turn: 0, e: b.e, blk: [], rest: [[[tg[0], tg[1]], t]], restAt: 1, gate: 1, cross, ownBlk: [L, Math.min(L.len, cK.s + 4), 11], K });
+    return true;
   }
   P.free = k => { P.parked.delete(k); };
   // the driver's walk from their parked car to the shop door: out of the driver's door, along the line between
   // the stalls (clear of the parked cars), along the walkway in front of the shop, in at the door
   P.walkPath = function (k, door) {
     const sp = P.parked.get(k); if (!sp) return null;
+    if (sp.house) {   // out of the driver's door, past the front of the car, to the front door
+      const h = [Math.cos(sp.yaw), -Math.sin(sp.yaw)], left = [h[1], -h[0]], a = [sp.x + left[0] * 1.35, sp.z + left[1] * 1.35];
+      return [a, [a[0] + h[0] * 2.8, a[1] + h[1] * 2.8], door];
+    }
     const b = city.buildings.find(o => o.id === sp.bid), L = P.lotFor(b); if (!L) return null;
     const [, r, i] = k.split(':').map(Number), lay = layout(L.l), row = lay.rows[r], st = row && row.stalls.find(s => s.i === i); if (!st) return null;
     const F = frame(L.l), nose = row.flip ? 1 : -1, xl = st.x - nose * 1.3, zw = lay.z0 + 1.3, d = F.L(door[0], door[1]);
     const pts = [F.W(xl, st.z + nose * .4), F.W(xl, zw), F.W(Math.max(lay.x0 + .5, Math.min(lay.x1 - .5, d[0])), zw), door];
+    return pts.filter((q, j) => !j || Math.hypot(q[0] - pts[j - 1][0], q[1] - pts[j - 1][1]) > .05);
+  };
+  // on foot between the shop door and the street sidewalk, for a building with a lot in front: along the walkway by the
+  // shopfront, out between two stalls of the first row (the striped aisle by the accessible stall where there is one),
+  // along the back of the parked cars to the driveway, and down the side of the driveway to the sidewalk.
+  // Points from the door to the sidewalk, or null (no lot)
+  P.footPath = function (b, door) {
+    const l = city.lots.find(o => o.bid === b.id && o.k === 'parking'); if (!l) return null;
+    const lay = layout(l); if (!lay.rows.length) return null;
+    const E = entries(l, net); if (!E.length) return null;
+    const F = frame(l), dl = F.L(door[0], door[1]);
+    const en = E.reduce((a, c) => Math.abs(F.L(c.P[0], c.P[1])[0] - dl[0]) < Math.abs(F.L(a.P[0], a.P[1])[0] - dl[0]) ? c : a, E[0]);
+    const Pl = F.L(en.P[0], en.P[1]); if (en.alongX) return null;   // (a lot whose street runs along its end: no shopfront walkway to follow)
+    const row = lay.rows[0], zw = lay.z0 + (l.bid ? 1.3 : .5), xd = Pl[0] + (dl[0] >= Pl[0] ? 1 : -1) * 3;
+    // where to cross the first row: the striped aisle, else the line between two stalls nearest the driveway
+    let xc = row.access ? row.access.ax : null;
+    if (xc == null) { let bd = 1e9; for (const st of row.stalls) for (const x of [st.x - STALL_W / 2, st.x + STALL_W / 2]) { const d = Math.abs(x - xd) + Math.abs(x - dl[0]) * .3; if (d < bd) { bd = d; xc = x; } } }
+    if (xc == null) xc = xd;
+    const zb = row.z + ROW_GAP + .8;   // just behind the parked cars' tails
+    const dx = Math.max(lay.x0 + .5, Math.min(lay.x1 - .5, dl[0]));
+    const loc = [[dx, zw], [xc, zw], [xc, zb], [xd, zb], [xd, lay.z1 - .3]];
+    const n = en.n, side = F.W(xd, lay.z1)[0] - en.P[0], sideZ = F.W(xd, lay.z1)[1] - en.P[1];
+    const walk = [en.P[0] + side + n[0] * (en.L - WALK_W * .75), en.P[1] + sideZ + n[1] * (en.L - WALK_W * .75)];
+    const pts = [door, ...loc.map(q => F.W(q[0], q[1])), walk];
     return pts.filter((q, j) => !j || Math.hypot(q[0] - pts[j - 1][0], q[1] - pts[j - 1][1]) > .05);
   };
   const unblock = m => { for (const b of m.blk || []) net.unblock(b); m.blk = []; };
@@ -239,13 +331,14 @@ export function createParking(net, city) {
       const lg = m.legs[m.li];
       // how fast: the bends ahead, a stop at the bar, waiting for a gap, another car in the way
       let vt = vAt(lg, lg.s);
-      if (!m.go && m.cross && !lg.rev) {
-        if (!m.park) vt = Math.min(vt, Math.sqrt(2 * 1.9 * Math.max(0, m.sBar - lg.s)));   // up to the stop bar
-        if (m.park || lg.s >= m.sBar - .4) {
+      if (!m.go && m.cross && (m.gate != null ? m.li === m.gate : !lg.rev)) {   // (backing out of a driveway: waits at the curb before backing into the street)
+        if (!m.park && m.gate == null) vt = Math.min(vt, Math.sqrt(2 * 1.9 * Math.max(0, m.sBar - lg.s)));   // up to the stop bar
+        if (m.park || m.gate != null || lg.s >= m.sBar - .4) {
           m.held = (m.held || 0) + dt; if (!m.park) m.sig = m.turn;
           if (m.held > (m.park ? 0 : .9) && clear(m.cross, m.car, m, m.park ? m.at : null, m.held > 45 ? 2 : m.held > 25 ? 1 : 0)) {   // a gap: go, holding the lanes it crosses
             m.go = true; m.onRoad = true;
             if (m.car) { m.car.aside = false; m.car.lotGo = true; }
+            if (m.ownBlk) m.blk.push(net.block(...m.ownBlk));   // (the bit of its own lane it backs into: traffic waits behind it)
             const mine = new Set(m.blk.map(b => b.lane)); if (m.car) mine.add(m.car.lane);
             for (const l of m.e.lanes || []) {
               if (mine.has(l)) continue;
@@ -266,6 +359,12 @@ export function createParking(net, city) {
           const q = P.pose(o), dx = q[0] - me[0], dz = q[1] - me[1], ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
           if (ahead > 1 && ahead < 6.8 && side < 2.3) { vt = Math.min(vt, Math.max(0, (ahead - 4.8) * .8)); if (vt < .2) { m.stuck = (m.stuck || 0) + dt; m.yieldTo = o; } }
         }
+        for (const q of P.peds || []) {   // someone walking across the lot in front: stop for them
+          if (q[2] === m.pid) continue;
+          const dx = q[0] - me[0], dz = q[1] - me[1]; if (Math.abs(dx) > 9 || Math.abs(dz) > 9) continue;
+          const ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
+          if (ahead > 0 && ahead < m.len / 2 + 2.6 + m.v * 1.2 && side < 1.45) vt = Math.min(vt, Math.max(0, (ahead - m.len / 2 - .9) * .7));
+        }
         if (vt > .2) { m.stuck = 0; m.yieldTo = null; }
         if ((m.stuck || 0) > 6) vt = Math.max(vt, .8);   // (never stuck for good)
       }
@@ -276,7 +375,7 @@ export function createParking(net, city) {
       if (m.park && lg.s > m.sK + m.len * .7) { m.sig = 0; if (m.onRoad) { m.onRoad = false; unblock(m); } }
       if (lg.s < lg.len - .05) continue;
       // end of a leg
-      if (m.rest) { drive(m); m.rest = null; }
+      if (m.rest && m.li === (m.restAt || 0)) { drive(m); m.rest = null; }
       if (m.li < m.legs.length - 1) {   // backed out: into drive, and on
         m.li++; m.v = 0; m.pause = .5; m.sig = 0; P.parked.delete(m.k); continue;
       }
@@ -298,10 +397,12 @@ export function createParking(net, city) {
     return [(f.lead[0] + f.other[0]) / 2, (f.lead[1] + f.other[1]) / 2, yawAt(f.hx / L, f.hz / L)];
   };
   // lots that are gone (building knocked down, lot cut away): their cars go too
-  P.prune = function () { for (const [k, sp] of P.parked) if (!city.lots.some(l => l.bid === sp.bid)) P.parked.delete(k); };
+  P.prune = function () { for (const [k, sp] of P.parked) if (sp.house ? !city.buildings.some(b => b.id === sp.bid && driveway(b)) : !city.lots.some(l => l.bid === sp.bid)) P.parked.delete(k); };
   // fill a lot with the cars of the people inside (after loading or starting)
   P.parkNow = function (b, pid, kindRoll, colorRoll) {
     if (['truck', 'bus'].includes(typeOf(kindRoll))) return null;
+    if (b && b.kind === 'house') { const i = freeSlot(b); if (i < 0) return null; const D = driveway(b), S = slotPose(D, i), k = hkey(b, i);
+      P.parked.set(k, { x: S.c[0], z: S.c[1], yaw: yawAt(S.IN[0], S.IN[1]), type: typeOf(kindRoll), color: colorRoll, id: pid, pid, bid: b.id, house: true }); return k; }
     const L = P.lotFor(b); if (!L) return null; const f = freeStall(L, L.E[0]); if (!f) return null;
     const F = frame(L.l), lay = layout(L.l), w = F.W(f.st.x, f.st.z), nose = lay.rows[f.r].flip ? 1 : -1, a = F.W(f.st.x, f.st.z + nose);
     P.parked.set(f.k, { x: w[0], z: w[1], yaw: yawAt(a[0] - w[0], a[1] - w[1]), type: typeOf(kindRoll), color: colorRoll, id: pid, pid, bid: b.id });

@@ -241,7 +241,7 @@ export function buildRoads(net, M, opt = {}) {
   }
   for (const e of net.edges.values()) {
     const a = nodes.get(e.a), b = nodes.get(e.b), hw = hwOf(e);
-    const tA = a.edges.size > 1 ? a.trim : 0, tB = b.edges.size > 1 ? b.trim : 0;
+    const tA = a.edges.size > 1 || a.bulb ? a.trim : 0, tB = b.edges.size > 1 || b.bulb ? b.trim : 0;   // (a cul-de-sac: the road stops where its turning circle starts)
     if (e.len - tA - tB < .5) continue;
     if (e.lv && gradeSep(e, tA, tB, hw)) continue;
     const c = cutPts(e.pts, e.cum, tA, e.len - tB), nr = normals(c);
@@ -358,7 +358,7 @@ export function buildRoads(net, M, opt = {}) {
     if (elbow.has(n.id)) continue;
     const legs = [];
     for (const id of n.edges) {
-      const e = net.edges.get(id), hw = hwOf(e), t = n.edges.size > 1 ? n.trim : 0;
+      const e = net.edges.get(id), hw = hwOf(e), t = n.edges.size > 1 || n.bulb ? n.trim : 0;
       const fromA = e.a === n.id, s = fromA ? t : e.len - t, p = along(e.pts, e.cum, s);
       const d = fromA ? [p[2], p[3]] : [-p[2], -p[3]];
       legs.push({ e, hw, P: [p[0], p[1]], d, r: [-d[1], d[0]], ang: Math.atan2(d[1], d[0]), into: fromA ? -1 : 1 });
@@ -366,6 +366,18 @@ export function buildRoads(net, M, opt = {}) {
     if (!legs.length) continue;
     legs.sort((p, q) => p.ang - q.ang);
     const C = n.ring ? ringCenters.get(n.ring) : null;
+    if (legs.length === 1 && n.bulb) {   // a cul-de-sac: a round turning circle, curb and sidewalk all round, open where the street comes in
+      const L = legs[0], B = n.bulb, C = [B.x, B.z], R = B.R, f0 = Math.PI - Math.asin(Math.min(.95, L.hw / R)), cap = [], outer = [], ring = [];
+      const at = (f, r) => [C[0] + (-L.d[0] * Math.cos(f) + L.r[0] * Math.sin(f)) * r, C[1] + (-L.d[1] * Math.cos(f) + L.r[1] * Math.sin(f)) * r];
+      const N = 40; for (let k = 0; k <= N; k++) { const f = -f0 + 2 * f0 * k / N; cap.push(at(f, R)); outer.push(at(f, R + WALK_W)); }
+      outer[0] = [L.P[0] - L.r[0] * (L.hw + WALK_W), L.P[1] - L.r[1] * (L.hw + WALK_W)]; outer[N] = [L.P[0] + L.r[0] * (L.hw + WALK_W), L.P[1] + L.r[1] * (L.hw + WALK_W)];   // (meets the street's own sidewalks)
+      for (let k = 0; k <= 48; k++) ring.push(at(Math.PI * 2 * k / 48, R));
+      A.fan(C, ring, Y_ROAD - .003);
+      W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
+      const tw = (p, f) => [C[0] + (p[0] - C[0]) * f, C[1] + (p[1] - C[1]) * f];
+      GU.strip(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006); CT.strip(cap, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
+      continue;
+    }
     if (legs.length === 1) {       // dead end: round cap
       const L = legs[0], cap = [], outer = [];
       for (let k = 0; k <= 12; k++) { const f = -Math.PI / 2 + Math.PI * k / 12, dx = -L.d[0] * Math.cos(f) + L.r[0] * Math.sin(f), dz = -L.d[1] * Math.cos(f) + L.r[1] * Math.sin(f); cap.push([L.P[0] + dx * L.hw, L.P[1] + dz * L.hw]); outer.push([L.P[0] + dx * (L.hw + WALK_W), L.P[1] + dz * (L.hw + WALK_W)]); }
@@ -1098,11 +1110,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       { const tK = hf + len + WALK_W, prof = [[hf + len, .06, w], [hf + len + .3, .177, w], [tK - .15, .177, w + .7], [tK + .45, .034, w + .7]];
         for (let k = 0; k + 1 < prof.length; k++) { const [t0, y0, w0] = prof[k], [t1, y1, w1] = prof[k + 1], A2 = q(t0, -w0, o), B2 = q(t0, w0, o), C2 = q(t1, w1, o), D2 = q(t1, -w1, o);
           const i = apron.v(A2[0], y0, A2[1]), j = apron.v(B2[0], y0, B2[1]), kk = apron.v(C2[0], y1, C2[1]), mm = apron.v(D2[0], y1, D2[1]); apron.up(i, j, kk); apron.up(i, kk, mm); } }
-      const hc = ((b.id * 2654435761) >>> 0) / 4294967296;   // some households have a car (or two) at home
-      if (len > 6.5 && hc < (Q.shadows > 1 ? .7 : .45)) {
-        const two = hc < .2 && len > 6.5, yaw = Math.atan2(-fzv, fxv) + (hc < .35 ? Math.PI : 0);
-        for (const sd of two ? [-1.3, 1.3] : [0]) { const p = q(hf + 1.2 + 2.35, sd, o); parked.push([p[0], p[1], yaw + (hc * 40 % 1 - .5) * .08, (hc * 977 + sd + 2) % 1]); }
-      }
+      // (the family's cars on the driveway are the real ones now: parked and driven by life.park)
       const mb = q(hf + len - .7, (w + .8) * -side, o); boxes.push([mb[0], mb[1], .45, 1.15, .45, Math.atan2(-pz, px), 0]);   // a brick mailbox by the street
     }
     if (b.lw > 0) {   // fence: along the back lot line and down both sides to the house
