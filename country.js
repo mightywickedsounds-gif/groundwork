@@ -1,0 +1,409 @@
+// The land round the town: Hill Country pasture, limestone rocks and ledges, prickly pear, yucca and agave, barbed-wire
+// ranch fences with cattle guards and gates. Everything comes from the street plan and hashes of the town's seed
+// (no random draws, nothing saved), and is rebuilt with the city (land you buy stops being countryside).
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { along, halfW } from './net.js';
+
+export const HILL0 = 1650, HILL1 = 2700;   // the hills start beyond the last land you can build on
+const EDGE = 1600;                          // countryside out to here (the flat land between the town and the hills)
+export const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+export function vnoise(x, z) {
+  const h = (i, j) => { let n = (i * 374761393 + j * 668265263) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+  const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+}
+export function hillH(x, z) {
+  const m = Math.max(Math.abs(x), Math.abs(z)), t = Math.max(0, Math.min(1, (m - HILL0) / (HILL1 - HILL0)));
+  if (t <= 0) return 0;
+  const k = t * t * (3 - 2 * t);
+  const n = vnoise(x / 900, z / 900) * .6 + vnoise(x / 380 + 7, z / 380 + 3) * .3 + vnoise(x / 150 + 2, z / 150 + 9) * .1;
+  return k * (25 + n * n * 190);
+}
+export const slopeAt = (x, z) => Math.hypot(hillH(x + 4, z) - hillH(x - 4, z), hillH(x, z + 4) - hillH(x, z - 4)) / 8;
+// how dry the open land is here (0 green swale .. 1 bare dry rise): changes slowly across the map
+export const dryness = (x, z, seed = 0) => vnoise(x / 420 + seed % 97, z / 420 + 11) * .65 + vnoise(x / 130 + 3, z / 130 + seed % 53) * .35;
+
+// the town's land as a small picture for the ground shader (1 = bought land, 0 = countryside; 75 m a pixel)
+export const MASK_N = 36, MASK_R = 1350;
+export function townMask(city, out) {
+  const N = MASK_N, px = 2 * MASK_R / N;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = city.inCity(-MASK_R + (i + .5) * px, -MASK_R + (j + .5) * px) ? 255 : 0; out[(j * N + i) * 4] = v; out[(j * N + i) * 4 + 3] = 255; }
+  return out;
+}
+
+// ---------- what's where: roads, buildings and lots near a point ----------
+export function landKit(net, city) {
+  const RC = 20, rg = new Map(), key = (i, j) => (i + 600) * 1300 + j + 600;
+  const put = (m, x, z, o) => { const k = key(Math.floor(x / RC), Math.floor(z / RC)); let L = m.get(k); if (!L) m.set(k, L = []); L.push(o); };
+  for (const e of net.edges.values()) { const hw = halfW(e); for (let s = 0; s <= e.len + 3.9; s += 4) { const q = along(e.pts, e.cum, Math.min(s, e.len)); put(rg, q[0], q[1], [q[0], q[1], hw, e, q[2], q[3]]); } }
+  for (const b of city.bulbs || []) put(rg, b.x, b.z, [b.x, b.z, b.R, null, 1, 0]);
+  // nearest road: [distance from its edge, the point] (60 = nothing within 40 m)
+  const road = (x, z) => {
+    const ci = Math.floor(x / RC), cj = Math.floor(z / RC); let best = 60, hit = null;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const L = rg.get(key(ci + i, cj + j)); if (L) for (const q of L) { const d = Math.hypot(q[0] - x, q[1] - z) - q[2]; if (d < best) { best = d; hit = q; } } }
+    return [best, hit];
+  };
+  const roadD = (x, z) => road(x, z)[0];
+  const bg = new Map();
+  for (const b of city.buildings) put(bg, b.x, b.z, { x: b.x, z: b.z, hw: b.w / 2 + 4, hd: b.d / 2 + 4, r: b.rot || 0 });
+  for (const l of city.lots) put(bg, l.x, l.z, { x: l.x, z: l.z, hw: l.w / 2 + 2, hd: l.d / 2 + 2, r: l.rot || 0 });
+  const built = (x, z, pad = 0) => {
+    const ci = Math.floor(x / RC), cj = Math.floor(z / RC);
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { const L = bg.get(key(ci + i, cj + j)); if (L) for (const o of L) { const c = Math.cos(o.r), s = Math.sin(o.r), dx = x - o.x, dz = z - o.z; if (Math.abs(dx * c + dz * s) < o.hw + pad && Math.abs(-dx * s + dz * c) < o.hd + pad) return true; } }
+    return false;
+  };
+  const town = (x, z) => city.inCity(x, z);
+  const open = (x, z, pad = 4) => !town(x, z) && roadD(x, z) > pad && !built(x, z, pad);
+  return { road, roadD, built, town, open };
+}
+
+// ---------- geometry ----------
+const tint = (g, rgb, jit = 0, seed = 1) => {
+  g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+  const n = g.attributes.position.count, c = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const v = 1 + (hash(i / 3 | 0, seed) - .5) * jit; c.set([rgb[0] * v, rgb[1] * v, rgb[2] * v], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g;
+};
+const merge = list => { const g = mergeGeometries(list); g.computeBoundingSphere(); return g; };
+const lin = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace).toArray();
+// a boulder: a lumpy, flattened ball (vertices pushed by a hash of where they are, so shared corners move together)
+function rockGeo(seed, flat = .62) {
+  const g = new THREE.IcosahedronGeometry(1, 1), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = hash(Math.round(x * 50) + seed * 7, Math.round(y * 50) * 31 + Math.round(z * 50), seed);
+    const s = .75 + k * .45; p.setXYZ(i, x * s, Math.max(-.35, y * s * flat) + .15, z * s * (.8 + hash(seed, 3) * .3));
+  }
+  g.computeVertexNormals(); return tint(g, lin(.64, .62, .56), .22, seed);
+}
+// a limestone ledge: thin stacked slabs, each a little smaller and shifted (the stepped layers of Hill Country rock)
+function ledgeGeo(seed) {
+  const parts = []; let y = 0;
+  for (let k = 0; k < 3; k++) {
+    const w = 1 - k * .22 + hash(seed, k) * .15, h = .22 + hash(seed, k, 2) * .18, g = new THREE.CylinderGeometry(w, w * 1.04, h, 7, 1);
+    const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), r = .78 + hash(Math.round(a * 10) + 20, seed, k) * .35; p.setX(i, p.getX(i) * r); p.setZ(i, p.getZ(i) * r * .55); }
+    g.translate((hash(seed, k, 5) - .5) * .25, y + h / 2, (hash(seed, k, 6) - .5) * .12); g.computeVertexNormals();
+    parts.push(tint(g, k ? lin(.6, .58, .52) : lin(.5, .48, .43), .25, seed + k)); y += h * .92;
+  }
+  return merge(parts);
+}
+// prickly pear: a clump of flat oval pads, some with purple fruit on top
+function pearGeo(seed) {
+  const parts = [], pad = (x, y, z, ry, rz, s) => parts.push(tint(new THREE.SphereGeometry(.34, 8, 6).scale(s, s * 1.25, s * .22).rotateZ(rz).rotateY(ry).translate(x, y, z), lin(.4, .48, .3), .18, seed));
+  const n = 4 + Math.floor(hash(seed, 1) * 4);
+  for (let k = 0; k < n; k++) {
+    const a = hash(seed, k, 2) * 6.28, r = hash(seed, k, 3) * .55, s = .8 + hash(seed, k, 4) * .4, x = Math.cos(a) * r, z = Math.sin(a) * r, ry = hash(seed, k, 5) * 3.14;
+    pad(x, .38 * s, z, ry, (hash(seed, k, 6) - .5) * .7, s);
+    if (hash(seed, k, 7) < .6) { const s2 = s * .8, tilt = (hash(seed, k, 8) - .5) * 1.1; pad(x - Math.sin(tilt) * .3, .38 * s * 2 + .3 * s2, z, ry + .3, tilt, s2);
+      if (hash(seed, k, 9) < .5) parts.push(tint(new THREE.SphereGeometry(.06, 5, 4).translate(x - Math.sin(tilt) * .55, .38 * s * 2 + .68 * s2, z), lin(.55, .12, .35))); }
+  }
+  return merge(parts);
+}
+// yucca: a ball of stiff narrow leaves on a short trunk, some with a tall flower stalk
+function yuccaGeo(seed, stalk) {
+  const parts = [tint(new THREE.CylinderGeometry(.1, .13, .5, 6).translate(0, .25, 0), lin(.42, .36, .28))];
+  for (let k = 0; k < 26; k++) {
+    const a = k * 2.4 + hash(seed, k) * .5, up = .2 + hash(seed, k, 2) * 1.2, len = .7 + hash(seed, k, 3) * .3;
+    const g = new THREE.ConeGeometry(.035, len, 3).translate(0, len / 2, 0).rotateX(-up).rotateY(a).translate(0, .48, 0);
+    parts.push(tint(g, lin(.3, .4, .24), .2, seed));
+  }
+  if (stalk) { parts.push(tint(new THREE.CylinderGeometry(.025, .035, 1.4, 4).translate(0, 1.6, 0), lin(.45, .45, .3)));
+    for (let k = 0; k < 9; k++) parts.push(tint(new THREE.SphereGeometry(.07, 5, 4).translate((hash(seed, k, 4) - .5) * .25, 1.9 + k * .09, (hash(seed, k, 5) - .5) * .25), lin(.93, .92, .82))); }
+  return merge(parts);
+}
+// agave: a low rosette of thick blue-grey leaves
+function agaveGeo(seed) {
+  const parts = [];
+  for (let k = 0; k < 16; k++) {
+    const a = k * 2.4 + hash(seed, k) * .4, up = .35 + (k / 16) * .9, len = 1 - k / 16 * .45;
+    const g = new THREE.ConeGeometry(.11, len, 4).scale(1, 1, .45).translate(0, len / 2, 0).rotateX(-(1.5 - up)).rotateY(a).translate(0, .05, 0);
+    parts.push(tint(g, lin(.48, .58, .55), .15, seed));
+  }
+  return merge(parts);
+}
+// fence bits: a gnarly cedar post, a steel T-post, a tube steel ranch gate, a cattle guard (steel bars over a pit)
+const cedarPost = () => tint(new THREE.CylinderGeometry(.06, .085, 1.6, 6).translate(0, .8, 0), lin(.46, .43, .38), .2, 3);
+const tPost = () => tint(new THREE.BoxGeometry(.05, 1.4, .05).translate(0, .7, 0), lin(.22, .3, .22));
+function gateGeo() {   // 4.8 m wide, hinged at x=0
+  const s = lin(.72, .74, .74), parts = [];
+  for (const y of [.35, .6, .85, 1.1, 1.3]) parts.push(tint(new THREE.CylinderGeometry(.03, .03, 4.8, 5).rotateZ(Math.PI / 2).translate(2.4, y, 0), s));
+  for (const x of [.05, 1.6, 3.2, 4.75]) parts.push(tint(new THREE.BoxGeometry(.05, 1.05, .04).translate(x, .82, 0), s));
+  parts.push(tint(new THREE.CylinderGeometry(.03, .03, 1.75, 5).rotateZ(-.27).translate(2.4, .82, 0), s));
+  for (const x of [-.12, 4.92]) parts.push(tint(new THREE.CylinderGeometry(.09, .1, 1.7, 7).translate(x, .85, 0), lin(.45, .42, .37)));
+  return merge(parts);
+}
+function guardGeo() {   // unit width across the road (x), 2.4 m along it (z)
+  const parts = [tint(new THREE.BoxGeometry(1, .02, 2.4).translate(0, .005, 0), [.02, .02, .02])];
+  for (let k = 0; k < 10; k++) parts.push(tint(new THREE.BoxGeometry(1, .07, .09).translate(0, .05, -1.1 + k * .245), lin(.42, .42, .4)));
+  return merge(parts);
+}
+const guardWing = () => merge([tint(new THREE.BoxGeometry(.3, .9, 2.6).translate(0, .45, 0), lin(.66, .65, .6)), tint(new THREE.CylinderGeometry(.05, .05, 1, 5).translate(0, 1.4, -1.1), lin(.6, .6, .58)), tint(new THREE.CylinderGeometry(.05, .05, 1, 5).translate(0, 1.4, 1.1), lin(.6, .6, .58))]);
+
+// cattle and horses: a body with legs (x forward) and a head on its own, turned at the neck to graze
+function beastGeo(horse) {
+  const W = [1, 1, 1], D = lin(.25, .23, .2), parts = [];
+  const L = horse ? 2.1 : 2.0, H = horse ? .62 : .82, w = horse ? .52 : .72, y = horse ? 1.42 : 1.08, leg = horse ? 1.12 : .72;
+  parts.push(tint(new THREE.CapsuleGeometry(w / 2, L - w, 3, 8).rotateZ(Math.PI / 2).scale(1, H / w, 1.12).translate(0, y, 0), W));
+  for (const [lx, lz] of [[.75, .22], [.75, -.22], [-.75, .22], [-.75, -.22]]) parts.push(tint(new THREE.CylinderGeometry(.07, .06, leg + .15, 5).translate(lx * L / 2.1, leg / 2, lz * w * 1.2), horse ? lin(.3, .25, .2) : W));
+  parts.push(tint(new THREE.CylinderGeometry(.03, .04, horse ? .8 : .7, 4).rotateZ(-.35).translate(-L / 2 - .12, y - .25, 0), horse ? D : W));
+  return merge(parts);
+}
+function headGeo(horse) {   // from the neck pivot, pointing forward (+x) and a little up
+  const W = [1, 1, 1], parts = [];
+  if (horse) {
+    parts.push(tint(new THREE.CylinderGeometry(.16, .24, .95, 6).rotateZ(-.75).translate(.32, .3, 0), W));
+    parts.push(tint(new THREE.BoxGeometry(.62, .24, .22).rotateZ(-.9).translate(.78, .52, 0), W));
+    parts.push(tint(new THREE.BoxGeometry(.5, .14, .05).rotateZ(-.75).translate(.3, .55, 0), lin(.12, .1, .09)));   // mane
+  } else {
+    parts.push(tint(new THREE.CylinderGeometry(.24, .3, .45, 6).rotateZ(-1.2).translate(.2, .05, 0), W));
+    parts.push(tint(new THREE.BoxGeometry(.5, .34, .3).rotateZ(-.4).translate(.55, .02, 0), W));
+    for (const s of [-1, 1]) parts.push(tint(new THREE.BoxGeometry(.06, .06, .22).translate(.4, .2, s * .25), lin(.85, .82, .72)));   // short horns
+  }
+  return merge(parts);
+}
+// a clump of wildflowers: stems with bright heads (bluebonnet spikes, paintbrush, coreopsis)
+function flowerGeo(rgb, seed, spike) {
+  const parts = [];
+  for (let k = 0; k < 14; k++) {
+    const a = hash(seed, k) * 6.28, r = Math.sqrt(hash(seed, k, 2)) * .45, x = Math.cos(a) * r, z = Math.sin(a) * r, h = .18 + hash(seed, k, 3) * .16;
+    parts.push(tint(new THREE.BoxGeometry(.02, h, .02).translate(x, h / 2, z), lin(.3, .42, .2)));
+    parts.push(tint(spike ? new THREE.ConeGeometry(.035, .12, 4).translate(x, h + .04, z) : new THREE.BoxGeometry(.07, .025, .07).translate(x, h, z), rgb, .15, seed + k));
+  }
+  return merge(parts);
+}
+const gaugeGeo = () => merge([tint(new THREE.BoxGeometry(.12, 1.6, .06).translate(0, .8, 0), lin(.92, .92, .9)), ...[.3, .7, 1.1, 1.5].map(y => tint(new THREE.BoxGeometry(.125, .05, .065).translate(0, y, 0), [.03, .03, .03]))]);
+let TEXL = null;
+const GEO = {}, geo = (k, f) => GEO[k] || (GEO[k] = f());
+let MAT = null;
+const material = () => MAT || (MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92 }));
+// instance a list of [x, y, z, yaw, sx, sy, sz, tilt]
+function inst(G, g, list, shadow, recv = true) {
+  if (!list.length) return null;
+  const m = new THREE.InstancedMesh(g, material(), list.length), d = new THREE.Object3D();
+  list.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(q[7] || 0, q[3], q[8] || 0); d.scale.set(q[4], q[5] ?? q[4], q[6] ?? q[4]); d.updateMatrix(); m.setMatrixAt(i, d.matrix); });
+  m.castShadow = shadow; m.receiveShadow = recv; G.add(m); return m;
+}
+
+export function buildCountry(net, city, Q, opt = {}) {
+  const G = new THREE.Group(), seed = city.seed | 0, K = landKit(net, city), rural = opt.rural || (() => false);
+  const rich = Q.shadows > 0 ? 1 : .55;   // fewer props on the low quality setting
+  const sh = Q.shadows > 1;
+  // ---- rocks: loose boulders and stepped limestone ledges, on open land and up the hills ----
+  const rocks = [[], [], []], ledges = [[], []];
+  for (let i = -66; i <= 66; i++) for (let j = -66; j <= 66; j++) {
+    const x0 = i * 36, z0 = j * 36, m = Math.max(Math.abs(x0), Math.abs(z0)); if (m > 2500) continue;
+    const hills = m > HILL0 - 30, h = hash(i, j, seed + 101);
+    const slope = hills ? slopeAt(x0, z0) : 0, pr = (hills ? .1 + slope * .8 : .07 + dryness(x0, z0, seed) * .12) * rich;
+    if (h > pr) continue;
+    const x = x0 + hash(i, j, seed + 102) * 30, z = z0 + hash(i, j, seed + 103) * 30;
+    if (!hills && !K.open(x, z, 5)) continue;
+    const ledge = hash(i, j, seed + 104) < (hills ? .25 + slope : .18);
+    if (ledge) { const s = 1.2 + hash(i, j, seed + 105) * 1.8, y = hillH(x, z) - .15; ledges[hash(i, j, seed + 106) < .5 ? 0 : 1].push([x, y, z, hash(i, j, seed + 107) * 6.28, s * (1.2 + hash(i, j, 9)), s * .45, s * .8]); }
+    const n = 1 + Math.floor(hash(i, j, seed + 108) * 4);
+    for (let k = 0; k < n; k++) {
+      const a = hash(i, j, seed + 110 + k) * 6.28, r = k ? 1 + hash(i, j, seed + 120 + k) * 4 : 0, bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r, s = (k ? .25 : .45) + hash(i, j, seed + 130 + k) * (k ? .5 : .9);
+      rocks[(((i + j + k) % 3) + 3) % 3].push([bx, hillH(bx, bz) - s * .12, bz, a * 3, s, s * (.7 + hash(i, j, k) * .5), s * (.8 + hash(j, i, k) * .4)]);
+    }
+  }
+  rocks.forEach((L, v) => inst(G, geo('rock' + v, () => rockGeo(v * 13 + 5)), L, sh));
+  ledges.forEach((L, v) => inst(G, geo('ledge' + v, () => ledgeGeo(v * 7 + 2)), L, Q.shadows > 0));
+  // ---- prickly pear, yucca and agave on the dry open ground outside town ----
+  const PL = { pear0: [], pear1: [], yucca: [], yuccaF: [], agave: [] };
+  for (let i = -90; i <= 90; i++) for (let j = -90; j <= 90; j++) {
+    const x0 = i * 18, z0 = j * 18; if (Math.max(Math.abs(x0), Math.abs(z0)) > EDGE + 300) continue;
+    const dry = dryness(x0, z0, seed), h = hash(i, j, seed + 201);
+    if (dry < .42 || h > (dry - .38) * .9 * rich) continue;
+    const x = x0 + hash(i, j, seed + 202) * 16, z = z0 + hash(i, j, seed + 203) * 16;
+    if (!K.open(x, z, 3.5)) continue;
+    const t = hash(i, j, seed + 204), s = .7 + hash(i, j, seed + 205) * .7, y = hillH(x, z);
+    if (t < .55) { const n = 1 + Math.floor(hash(i, j, seed + 206) * 3); for (let k = 0; k < n; k++) { const a = hash(i, j, 210 + k) * 6.28, r = k * 1.3; PL[k % 2 ? 'pear1' : 'pear0'].push([x + Math.cos(a) * r, y, z + Math.sin(a) * r, a, s * (.8 + k * .1)]); } }
+    else if (t < .8) PL[hash(i, j, seed + 207) < .3 ? 'yuccaF' : 'yucca'].push([x, y, z, t * 40, s * 1.1]);
+    else PL.agave.push([x, y, z, t * 40, s]);
+  }
+  inst(G, geo('pear0', () => pearGeo(3)), PL.pear0, sh); inst(G, geo('pear1', () => pearGeo(8)), PL.pear1, sh);
+  inst(G, geo('yucca', () => yuccaGeo(4, false)), PL.yucca, sh); inst(G, geo('yuccaF', () => yuccaGeo(6, true)), PL.yuccaF, sh);
+  inst(G, geo('agave', () => agaveGeo(2)), PL.agave, sh);
+  // ---- barbed-wire ranch fences: cedar posts every 12 m with steel T-posts between, four strands of wire ----
+  const posts = [], tposts = [], wires = [], gates = [], guards = [], wings = [];
+  const guardAt = new Set();
+  const cattleGuard = q => {   // q = a road sample [x, z, hw, edge, tx, tz]
+    if (!q || !q[3] || q[3].lv || q[3].ring) return;
+    const k = Math.round(q[0] / 12) + ',' + Math.round(q[1] / 12); if (guardAt.has(k)) return; guardAt.add(k);
+    const yaw = Math.atan2(q[4], q[5]), w = q[2] * 2 + .4;
+    guards.push([q[0], .03, q[1], yaw, w, 1, 1]);
+    for (const sg of [-1, 1]) wings.push([q[0] - q[5] * sg * (w / 2 + .3), 0, q[1] + q[4] * sg * (w / 2 + .3), yaw, 1, 1, 1]);
+  };
+  // walk a fence line through the points of P (spaced ~4 m), starting and stopping where the land isn't open
+  function fenceLine(P, id, side = 0) {
+    let run = [], gateS = -1;
+    const flush = () => {
+      for (let k = 0; k < run.length; k++) {
+        const [x, z] = run[k], y = hillH(x, z), tl = (hash(id, k, side) - .5) * .08;
+        if (k % 3 === 0 || k === run.length - 1) posts.push([x, y, z, hash(k, id) * 6, 1, 1 + hash(id, k) * .15, 1, tl, (hash(k, id, 2) - .5) * .08]); else tposts.push([x, y, z, 0, 1, 1, 1, tl]);
+        if (k) for (const wy of [.55, .8, 1.05, 1.3]) wires.push(run[k - 1][0], hillH(run[k - 1][0], run[k - 1][1]) + wy, run[k - 1][1], x, y + wy, z);
+      }
+      run = [];
+    };
+    for (let k = 0; k < P.length; k++) {
+      const [x, z] = P[k], [d, q] = K.road(x, z);
+      if (d < 1.2 && q) {   // the fence line meets a road: a cattle guard where it crosses (not where it runs alongside)
+        const a = P[Math.max(0, k - 1)], b = P[Math.min(P.length - 1, k + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        if (Math.abs((b[0] - a[0]) / L * q[4] + (b[1] - a[1]) / L * q[5]) < .6 && q[3] && (q[3].nl || 1) === 1 && !q[3].tl) cattleGuard(q);
+        flush(); continue;
+      }   // the fence line meets a road: a cattle guard where it crosses
+      if (K.town(x, z) || K.built(x, z, 1) || d < 2.5 || Math.max(Math.abs(x), Math.abs(z)) > EDGE) { flush(); continue; }
+      // now and then a tube steel gate into the pasture (the fence leaves a gap for it)
+      if (side && run.length > 6 && gateS < 0 && hash(id, k, 77) < .012 && k + 2 < P.length) {
+        const nx = P[k + 1][0] - x, nz = P[k + 1][1] - z, L = Math.hypot(nx, nz) || 1; run.push([x, z]); flush();
+        gates.push([x, hillH(x, z), z, Math.atan2(-nz / L, nx / L), 1, 1, 1]); gateS = k; k += 1; continue;
+      }
+      run.push([x, z]);
+    }
+    flush();
+  }
+  // along the country roads (about 14 m out from the middle, outside the gravel shoulder)
+  for (const e of net.edges.values()) {
+    if (!rural(e) || e.lv || e.ring || e.len < 50) continue;
+    for (const side of [-1, 1]) {
+      const o = halfW(e) + 13, P = [];
+      for (let s = 18; s < e.len - 18; s += 4) { const q = along(e.pts, e.cum, s); P.push([q[0] - q[3] * o * side, q[1] + q[2] * o * side]); }
+      fenceLine(P, e.id * 2 + (side > 0 ? 1 : 0), side);
+    }
+  }
+  // pasture fences on the old survey lines (the edges of the squares of land), which roads cross on cattle guards
+  for (let k = -5; k <= 6; k++) for (const ax of [0, 1]) {
+    const c = -150 + k * 300; if (hash(k, ax, seed + 301) < .35) continue;
+    const P = []; for (let t = -EDGE; t <= EDGE; t += 4) P.push(ax ? [c + 1.5, t] : [t, c + 1.5]);
+    fenceLine(P, 9000 + k * 2 + ax, 0);
+  }
+  inst(G, geo('post', cedarPost), posts, sh); inst(G, geo('tpost', tPost), tposts, false);
+  inst(G, geo('gate', gateGeo), gates, sh);
+  inst(G, geo('guard', guardGeo), guards, false); inst(G, geo('wing', guardWing), wings, sh);
+  if (wires.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
+    const wl = new THREE.LineSegments(g, GEO.wireMat || (GEO.wireMat = new THREE.LineBasicMaterial({ color: 0x5d5a55 }))); G.add(wl); G.userData.wires = wl;
+  }
+  // ---- dry creek beds: white limestone gravel winding across the land, trees along the banks, low-water crossings ----
+  const trees = [], cb = { p: [], c: [], uv: [], i: [] }, slabs = [], gauges = [];
+  const crossAt = new Set(), bedRocks = [];
+  for (let c = 0; c < 3; c++) {
+    const side = Math.floor(hash(c, seed, 401) * 4), t0 = (hash(c, seed, 402) - .5) * 2200;
+    let x = side === 0 ? -1720 : side === 1 ? 1720 : t0, z = side === 2 ? -1720 : side === 3 ? 1720 : t0;
+    const base = [0, Math.PI, Math.PI / 2, -Math.PI / 2][side], P = [];
+    for (let s = 0; s < 5200; s += 6) {
+      const hd = base + (vnoise(s / 300 + c * 31, c * 7.7) - .5) * 2 + (vnoise(s / 60 + c * 5, 3.3) - .5) * .8;
+      x += Math.cos(hd) * 6; z += Math.sin(hd) * 6; P.push([x, z, 2.2 + vnoise(s / 90, c * 3.1) * 3.2]);
+      if (s > 60 && Math.max(Math.abs(x), Math.abs(z)) > 1760) break;
+    }
+    let prev = null;
+    for (let k = 0; k + 1 < P.length; k++) {
+      const [x0, z0, w0] = P[k], [x1, z1, w1] = P[k + 1], dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz) || 1, nx = -dz / L, nz = dx / L;
+      const [d, q] = K.road(x0, z0);
+      if (d < w0 + 1 && q && q[3] && !q[3].lv) {   // a road crosses the creek: a concrete low-water crossing with depth gauges
+        const kk = Math.round(q[0] / 20) + ',' + Math.round(q[1] / 20);
+        if (!crossAt.has(kk) && !K.town(q[0], q[1])) { crossAt.add(kk); const yaw = Math.atan2(q[4], q[5]); slabs.push([q[0], .035, q[1], yaw, q[2] * 2 + 2.4, 1, 12]);
+          for (const sg of [-1, 1]) for (const e of [-1, 1]) gauges.push([q[0] - q[5] * sg * (q[2] + 1.6) + q[4] * e * 5, 0, q[1] + q[4] * sg * (q[2] + 1.6) + q[5] * e * 5, yaw, 1]); }
+        prev = null; continue;
+      }
+      if (d < w0 + 1 || K.town(x0, z0) || K.built(x0, z0, w0)) { prev = null; continue; }
+      const y = hillH(x0, z0) + .022, row = [], j = q => (hash(k, c, q) - .5) * 1.4;
+      // across the bed: grass bank fading in, a muddy edge, pale gravel in the middle (a darker, damper channel down it)
+      const BANK = [.3, .28, .18, 0], MUD = [.32, .27, .2, .95], GRAV = [.86, .84, .78, 1], CH = [.66, .64, .58, 1];
+      for (const [o, col] of [[-w0 - 3 + j(1), BANK], [-w0 + j(2) * .5, MUD], [-w0 * .55 + j(3) * .4, GRAV], [-w0 * .1 + j(4) * .5, CH], [w0 * .2 + j(5) * .5, GRAV], [w0 + j(6) * .5, MUD], [w0 + 3 + j(7), BANK]]) {
+        row.push(cb.p.length / 3); cb.p.push(x0 + nx * o, y, z0 + nz * o); cb.c.push(...lin(col[0], col[1], col[2]), col[3]); cb.uv.push((x0 + nx * o) / 2.5, (z0 + nz * o) / 2.5);
+      }
+      if (prev) for (let m = 0; m < 6; m++) cb.i.push(prev[m], row[m + 1], row[m], prev[m], prev[m + 1], row[m + 1]);
+      prev = row;
+      if (hash(k, c, 41) < .35) { const o = (hash(k, c, 42) - .5) * w0 * 1.6, r = .18 + hash(k, c, 43) * .45; bedRocks.push([x0 + nx * o, -r * .15, z0 + nz * o, k, r, r * .7, r]); }   // stones in the bed
+      // trees along the banks (pecans, live oaks, the odd cedar), and scrub
+      if (k % 2 === 0) for (const sg of [-1, 1]) {
+        const h = hash(c * 7919 + k, sg + 5, seed); if (h > .55) continue;
+        const o = sg * (w0 + 3 + h * 7), tx = x0 + nx * o, tz = z0 + nz * o;
+        if (K.open(tx, tz, 3)) trees.push([tx, tz, .85 + hash(k, c, 3) * .5, hash(k, c, sg) * .85, h < .12 ? 's' : undefined]);
+      }
+    }
+  }
+  if (cb.i.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(cb.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cb.c, 4)); g.setAttribute('uv', new THREE.Float32BufferAttribute(cb.uv, 2)); g.setIndex(cb.i); g.setAttribute('normal', new THREE.Float32BufferAttribute(cb.p.map((v, k) => k % 3 === 1 ? 1 : 0), 3));
+    if (!GEO.bedMat) { GEO.bedMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+      if (typeof document !== 'undefined') { const t = new THREE.TextureLoader().load('assets/tex/gravel.jpg'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; GEO.bedMat.map = t; } }
+    const m = new THREE.Mesh(g, GEO.bedMat); m.receiveShadow = true; m.renderOrder = -1; G.add(m);
+  }
+  inst(G, geo('rock1', () => rockGeo(18)), bedRocks, false);
+  inst(G, geo('slab', () => tint(new THREE.BoxGeometry(1, .06, 1), lin(.55, .54, .5))), slabs, false);
+  inst(G, geo('gauge', gaugeGeo), gauges, sh);
+  // ---- mesquites and scrub brush out on the open pasture ----
+  for (let i = -55; i <= 55; i++) for (let j = -55; j <= 55; j++) {
+    const x = i * 30 + hash(i, j, seed + 501) * 26, z = j * 30 + hash(i, j, seed + 502) * 26; if (Math.max(Math.abs(x), Math.abs(z)) > EDGE) continue;
+    const h = hash(i, j, seed + 503), dry = dryness(x, z, seed);
+    const kind = h < .05 + dry * .08 ? 'm' : h < .17 + dry * .1 ? 's' : null; if (!kind || !K.open(x, z, 4)) continue;
+    trees.push([x, z, kind === 'm' ? .75 + hash(i, j, 504) * .45 : .8 + hash(i, j, 505) * .9, hash(i, j, 506) * .99, kind]);
+    if (kind === 's' && hash(i, j, 507) < .5) trees.push([x + 2.5, z + 1.2, .7 + hash(i, j, 508) * .6, hash(i, j, 509) * .99, 's']);
+  }
+  G.userData.trees = trees;
+  // ---- wildflowers along the country road shoulders (they bloom in spring: see bloom()) ----
+  const FL = [[lin(.2, .3, .78), true], [lin(.88, .28, .12), true], [lin(.98, .8, .12), false]], fls = [[], [], []];
+  for (const e of net.edges.values()) {
+    if (!rural(e) || e.lv || e.ring) continue;
+    for (const side of [-1, 1]) for (let s = 10; s < e.len - 10; s += 2.2) {
+      const q = along(e.pts, e.cum, s), patch = vnoise(q[0] / 40 + 5, q[1] / 40 + side * 9);
+      if (patch < .55) continue;
+      const o = halfW(e) + 3.6 + hash(e.id, s * 10 | 0, side) * 7, x = q[0] - q[3] * o * side, z = q[1] + q[2] * o * side;
+      if (!K.open(x, z, 1.5)) continue;
+      const v = Math.floor(vnoise(q[0] / 90, q[1] / 90 + 40) * 3.2) % 3;
+      fls[v].push([x, 0, z, hash(e.id, s | 0, 3) * 6, .8 + patch]);
+    }
+  }
+  const flowerMeshes = fls.map((L, v) => inst(G, geo('fl' + v, () => flowerGeo(FL[v][0], v * 5 + 1, FL[v][1])), L, false)).filter(Boolean);
+  G.userData.bloom = b => { for (const m of flowerMeshes) m.visible = b > .2; };
+  // ---- cattle and horses grazing in the pastures ----
+  const herds = [];
+  for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) {
+    if (herds.length >= 9) break;
+    const x = i * 190 + hash(i, j, seed + 601) * 150, z = j * 190 + hash(i, j, seed + 602) * 150;
+    if (hash(i, j, seed + 603) > .22 || Math.max(Math.abs(x), Math.abs(z)) > EDGE - 60 || !K.open(x, z, 30)) continue;
+    herds.push({ x, z, horse: hash(i, j, seed + 604) < .3, n: 0, i, j });
+  }
+  const beasts = [];
+  for (const hd of herds) {
+    const n = hd.horse ? 2 + Math.floor(hash(hd.i, hd.j, 610) * 3) : 4 + Math.floor(hash(hd.i, hd.j, 611) * 6);
+    const COAT = hd.horse ? [[.32, .17, .08], [.5, .26, .12], [.12, .1, .09], [.6, .58, .55], [.42, .3, .18]] : [[.07, .065, .06], [.07, .065, .06], [.45, .2, .1], [.6, .42, .25], [.82, .78, .7]];
+    for (let k = 0; k < n; k++) {
+      const a = hash(hd.i * 31 + k, hd.j, 612) * 6.28, r = 4 + hash(hd.i, hd.j * 31 + k, 613) * 18, x = hd.x + Math.cos(a) * r, z = hd.z + Math.sin(a) * r;
+      if (!K.open(x, z, 8)) continue;
+      const c = COAT[Math.floor(hash(k, hd.i, hd.j) * COAT.length)];
+      beasts.push({ hd, x, z, tx: x, tz: z, yaw: a * 3, mode: 0, t: hash(k, hd.j, 614) * 20, pitch: 1, horse: hd.horse, col: lin(...c) });
+    }
+  }
+  // (the red cattle are white-faced)
+  const mk = horse => { const L = beasts.filter(b => b.horse === horse); if (!L.length) return null;
+    const body = new THREE.InstancedMesh(geo('beast' + horse, () => beastGeo(horse)), material(), L.length), head = new THREE.InstancedMesh(geo('head' + horse, () => headGeo(horse)), material(), L.length);
+    const c = new THREE.Color(); L.forEach((b, i) => { c.setRGB(...b.col); body.setColorAt(i, c); head.setColorAt(i, b.horse || b.col[0] < .1 || b.col[0] > .25 ? c : c.setRGB(.9, .88, .82)); });
+    body.castShadow = head.castShadow = Q.shadows > 0; body.receiveShadow = true; G.add(body, head); return { L, body, head, horse }; };
+  const herdM = [mk(false), mk(true)].filter(Boolean);
+  const d = new THREE.Object3D(), pv = new THREE.Matrix4(), rz = new THREE.Matrix4(), hm = new THREE.Matrix4();
+  function tickBeasts(dt) {
+    for (const H of herdM) {
+      H.L.forEach((b, i) => {
+        b.t -= dt;
+        if (b.mode === 1) {   // walking slowly to a new patch of grass
+          const dx = b.tx - b.x, dz = b.tz - b.z, L = Math.hypot(dx, dz);
+          if (L < .3) { b.mode = Math.random() < .7 ? 0 : 2; b.t = 8 + Math.random() * 30; }
+          else { const want = Math.atan2(-dz, dx); let dy = want - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += Math.max(-dt * .8, Math.min(dt * .8, dy)); if (Math.abs(dy) < .6) { const v = Math.min(L, (b.horse ? .9 : .6) * dt); b.x += Math.cos(b.yaw) * v; b.z -= Math.sin(b.yaw) * v; } }
+        } else if (b.t < 0) {   // grazing (head down) or standing about (head up): now and then wander a few metres
+          const a = Math.random() * 6.28, r = 2 + Math.random() * 8, tx = b.x + Math.cos(a) * r, tz = b.z + Math.sin(a) * r;
+          if (Math.hypot(tx - b.hd.x, tz - b.hd.z) < 28 && K.open(tx, tz, 8)) { b.tx = tx; b.tz = tz; b.mode = 1; } else { b.mode = b.mode ? 0 : 2; b.t = 5 + Math.random() * 20; }
+        }
+        const want = b.mode === 0 ? 1 : b.mode === 2 ? -.15 : .15; b.pitch += (want - b.pitch) * Math.min(1, dt * 1.5);
+        const y = hillH(b.x, b.z) + (b.mode === 1 ? Math.abs(Math.sin(b.t * 6)) * .03 : 0);
+        d.position.set(b.x, y, b.z); d.rotation.set(0, b.yaw, 0); d.scale.set(1, 1, 1); d.updateMatrix(); H.body.setMatrixAt(i, d.matrix);
+        pv.makeTranslation(H.horse ? 1.0 : .95, H.horse ? 1.6 : 1.2, 0); rz.makeRotationZ(-b.pitch * (H.horse ? 1.05 : .9)); hm.copy(d.matrix).multiply(pv).multiply(rz); H.head.setMatrixAt(i, hm);
+      });
+      H.body.instanceMatrix.needsUpdate = H.head.instanceMatrix.needsUpdate = true;
+    }
+  }
+  tickBeasts(0);
+  G.userData.animals = beasts.length; G.userData.info = { creekTris: cb.i.length / 3, creekAt: [cb.p[3000], cb.p[3002]], herdAt: herds.slice(0, 3).map(h => [h.x | 0, h.z | 0]), crossings: slabs.length, guards: guards.length, gates: gates.length, posts: posts.length, rocks: rocks.reduce((a, l) => a + l.length, 0), herds: herds.length, beasts: beasts.length, trees: trees.length, flowers: fls.map(l => l.length) };
+  G.userData.tick = dt => { if (dt > 0) tickBeasts(Math.min(dt, .5)); };
+  return G;
+}

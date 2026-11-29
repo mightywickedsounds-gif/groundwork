@@ -13,6 +13,14 @@ const ROAD_CLEAR = 6.2;            // road centre to sidewalk edge (buildings mu
 
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
+// the calendar: each game day moves the date on a week (a year is 52 days), starting at the end of March
+const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], MNAME = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function dateOf(time) {
+  const doy = (88 + time / DAY * 7) % 365; let m = 0, d = doy; while (m < 11 && d >= MDAYS[m]) { d -= MDAYS[m]; m++; }
+  const bump = (a, b, c, e) => doy < a || doy > e ? 0 : doy < b ? (doy - a) / (b - a) : doy < c ? 1 : (e - doy) / (e - c);
+  return { doy, month: m, mday: Math.floor(d) + 1, name: MNAME[m], bloom: bump(62, 88, 118, 145) };   // (wildflowers: mid March to late May)
+}
+
 // how busy the roads are at a given hour (0..24): morning and evening rush
 export function rushCurve(h) {
   const g = (m, w) => Math.exp(-((h - m) ** 2) / (2 * w * w));

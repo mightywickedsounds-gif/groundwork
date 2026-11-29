@@ -770,6 +770,23 @@ function cedarGeo(seed, lite = false) {
   for (let i = 0; i < k; i++) { const t = i / (k - 1), a = r() * 6.28, o = (1 - t) * .6 + .15; L.push([Math.cos(a) * o, 1.2 + t * 3.4, Math.sin(a) * o, 1.15 - t * .65 + r() * .2, .95]); }
   return { crown: cards(L, r, lite ? 7 : 16, .8), wood: limbs(B) };   // (finer, denser foliage than the oaks)
 }
+// mesquite: two or three crooked dark stems leaning out from the base, an open, feathery, yellow-green crown
+function mesquiteGeo(seed, lite = false) {
+  const r = rng(seed), L = [], B = [], n = 2 + Math.floor(r() * 2);
+  for (let i = 0; i < n; i++) {
+    const a = i / n * 6.28 + r(), lean = .5 + r() * .4, h = 1.9 + r() * .6, tx = Math.cos(a) * lean * 1.6, tz = Math.sin(a) * lean * 1.6;
+    B.push([Math.cos(a) * .1, 0, Math.sin(a) * .1, tx, h, tz, .13, .08]);
+    for (let k = 0; k < 2; k++) { const b = a + (k - .5) * 1.1, d = 1.4 + r() * 1.2; B.push([tx, h, tz, tx + Math.cos(b) * d, h + .9 + r() * .5, tz + Math.sin(b) * d, .07, .03]); L.push([tx + Math.cos(b) * d, h + 1.2 + r() * .4, tz + Math.sin(b) * d, 1 + r() * .35, .55]); }
+  }
+  L.push([0, 3.5, 0, 1.3, .5]);
+  return { crown: cards(L, r, lite ? 4 : 6, .75), wood: limbs(B) };
+}
+// scrub brush: a low, wide tangle (shin oak, agarita, young cedar)
+function scrubGeo(seed) {
+  const r = rng(seed), L = [], B = [];
+  for (let i = 0; i < 4; i++) { const a = i * 1.7 + r(), d = i ? .5 + r() * .4 : 0; L.push([Math.cos(a) * d, .45 + r() * .2, Math.sin(a) * d, .55 + r() * .25, .7]); B.push([0, 0, 0, Math.cos(a) * d, .4, Math.sin(a) * d, .04, .03]); }
+  return { crown: cards(L, r, 14, .8), wood: limbs(B) };
+}
 function shrubGeo() { const r = rng(77); return cards([[0, .45, 0, .6, .8], [.4, .35, .1, .45, .8], [-.35, .38, -.1, .5, .8]], r, 40, .9); }
 // leaves: clumpy light and shade (world space noise), a little sway in the wind
 function leafMaterial(U, fine) {
@@ -1166,17 +1183,21 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const ownTrees = opt.more && opt.more.length ? city.trees.concat(opt.more) : city.trees;
   for (const [Tr, shadow] of [[ownTrees, true], [opt.wild || [], Q.shadows > 1]]) if (Tr.length) {
     // the woods round the town are mostly seen from afar: simpler crowns there
-    const kinds = Tr === ownTrees ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true)]));
-    const pick = t => t[3] < .7 ? Math.floor(t[3] * 4.29) % 3 : 3 + (Math.floor(t[3] * 97) % 2);
+    const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
+    // out in the woods some of the oaks are mesquites (picked by where they stand), and the countryside adds its own mesquites ('m') and scrub ('s')
+    const mesq = t => t[4] === 'm' || (!own && !t[4] && t[3] < .7 && ((Math.imul(Math.round(t[0] * 3), 73856093) ^ Math.imul(Math.round(t[1] * 3), 19349663)) >>> 0) % 100 < 28);
+    const pick = t => t[4] === 's' ? 7 + (Math.floor(t[3] * 97) % 2) : mesq(t) ? 5 + (Math.floor(t[3] * 97) % 2) : t[3] < .7 ? Math.floor(t[3] * 4.29) % 3 : 3 + (Math.floor(t[3] * 97) % 2);
     const cnt = kinds.map(() => 0); for (const t of Tr) cnt[pick(t)]++;
     const cm = kinds.map((k, v) => new THREE.InstancedMesh(k.crown, leaf, Math.max(1, cnt[v]))), wm = kinds.map((k, v) => new THREE.InstancedMesh(k.wood, wood, Math.max(1, cnt[v])));
     const used = kinds.map(() => 0);
     for (const t of Tr) {
       const v = pick(t), s = t[2], k = (t[3] * 7.13) % 1, i = used[v]++;
-      const sc = v < 3 ? [s * .88, s * .9 + .1, s * .88] : [s * .9, s * 1.05, s * .9];
+      const sc = v < 3 || v === 5 || v === 6 ? [s * .88, s * .9 + .1, s * .88] : v > 6 ? [s, s * .8, s] : [s * .9, s * 1.05, s * .9];
       dummy.position.set(t[0], 0, t[1]); dummy.rotation.set(0, t[3] * 6.28 * 7, 0); dummy.scale.set(...sc); dummy.updateMatrix();
       cm[v].setMatrixAt(i, dummy.matrix); wm[v].setMatrixAt(i, dummy.matrix);
-      if (v < 3) col.setRGB(.29 + k * .08, .37 + k * .07, .15 + k * .04, THREE.SRGBColorSpace);   // live oak: olive green
+      if (v === 5 || v === 6) col.setRGB(.4 + k * .07, .45 + k * .06, .2 + k * .03, THREE.SRGBColorSpace);   // mesquite: light yellow-green
+      else if (v > 6) col.setRGB(.27 + k * .07, .32 + k * .06, .19 + k * .04, THREE.SRGBColorSpace);    // scrub: dusty sage
+      else if (v < 3) col.setRGB(.29 + k * .08, .37 + k * .07, .15 + k * .04, THREE.SRGBColorSpace);   // live oak: olive green
       else col.setRGB(.18 + k * .05, .25 + k * .05, .17 + k * .03, THREE.SRGBColorSpace);         // cedar: dark blue-green
       cm[v].setColorAt(i, col);
     }

@@ -1,12 +1,13 @@
 // Flowtown: keep a growing city's traffic moving.
 import * as THREE from 'three';
 import { Net, ONEWAY_W, WALK_W, along } from './net.js';
-import { createCity, DAY, CHUNK, BLOCK } from './city.js';
+import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost } from './life.js';
 import { createLaw, aCar } from './police.js';
 import { makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
+import { buildCountry, hillH, HILL0, townMask, MASK_N, MASK_R } from './country.js';
 
 const $ = id => document.getElementById(id);
 let titleUp = true;   // the title screen is up (the camera circles the town)
@@ -37,7 +38,7 @@ const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); scene.add(sun); scene.add
 sun.castShadow = Q.shadows > 0;
 if (Q.shadow) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); }
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
-const U = { uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 } };
+const U = { uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 } };
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
@@ -45,29 +46,19 @@ const sky = makeSky(renderer); scene.add(sky.mesh);
 // ground: grass in town, rolling cedar hills on the horizon (well beyond the furthest district)
 const texLoad = (f, rep = true) => { const t = new THREE.TextureLoader().load(f, t => { t.colorSpace = THREE.SRGBColorSpace; }); if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
 const grassTex = texLoad('assets/grass.jpg'), dryTex = texLoad('assets/tex/lawn.jpg');
-const HILL0 = 1650, HILL1 = 2700;
-function vnoise(x, z) {
-  const h = (i, j) => { let n = (i * 374761393 + j * 668265263) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
-  const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
-  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
-}
-function hillH(x, z) {
-  const m = Math.max(Math.abs(x), Math.abs(z)), t = Math.max(0, Math.min(1, (m - HILL0) / (HILL1 - HILL0)));
-  if (t <= 0) return 0;
-  const k = t * t * (3 - 2 * t);
-  const n = vnoise(x / 900, z / 900) * .6 + vnoise(x / 380 + 7, z / 380 + 3) * .3 + vnoise(x / 150 + 2, z / 150 + 9) * .1;
-  return k * (25 + n * n * 190);
-}
 const groundGeo = new THREE.PlaneGeometry(12000, 12000, 160, 160).rotateX(-Math.PI / 2);
 { const p = groundGeo.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, hillH(p.getX(i), p.getZ(i))); groundGeo.computeVertexNormals(); }
 const groundMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, color: 0xb4bd8a, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 ,
   // (not drawn where an underpass's cutting opens: draw.js marks those pixels in the stencil buffer first)
   stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });   // (pushed back: roads and lots always draw over it)   // drier Hill Country grass
+// bought land vs countryside, for the ground shader (pasture outside town)
+const maskData = new Uint8Array(MASK_N * MASK_N * 4), maskTex = new THREE.DataTexture(maskData, MASK_N, MASK_N, THREE.RGBAFormat);
+maskTex.magFilter = maskTex.minFilter = THREE.LinearFilter; maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
 groundMat.onBeforeCompile = sh => {
-  sh.uniforms.tDry = { value: dryTex }; cloudUniforms(sh);
+  sh.uniforms.tDry = { value: dryTex }; sh.uniforms.tTown = { value: maskTex }; sh.uniforms.uBloom = U.uBloom; cloudUniforms(sh);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGw; varying float vGny;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vGw = (modelMatrix * vec4(position, 1.)).xyz; vGny = normal.y;');
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D tDry; varying vec3 vGw; varying float vGny;
+uniform sampler2D tDry; uniform sampler2D tTown; uniform float uBloom; varying vec3 vGw; varying float vGny;
 float gh(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(gh(i), gh(i+vec2(1,0)), f.x), mix(gh(i+vec2(0,1)), gh(i+vec2(1,1)), f.x), f.y); }
 #define pn1 gn
@@ -82,6 +73,30 @@ ${CLOUD}`)
       // straw-coloured dry patches
       float dry = smoothstep(.55, .8, gn(gw / 140. + 3.) * .75 + gn(gw / 31.) * .25);
       gc = mix(gc, dr.rgb * vec3(1.05, 1., .9), dry * .55);
+      // countryside (land not bought yet and beyond): Hill Country pasture. Bunchgrass and straw that drift from greener
+      // swales to dry rises across the map, bare caliche and limestone showing through in spots
+      float past = 1. - smoothstep(.25, .75, texture2D(tTown, gw / ${2 * MASK_R}. + .5).r);
+      if (past > 0.) {
+        const vec3 MC = vec3(.456, .509, .254);   // (the material's own colour: targets below are divided by it)
+        float big = gn(gw / 620. + 17.) * .6 + gn(gw / 240. + 4.) * .4;
+        vec3 pc = mix(gc, dr.rgb * vec3(1.12, 1.0, .72), .3 + .5 * smoothstep(.3, .75, big));
+        float tuft = gn(gw / 1.4 + 3.) * .55 + gn(gw / 4.1) * .45; pc *= .78 + .38 * tuft;
+        // bare caliche: small spots broken up by the grass, more of them on the dry rises
+        float bn = gn(gw / 6. + 21.) * .55 + gn(gw / 1.8 + 8.) * .3 + gn(gw / .6) * .15;
+        float bare = smoothstep(.68, .76, bn) * (.3 + .8 * big);
+        pc = mix(pc, vec3(.29, .25, .18) / MC * (.85 + .25 * gn(gw / .5)), min(1., bare) * .65);
+        // limestone flecks showing through the thin soil
+        float lime = smoothstep(.8, .86, gn(gw / 15. + 40.) * .5 + gn(gw / 2.6) * .3 + gn(gw / .7) * .2);
+        pc = mix(pc, vec3(.26, .25, .22) / MC * (.8 + .3 * gn(gw / 1.1)), lime * .55);
+        // spring wildflowers in drifts: bluebonnets, Indian paintbrush, coreopsis
+        if (uBloom > 0.) {
+          float fm = smoothstep(.68, .78, gn(gw / 30. + 60.) * .6 + gn(gw / 7. + 2.) * .4) * uBloom;
+          float pk = gn(gw / 110. + 90.), sp = smoothstep(.5, .8, gn(gw / .33) * .7 + gn(gw / .9) * .3);
+          vec3 fc = pk < .45 ? vec3(.035, .05, .2) : pk < .68 ? vec3(.33, .05, .02) : vec3(.42, .3, .02);
+          pc = mix(pc, fc / MC, fm * sp * .7);
+        }
+        gc = mix(gc, pc, past);
+      }
       // the hills round the town: drier, with dark cedar brakes and pale limestone
       float hm = max(abs(gw.x), abs(gw.y)), hk = smoothstep(${HILL0 - 150}., ${HILL0 + 350}., hm);
       if (hk > 0.) {
@@ -191,9 +206,10 @@ let seenNet = -1, seenCity = -1;
 const dummy = new THREE.Object3D(), col = new THREE.Color();
 function disposeGroup(g) { if (!g) return; scene.remove(g); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
+const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
-  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]) }); scene.add(roadsG);
+  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE }); scene.add(roadsG);
   // street lights
   buildLamps();
   // traffic lights and stop signs
@@ -233,12 +249,14 @@ const poolMat = (() => {
   gr.addColorStop(0, 'rgba(255,200,130,1)'); gr.addColorStop(1, 'rgba(255,200,130,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, toneMapped: false });
 })();
-let sceneryG = null;
+let sceneryG = null, countryG = null;
 function rebuildCity() {
   if (life) life.sync();
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   disposeGroup(sceneryG); sceneryG = buildScenery(net, city, life, Q); scene.add(sceneryG);
-  disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild(), more: sceneryG.userData.trees, net });
+  disposeGroup(countryG); countryG = buildCountry(net, city, Q, { rural: ruralE }); scene.add(countryG);
+  townMask(city, maskData); maskTex.needsUpdate = true;
+  disposeGroup(cityG); cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net });
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
   if (LL && LL.length) {
     const gm = new THREE.InstancedMesh(new THREE.BoxGeometry(.8, .06, .4), lampGlowMat, LL.length), pm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, LL.length);
@@ -1117,6 +1135,8 @@ function lighting(hour, t = performance.now() / 1000) {
   poolMat.opacity = night * .4;
   if (sceneryG && sceneryG.userData.signMat) sceneryG.userData.signMat.emissiveIntensity = night * .5;
   if (sceneryG && sceneryG.userData.wires) sceneryG.userData.wires.visible = cam.dist < 190;
+  if (countryG && countryG.userData.wires) countryG.userData.wires.visible = cam.dist < 240;
+  const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
   beamMat.opacity = night * .5;
   for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);
   if (M.car) M.car.envMapIntensity = 1.2 - dark * .5;
@@ -1340,6 +1360,7 @@ function frame(now) {
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
+  if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : 0));
   drawCars(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -1357,10 +1378,11 @@ requestAnimationFrame(frame);
 // test hooks
 window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get net() { return net; }, get scene() { return scene; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); renderer.render(scene, camera); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
+  look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
   newCity(seed) { newCity(seed); setSpeed(0); },
   pedPos(i) { const w = life.walkers[i]; if (!w) return null; const q = walkPos(w); return [q[0], q[1]]; }, get life() { return life; }, get law() { return law; }, select, onTapWorld, buyLand, doBuild, openPicker, money,
   carPos(i) { const c = net.cars[i]; return c ? [c.x, c.z, c.type] : null; },

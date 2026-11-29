@@ -58,6 +58,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `game.js`: the game (title screen, camera, tools, cards, coins, the scanner, day and night, the gridlock meter, saving, sound)
 - `life.js`: the people (names, homes, jobs, bosses, daily routines, walks, visitors) and the money (businesses, levels, goals)
 - `police.js`: police, fire and ambulances; crashes, traffic stops, robberies, carjackings, chases, road rage
+- `country.js`: the land round the town (pasture, limestone rocks and ledges, cactus, ranch fences and cattle guards, and more as the realism list goes on)
 - `scenery.js`: shop signs with names, street trees, power poles and wires, hydrants, street signs, benches, bus stops, grass and wildflowers
 - `net.js`: the road network and the traffic (lanes, junction rules, lights, roundabouts, route finding, car following)
 - `city.js`: the city (districts, buildings, trips; it lays the roads from the street plan)
@@ -428,4 +429,22 @@ The owner asked to fix everything still known from round 24, then merge. Three t
 **Tests:** life (3 runs), law, lanes, bridge, build (0 crossings without a junction) and the browser check pass. Two checks were changed because they measured the wrong thing: the lanes test now compares trips per resident (widening the ranch road through town clears a few buildings, so there are fewer people making trips), and the browser check reads the whole of a person's card. In the 4-day growth test the new layout holds about 2,300 people and 81-84 drivers give up, with the gridlock meter briefly reaching 100% (round 24: 47-49 and 50-64%); the turning circles let more houses fit, which brings more cars (the same town held 13% more residents with them).
 
 **Still known:** about a quarter of houses have a driveway too short for a car, so those families still park at the kerb. The growth test's town jams more at its peak than at the end of round 24. Everything was checked in a test browser, not on a real phone.
+
+### Round 26: the realism list (100 items)
+
+The owner sent a list of 100 things to make the town and the land round it look and feel real, to be done a few at a time, in order. Each batch below says what changed. Item numbers are the owner's.
+
+**Batch 1 (items 1-4): the countryside**
+- **1. Pasture instead of flat green.** Land you haven't bought (and everything out to the hills) now looks like Hill Country pasture: bunchgrass and straw, drifting slowly from greener swales to dry rises across the map, with small bare caliche spots and limestone showing through the thin soil. Your own land keeps the old grass. The look comes from the town's own number, so nothing new is saved and old towns look the same each time.
+- **2. Rocks.** Loose limestone boulders and low stepped ledges lie about the open land, more on the dry rises, and more again up the hills where the slope is steep. They keep off roads, buildings and lots.
+- **3. Prickly pear, yucca and agave** grow in the dry open ground outside town (some prickly pear carry purple fruit, some yuccas a tall white flower stalk).
+- **4. Ranch fences.** Barbed wire (four strands) on cedar posts with steel T-posts between, about 14 m out from the middle of the country roads, plus pasture fences along the old survey lines. Where a fence line crosses a two-lane road there's a cattle guard (steel bars over a pit, with concrete wings), and now and then a tube steel gate into the pasture. The wires only show when you're zoomed in.
+
+**Batch 2 (items 5-8): life on the land**
+- **5. Cattle and horses.** Up to nine small herds graze in the pastures outside your land: black, red (white-faced), tan and cream cattle, and a few horses (bay, chestnut, black, grey). They wander a few metres at a time, put their heads down to graze, and stand about with heads up. They stay inside their own patch of pasture, off roads, and stop when the game is paused.
+- **6. Mesquite and scrub.** About a quarter of the oaks in the wild woods are now mesquites (crooked dark stems, an open, feathery yellow-green crown), and lone mesquites and low scrub brush dot the open pasture, more of them on the dry ground.
+- **7. Wildflowers in spring.** The game now has a calendar: each game day moves the date on a week, and a new town starts at the end of March. From mid March to late May, drifts of bluebonnets, Indian paintbrush and yellow coreopsis bloom on the open land, with clumps of them along the country road shoulders. The rest of the year they're gone.
+- **8. Dry creek beds.** Three creeks wind across the land from the hills: pale limestone gravel with a darker channel down the middle, muddy edges fading into the grass, loose stones in the bed, and a line of trees along each bank. Where a road crosses one there's a concrete low-water crossing with white depth gauges. On land you've bought, the creek isn't drawn.
+
+Tests after batches 1-2: life passes, and the soak test (the game playing itself at desktop and phone size, 30 actions each) passes with no page errors and no GPU objects piling up. The browser check (play.cjs) has one failure that was already there before this round: "traffic runs" sees no finished trips in the first 2 minutes of a new town (since round 25, trips end only once the car has stopped). (Batches 1 and 2 went into one commit: the first soak run was cut short.)
 
