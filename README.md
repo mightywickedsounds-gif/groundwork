@@ -678,3 +678,4 @@ Tests after batch 28: law passes; in the test browser a unit's siren starts and 
 
 Tests after batch 29: life and law pass; the one-day traffic test ran as before; in the test browser a train comes, the crossing closes, cars wait behind the gates and none stops on the tracks, and the volume sliders change the channel volumes. Sound levels were measured, not listened to; very short sounds (the bells, barks) can't be measured reliably in the test browser because its audio runs behind, so for those I checked that they fire at the right volume instead.
 
+Soak test after batch 29 (the end of round 26): passed at desktop and phone size, with no page errors, nothing broken and no GPU objects piling up.
