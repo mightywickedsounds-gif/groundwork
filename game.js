@@ -404,7 +404,7 @@ function rebuildCity() {
   contactB = new THREE.InstancedMesh(contactGeo, contactMat, Math.max(1, city.buildings.length)); contactB.renderOrder = 1;
   city.buildings.forEach((b, i) => { dummy.position.set(b.x, b.kind === 'house' ? .09 : .07, b.z); dummy.rotation.set(0, -(b.rot || 0), 0); dummy.scale.set(b.w + 5, 1, b.d + 5); dummy.updateMatrix(); contactB.setMatrixAt(i, dummy.matrix); });
   dummy.scale.set(1, 1, 1); scene.add(contactB);
-  scene.add(cityG); seenCity = city.ver;
+  scene.add(cityG); seenCity = city.ver; buildOpenSigns(); updateOccupancy(true);
   buildLamps();
   const b = city.bounds(); camBox = { x0: b.x0 - 250, x1: b.x1 + 250, z0: b.z0 - 250, z1: b.z1 + 250 };
 }
@@ -1408,6 +1408,44 @@ function buildPuddles() {
   L.forEach((q, i) => { dummy.position.set(q[0], .047, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(q[3] * 1.5, 1, q[3]); dummy.updateMatrix(); puddleM.setMatrixAt(i, dummy.matrix); });
   dummy.scale.set(1, 1, 1); puddleM.receiveShadow = true; puddleM.renderOrder = 2; scene.add(puddleM);
 }
+// ---- who's in: each building's windows light up by its opening hours (shops) or by how many of the family are home and awake ----
+let occT = -1;
+const awake = (p, h) => { const w = 6 + hsh(p.id, 21) * 1.6 - (p.kid ? 0 : .3), b = 22 + hsh(p.id, 22) * 2.2 - (p.kid ? 1.5 : 0); return h >= w && h < Math.min(24, b) || (b > 24 && h < b - 24); };
+const bizOpen = (b, h) => { const B = BIZ[b.biz.t]; if (!B) return true; const [h0, h1] = B.hours; return h1 > h0 ? h >= h0 && h < h1 : h >= h0 || h < h1; };
+function updateOccupancy(force) {
+  const A = cityG && cityG.userData.openA; if (!A || !S) return;
+  const slot = Math.floor(S.time / DAY * 24 * 6); if (!force && slot === occT) return; occT = slot;   // (every ten game minutes)
+  const h = (S.time / DAY * 24) % 24, home = new Map(), in_ = new Map();
+  for (const p of life.people.values()) { home.set(p.home, (home.get(p.home) || 0) + 1); if (p.state === 'in' && p.at === p.home && awake(p, h)) in_.set(p.home, (in_.get(p.home) || 0) + 1); }
+  city.buildings.forEach((b, i) => {
+    let v;
+    if (b.biz) v = bizOpen(b, h) ? 1 : 0;
+    else if (home.get(b.id)) v = (in_.get(b.id) || 0) / home.get(b.id);
+    else v = b.kind === 'office' ? (h > 7.5 && h < 18.5 ? .8 : .08) : .35;
+    A.setX(i, v);
+  });
+  A.needsUpdate = true;
+  if (openSigns) openSigns.forEach((q, i) => openMesh.setColorAt(i, bizOpen(q.b, h) ? col.setRGB(1.6, .12, .1) : col.setRGB(.12, .03, .03))), openMesh && openMesh.instanceColor && (openMesh.instanceColor.needsUpdate = true);
+}
+// OPEN signs in the shop windows: lit red while the shop is open
+let openSigns = null, openMesh = null;
+function buildOpenSigns() {
+  if (openMesh) { scene.remove(openMesh); openMesh.dispose(); openMesh = null; } openSigns = [];
+  for (const b of city.buildings) {
+    if (!b.biz || !b.e || ['police', 'fire', 'hospital'].includes(b.biz.t)) continue;
+    let fx = b.fx - b.x, fz = b.fz - b.z; const L = Math.hypot(fx, fz) || 1; fx /= L; fz /= L;
+    const c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0), ax = fx * c + fz * sn, az = -fx * sn + fz * c, alongX = Math.abs(ax) >= Math.abs(az), sg = alongX ? Math.sign(ax) || 1 : Math.sign(az) || 1;
+    const n = alongX ? [c * sg, sn * sg] : [-sn * sg, c * sg], t = [-n[1], n[0]], hf = (alongX ? b.w : b.d) / 2, hw = (alongX ? b.d : b.w) / 2, o = Math.min(hw - 1.5, 2.2);
+    openSigns.push({ b, x: b.x + n[0] * (hf + .05) + t[0] * o, z: b.z + n[1] * (hf + .05) + t[1] * o, yaw: Math.atan2(n[0], n[1]) });
+  }
+  if (!openSigns.length) return;
+  openMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(.7, .3), openSignMat, openSigns.length);
+  openSigns.forEach((q, i) => { dummy.position.set(q.x, 1.9, q.z); dummy.rotation.set(0, q.yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); openMesh.setMatrixAt(i, dummy.matrix); openMesh.setColorAt(i, col.setRGB(.12, .03, .03)); });
+  scene.add(openMesh);
+}
+const openSignMat = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 56; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 128, 56);
+  x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.roundRect(4, 4, 120, 48, 12); x.stroke(); x.fillStyle = '#fff'; x.font = '800 30px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('OPEN', 64, 30);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshBasicMaterial({ map: t, toneMapped: false, transparent: true, alphaTest: .3, blending: THREE.AdditiveBlending, depthWrite: false }); })();
 // expansion joints on the bridges: a thump when a car goes over one near the camera
 function jointThumps() {
   const J = roadsG && roadsG.userData.joints; if (!J || !J.length || cam.dist > 260) return;
@@ -1642,7 +1680,7 @@ function frame(now) {
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15));
-  drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  updateOccupancy(); drawCars(); jointThumps(); updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }

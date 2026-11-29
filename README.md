@@ -512,3 +512,11 @@ Tests after batch 10: life and lanes pass; the one-day car and walker check show
 
 Tests after batch 11: bridge passes.
 
+**Batch 12 (items 41-44): buildings that look lived in**
+- **41. Weathering.** Rain streaks run down the walls from under the windows and from the parapets, dirt is splashed up along the base of every wall, and stucco walls facing south and west are a little bleached by the sun.
+- **42. On the roofs.** The air-conditioning units on flat roofs now have ductwork running back across the roof, with vent stacks and exhaust fans and often a satellite dish; about three houses in ten have a dish at the back of the roof. (Gravel on flat roofs was already there.)
+- **43. Storefronts.** Shop windows are lit at night only while the shop is open (by each business's own hours; a closed shop keeps a dim light on now and then), and each shop has an OPEN sign in the window that glows red while it's open and goes dark when it shuts.
+- **44. Rooms behind the windows.** On the high and medium quality settings every window now has a room behind it with depth (walls, floor, ceiling, furniture, a picture on the wall; shelves of goods behind shop glass), and many have blinds part way down or curtains. The low setting keeps the old flat windows. Lights go on and off with the people: a home's windows are lit by how many of the family are in and awake (everyone has their own bedtime and waking time), shops by their opening hours, offices in working hours. (Item 65, house lights by who is home and awake, is mostly covered by this.)
+
+Tests after batch 12: life passes.
+

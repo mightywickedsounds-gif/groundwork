@@ -702,13 +702,13 @@ const FACADE = {
   big: [[.82, .78, .7, 0], [.74, .72, .68, 0], [.86, .84, .8, 0]],
 };
 const facadeOf = b => { const pal = FACADE[b.kind] || FACADE.shop; return pal[Math.floor(b.tone * pal.length) % pal.length]; };
-function buildingMaterial(U, T) {
+function buildingMaterial(U, T, interior = false) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85, metalness: 0 });
   m.onBeforeCompile = sh => {
     cloudUniforms(sh); sh.uniforms.uNight = U.uNight; sh.uniforms.tBrick = { value: T.brick }; sh.uniforms.tStone = { value: T.stone }; sh.uniforms.tStucco = { value: T.stucco }; sh.uniforms.tGravel = { value: T.gravel };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vInfo = aInfo; vWall = aWall;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; float fWin; float fLit; float fRoof;\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; attribute float aOpen; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vInfo = aInfo; vWall = aWall; vOpen = aOpen;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom;\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vWn); float st = floor(vInfo.x + .5); float H = vInfo.y;
           vec4 vI = vec4(st, H, floor(vInfo.z * 1000. + .5) / 1000., floor(vInfo.w + .5));   // (interpolation noise would scramble the hashes)
@@ -743,14 +743,56 @@ function buildingMaterial(U, T) {
           win *= (1. - fRoof) * step(y, H - .9); band *= 1. - fRoof; trim = max(trim, 0.) * (1. - fRoof) * step(y, H - .7);
           float slab = (1. - fRoof) * step(st, .5) * (1. - step(.06, abs(fract((y - .9) / fh + .02) - .02)));
           fWin = win;
-          fLit = win * step(.66 - vI.z * .2, h21(id + floor(vI.z * 97.)));
+          // which windows are lit: shops by their opening hours (aOpen), homes and flats by how many of the family are home and awake
+          float occ = clamp(vOpen, 0., 1.), shopFront = step(2.5, st) * step(st, 3.5) + step(.5, vI.w) * step(st, 1.5) * step(y, 4.2);
+          fLit = win * (shopFront > .5 ? max(step(.5, occ), .35 * step(.85, h21(id + 3.))) : step(1. - occ * .85 - .05, h21(id + floor(vI.z * 97.))));
+          // a room behind each window (interior mapping on the better quality settings): walls, floor, ceiling, furniture, blinds or curtains
+          fRoom = vec3(.25, .22, .2);
+          #ifdef INTERIOR
+          if (win > .5) {
+            bool shop = shopFront > .5;
+            float cw = shop ? 6. : ww, chh = shop ? 3.4 : fh, D = shop ? 8. : st < .5 ? 5. : 3.8;
+            float px = shop ? (fract(u / 6.) - .5) * 6. : (g.x - .5) * cw, py = shop ? y - .1 : g.y * chh;
+            vec3 V = normalize(vWp - cameraPosition), tg = vec3(-n.z, 0., n.x);
+            float vx = dot(V, tg), vy = V.y, vz = max(.06, -dot(V, n));
+            float tB = D / vz, tS = ((vx > 0. ? cw * .5 : -cw * .5) - px) / (abs(vx) < 1e-4 ? 1e-4 : vx), tF = ((vy > 0. ? chh - .2 : 0.) - py) / (abs(vy) < 1e-4 ? -1e-4 : vy);
+            tS = tS < 0. ? 1e9 : tS; tF = tF < 0. ? 1e9 : tF;
+            float t = min(tB, min(tS, tF)); vec3 hp = vec3(px + vx * t, py + vy * t, vz * t);
+            vec2 rid = shop ? vec2(floor(u / 6.), 0.) : id; float rh = h21(rid * 3.1 + vI.z * 17.);
+            vec3 wallc = mix(vec3(.78, .72, .62), mix(vec3(.62, .68, .72), vec3(.74, .7, .58), step(.75, rh)), step(.45, rh)) * (.82 + .18 * rh);
+            vec3 rc;
+            if (t == tB) { rc = wallc * .92;
+              if (shop) rc = mix(rc, vec3(.45, .34, .25) * (.8 + .4 * h21(floor(hp.xy * vec2(2., 1.7)))), step(.25, fract(hp.y / .55)) * step(hp.y, 2.2));   // shelves of goods
+              else { rc *= 1. - .4 * step(hp.y, .85) * step(abs(hp.x - (rh - .5) * cw * .3), cw * .28); rc = mix(rc, vec3(.3, .35, .4), step(abs(hp.x + cw * .2), .4) * step(abs(hp.y - 1.6), .3) * step(.5, rh)); }   // a sofa or desk, a picture
+            } else if (t == tS) rc = wallc * .78;
+            else rc = vy > 0. ? vec3(.9, .89, .86) : (st < 1.5 || shop ? vec3(.45, .44, .42) : vec3(.46, .32, .2));   // ceiling; tile or carpet; a wood floor at home
+            rc *= .78 + .22 * smoothstep(D, 0., hp.z);
+            float bh = h21(rid + vI.z * 5. + 2.);
+            if (!shop && bh > .6) { float lvl = .35 + .6 * h21(rid + 9.); if (g.y > lvl) rc = vec3(.84, .8, .72) * (.82 + .18 * step(.45, fract(g.y * 24.))); }   // blinds part way down
+            else if (!shop && bh > .32) { float cv = abs(g.x - .5); if (cv > .3 - .12 * h21(rid + 4.)) rc = mix(vec3(.62, .28, .22), mix(vec3(.28, .36, .5), vec3(.85, .82, .72), step(.5, h21(rid + 7.))), step(.4, h21(rid + 6.))) * (.82 + .18 * sin(g.x * 70.)); }   // curtains
+            fRoom = rc;
+          }
+          #endif
           // glass reflects the sky; a hint of blinds and rooms behind it
           vec3 glass = st < .5 ? mix(vec3(.08, .12, .15), vec3(.13, .16, .15), step(.25, vI.z)) : vec3(.07, .08, .09) + vec3(.05, .045, .04) * step(.55, h21(id * 1.7 + vI.z));
+          #ifdef INTERIOR
+          glass = mix(glass, fRoom * .5, .7);   // (the room shows through the glass in daylight, a little dim)
+          #endif
           diffuseColor.rgb = mix(diffuseColor.rgb, glass, win);
           diffuseColor.rgb = mix(diffuseColor.rgb, st > 2.5 && st < 3.5 ? vec3(.16, .17, .18) : vec3(.86, .85, .82), trim * .9);
           float corn = (1. - fRoof) * step(st, 3.5) * step(.5, st) * step(H - .55, y) * step(st, 1.5) + (1. - fRoof) * step(2.5, st) * step(H - .5, y);   // a cornice line along the top
           diffuseColor.rgb *= 1. - corn * .28;
           float kick = (1. - fRoof) * step(y, .45) * step(2.5, st); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.42, .4, .37), kick);   // a stone base under the shopfronts
+          // weathering: rain streaks running down from under the windows and from the parapet, dirt splashed up along the base,
+          // and stucco bleached a little on the sunny (south and west) walls
+          if (fRoof < .5 && win < .5) {
+            float sx = pn1(vec2(u * 3.1, 7.3)), sk = smoothstep(.55, .85, sx);
+            float under = step(.0, g.y) * step(g.y, .32) * step(.3, g.x) * step(g.x, .7) * step(st, 2.5) * (1. - g.y / .32);
+            float top = smoothstep(2.4, 0., H - y) * step(.4, H);
+            diffuseColor.rgb *= 1. - .16 * sk * max(under, top) * (.6 + .4 * pn1(vec2(u * 9., y * .7)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.82, .76, .66), smoothstep(.7, 0., y) * .55 * (.7 + .3 * pn1(vec2(u * 2.3, 1.))));
+            if (wallK < .5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.33))) * 1.07, .22 * max(0., dot(n, normalize(vec3(-.45, 0., .9)))));
+          }
           { float sh = h21(vec2(floor(u / 12.), vI.z * 7.)); vec3 sc = sh < .2 ? vec3(.45, .08, .06) : sh < .4 ? vec3(.08, .14, .3) : sh < .55 ? vec3(.1, .26, .16) : sh < .7 ? vec3(.33, .24, .16) : sh < .85 ? vec3(.88, .86, .8) : vec3(.12, .12, .12);
             diffuseColor.rgb = mix(diffuseColor.rgb, sc, band); }   // each tenant's sign panel
           diffuseColor.rgb *= 1. - slab * .25;
@@ -763,8 +805,10 @@ function buildingMaterial(U, T) {
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .08, fWin);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, .2, fWin);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n { float k = h21(floor(vWp.xz * .7) + floor(vWp.y / 3.3)); totalEmissiveRadiance += mix(vec3(1., .72, .42), vec3(.8, .86, 1.), step(.75, k)) * fLit * uNight * (.28 + .35 * k); }');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n { float k = h21(floor(vWp.xz * .7) + floor(vWp.y / 3.3)); vec3 lc = mix(vec3(1., .72, .42), vec3(.8, .86, 1.), step(.75, k)); totalEmissiveRadiance += lc * fLit * uNight * (.28 + .35 * k) * (.55 + fRoom * 1.1); }');
   };
+  m.defines = interior ? { INTERIOR: '' } : {};
+  m.customProgramCacheKey = () => 'bld' + interior;
   return m;
 }
 // pitched roofs: photo shingles laid along each slope (world space, so any angle works)
@@ -980,14 +1024,15 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
   const NB = B.length + B.filter(b => b.kind === 'house').length;   // houses may get a garage wing
   const info = new Float32Array(NB * 4), wallA = new Float32Array(NB);
-  const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T)), Math.max(1, NB));
+  const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T, Q.shadows > 0)), Math.max(1, NB));
   bm.geometry = box.clone(); bm.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4)); bm.geometry.setAttribute('aWall', new THREE.InstancedBufferAttribute(wallA, 1));
+  const openA = new THREE.InstancedBufferAttribute(new Float32Array(NB).fill(.5), 1); openA.setUsage(THREE.DynamicDrawUsage); bm.geometry.setAttribute('aOpen', openA); g.userData.openA = openA; g.userData.openOf = [];   // (who's in: updated by the game every few minutes)
   bm.castShadow = bm.receiveShadow = true;
   const houses = B.filter(b => b.roof);
   const rm = new THREE.InstancedMesh(roofGeo(), M.roof || (M.roof = roofMaterial(T)), Math.max(1, houses.length * 2));
   let bi = B.length;   // next free building instance (garage wings)
   rm.castShadow = rm.receiveShadow = true;
-  const bits = [], awn = [], signs = [], doors = [], chim = [], shrubs = [], mulchBeds = [], mulch = new Geo(), par = new Geo(true);
+  const bits = [], awn = [], signs = [], doors = [], chim = [], shrubs = [], mulchBeds = [], mulch = new Geo(), par = new Geo(true), dishes = [];
   let ri = 0;
   const AWN = [[.24, .2, .17], [.12, .25, .2], [.36, .12, .1], [.12, .16, .26], [.55, .45, .3], [.2, .2, .2]];
   B.forEach((b, i) => {
@@ -1017,6 +1062,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         if (F.hw > 3.2) doors.push([b.x + F.n[0] * (F.hf + wf + .04) + F.t[0] * go, b.z + F.n[1] * (F.hf + wf + .04) + F.t[1] * go, 4.8, 2.25, Math.atan2(-F.t[1], F.t[0]), 0]);
         const fo = -side * Math.min(F.hw - 1, Math.max(1.5, F.hw * .35));
         doors.push([b.x + F.n[0] * (F.hf + .04) + F.t[0] * fo, b.z + F.n[1] * (F.hf + .04) + F.t[1] * fo, 1.05, 2.15, Math.atan2(-F.t[1], F.t[0]), 1]);
+        if (hr(6) < .3) { const p = at(-F.n[0] * 0 + (along ? 0 : 0), 0), bx = b.x - F.n[0] * (F.hf - .6) + F.t[0] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1), bz = b.z - F.n[1] * (F.hf - .6) + F.t[1] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1); void p; dishes.push([bx, b.h + .3, bz, Math.atan2(F.n[1], -F.n[0]) + 2.4, .8]); }   // a satellite dish at the back
         if (hr(1) < .35) { const ex = (along ? b.w : b.d) / 2 - .5, p = along ? at(ex * (hr(2) < .5 ? 1 : -1), 0) : at(0, ex * (hr(2) < .5 ? 1 : -1)); chim.push([p[0], p[1], 1.3, b.h + rh * .75 + .9, 1.1, ry, hr(3)]); }
         // foundation shrubs along the front
         { const a0 = -F.hw + .6, a1 = F.hw - .6, gs0 = go - (wing ? 3.9 : 2.8), gs1 = go + (wing ? 3.9 : 2.8);   // a mulch bed, broken by the garage
@@ -1045,7 +1091,13 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       if (b.h > 4.5) {   // air-conditioning units, vents; skylights on big stores
         const area = b.w * b.d, n = Math.max(1, Math.min(12, Math.round(area / (b.kind === 'big' ? 700 : 260)))); let s = (b.tone * 1000 + b.id) % 233280 || 1;
         const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-        for (let k = 0; k < n; k++) { const w = 1.6 + r() * 1.6, d = 1.3 + r() * 1.1, ox = (r() - .5) * (b.w - w - 4), oz = (r() - .5) * (b.d - d - 4), p = at(ox, oz); bits.push([p[0], b.h, p[1], w, 1 + r() * .7, d, ry, .55 + r() * .25]); }
+        for (let k = 0; k < n; k++) { const w = 1.6 + r() * 1.6, d = 1.3 + r() * 1.1, ox = (r() - .5) * (b.w - w - 4), oz = (r() - .5) * (b.d - d - 4), p = at(ox, oz); bits.push([p[0], b.h, p[1], w, 1 + r() * .7, d, ry, .55 + r() * .25]);
+          // its ductwork: a run of sheet-metal duct from the unit back across the roof into the building
+          const dl = 2 + hr(20 + k) * 4, alongW = hr(30 + k) < .5, dx = alongW ? (ox > 0 ? -1 : 1) : 0, dz = alongW ? 0 : (oz > 0 ? -1 : 1);
+          const q = at(ox + dx * (w / 2 + dl / 2), oz + dz * (d / 2 + dl / 2)); bits.push([q[0], b.h, q[1], alongW ? dl : .55, .5, alongW ? .55 : dl, ry, .72]); }
+        // vent stacks and exhaust fans, and a satellite dish or two
+        for (let k = 0; k < 2 + Math.floor(hr(40) * 4); k++) { const p = at((hr(41 + k) - .5) * (b.w - 3), (hr(51 + k) - .5) * (b.d - 3)); bits.push([p[0], b.h, p[1], .3, .6 + hr(61 + k) * .6, .3, ry, .45]); }
+        if (hr(70) < .55) { const p = at((hr(71) - .5) * (b.w - 3), (hr(72) - .5) * (b.d - 3)); dishes.push([p[0], b.h, p[1], hr(73) * 6.28, 1 + hr(74) * .5]); }
         if (b.kind === 'big') for (let x = -b.w / 2 + 8; x < b.w / 2 - 6; x += 12) for (let z = -b.d / 2 + 8; z < b.d / 2 - 6; z += 14) { const p = at(x, z); bits.push([p[0], b.h, p[1], 2.4, .25, 2.4, ry, -1]); }
       }
       // shopfront canopy along the street side of stores and town-centre buildings
@@ -1061,6 +1113,12 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   if (bm.instanceColor) bm.instanceColor.needsUpdate = true; if (rm.instanceColor) rm.instanceColor.needsUpdate = true;
   g.add(bm); if (ri) g.add(rm);
   if (par.p.length) { const m = new THREE.Mesh(par.build(), M.parapet || (M.parapet = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }))); m.castShadow = m.receiveShadow = true; g.add(m); }
+  if (dishes.length) {   // satellite dishes: a grey dish on an arm, tilted up at the sky
+    const dg = M.dishGeo || (M.dishGeo = mergeGeometries([paint(new THREE.SphereGeometry(.42, 12, 6, 0, Math.PI * 2, 0, .9).scale(1, .45, 1).rotateZ(-1.1).translate(0, .62, 0), [.86, .86, .84]), paint(new THREE.CylinderGeometry(.03, .03, .6, 5).translate(0, .3, 0), [.4, .4, .42]), paint(new THREE.CylinderGeometry(.02, .02, .5, 4).rotateZ(-.6).translate(.18, .78, 0), [.4, .4, .42])]));
+    const dm = new THREE.InstancedMesh(dg, M.signal || (M.signal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: .3 })), dishes.length);
+    dishes.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[3], 0); dummy.scale.setScalar(q[4]); dummy.updateMatrix(); dm.setMatrixAt(i, dummy.matrix); }); dummy.scale.set(1, 1, 1);
+    dm.castShadow = Q.shadows > 1; g.add(dm);
+  }
   if (bits.length) {
     const im = new THREE.InstancedMesh(box, M.bits || (M.bits = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, metalness: .3 })), bits.length);
     bits.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6] || 0, 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, q[7] < 0 ? col.setRGB(.55, .68, .75) : col.setRGB(q[7], q[7], q[7] * .97)); });
