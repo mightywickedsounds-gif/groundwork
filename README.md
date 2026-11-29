@@ -626,3 +626,13 @@ Soak test after batch 22: passed at desktop and phone size (this covers batches 
 
 Tests after batch 23: life passes; checked in the test browser on the high, medium and low settings.
 
+Soak test after batch 23: passed at desktop and phone size.
+
+**Batch 24 (items 84-87): weather, seasons, light, paint**
+- **84. More weather.** Wind now changes from day to day, calm to blustery, gusting through the day and strongest in a storm: the trees sway with it and the rain slants. About half the rainy days are thunderstorms, with lightning lighting up the sky now and then and a jagged bolt coming down somewhere out over the land (the thunder comes with the sounds, item 97).
+- **85. Seasons.** The grass browns off in the late summer heat and goes dormant (tan) through the winter, green again in spring; mesquites lose their leaves in winter (bare twigs) and turn yellow in the autumn, some of the scrub turns red, and in early spring some live oaks look yellowish as they drop last year's leaves. The trees change at the start of each month.
+- **86. Light pools.** On the high setting the six street lights nearest the camera are real lights, so cars and people passing under them are lit; on every setting shop windows throw a pool of warm light onto the walk while the shop is open, and porch lights a small one by the front door.
+- **87. Car paint.** Cars already had a clear coat and reflections; now road dirt and dust are splashed up their lower bodies and sills.
+
+Tests after batch 24: life passes; checked in the test browser on high and low.
+

@@ -994,11 +994,11 @@ function leafMaterial(U, fine) {
   // shadows: the leaf clusters' own shapes (dappled shade under a tree)
   m.userData.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: .5, side: THREE.DoubleSide });
   m.onBeforeCompile = sh => {
-    cloudUniforms(sh); sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime; varying vec3 vLp;')
+    cloudUniforms(sh); sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind || { value: 0 };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWind; varying vec3 vLp;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
-          vec2 ip = instanceMatrix[3].xz; float sw = max(0., position.y - 1.5) * .025;
+          vec2 ip = instanceMatrix[3].xz; float sw = max(0., position.y - 1.5) * .025 * (1. + uWind * 3.5) * (1. + uWind * .6 * sin(uTime * .35 + ip.x * .01));
           transformed.x += sin(uTime * 1.3 + ip.x * .05 + ip.y * .03) * sw; transformed.z += cos(uTime * 1.1 + ip.y * .05) * sw;
         #endif`)
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vLp = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;');
@@ -1664,7 +1664,11 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       const sc = v < 3 || v === 5 || v === 6 ? [s * .88, s * .9 + .1, s * .88] : v > 6 ? [s, s * .8, s] : [s * .9, s * 1.05, s * .9];
       dummy.position.set(t[0], t[5] || 0, t[1]); dummy.rotation.set(0, t[3] * 6.28 * 7, 0); dummy.scale.set(...sc); dummy.updateMatrix();   // (t[5]: ground height, for trees on the hills)
       cm[v].setMatrixAt(i, dummy.matrix); wm[v].setMatrixAt(i, dummy.matrix);
-      if (v === 5 || v === 6) col.setRGB(.4 + k * .07, .45 + k * .06, .2 + k * .03, THREE.SRGBColorSpace);   // mesquite: light yellow-green
+      const mo = opt.month ?? 3, bare = mo === 11 || mo <= 1, turning = mo === 9 || mo === 10, spring = mo === 2;
+      if ((v === 5 || v === 6) && bare) { cm[v].setColorAt(i, col.setRGB(.24, .2, .16, THREE.SRGBColorSpace)); dummy.scale.set(sc[0] * .3, sc[1] * .3, sc[2] * .3); dummy.updateMatrix(); cm[v].setMatrixAt(i, dummy.matrix); continue; }   // mesquite: bare in winter (a few twigs)
+      if (v === 5 || v === 6) col.setRGB(turning ? .55 + k * .08 : spring ? .48 : .4 + k * .07, turning ? .45 + k * .06 : spring ? .58 : .45 + k * .06, turning ? .14 : .2 + k * .03, THREE.SRGBColorSpace);   // mesquite: light yellow-green (fresh in spring, yellowing in the autumn)
+      else if (v > 6 && turning && k < .4) col.setRGB(.5 + k * .3, .26 + k * .1, .12, THREE.SRGBColorSpace);   // some of the scrub (sumac, shin oak) turns red in the autumn
+      else if (v < 3 && spring && k > .6) col.setRGB(.42 + k * .06, .42 + k * .05, .18, THREE.SRGBColorSpace);   // live oaks drop their old leaves in early spring: a few look yellowish
       else if (v > 6) col.setRGB(.27 + k * .07, .32 + k * .06, .19 + k * .04, THREE.SRGBColorSpace);    // scrub: dusty sage
       else if (v < 3) col.setRGB(.29 + k * .08, .37 + k * .07, .15 + k * .04, THREE.SRGBColorSpace);   // live oak: olive green
       else col.setRGB(.18 + k * .05, .25 + k * .05, .17 + k * .03, THREE.SRGBColorSpace);         // cedar: dark blue-green
@@ -1906,9 +1910,9 @@ export function vehicleMaterial(U, fine = true) {
   const m = fine ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .32, metalness: .35, clearcoat: .9, clearcoatRoughness: .12 }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .3, metalness: .4 });
   m.onBeforeCompile = sh => {
     sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake; varying vec3 vOp;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vLight = aLight; vBrake = aBrake;
+        vLight = aLight; vBrake = aBrake; vOp = position;
         #ifdef WHEELS
         if (aWh.w > .5) {   // a wheel: spin it about its axle as the car rolls; the front ones also turn with the steering
           vec3 p = transformed - aWh.xyz; float a = -aWheel.x, cs = cos(a), sn = sin(a);
@@ -1917,7 +1921,13 @@ export function vehicleMaterial(U, fine = true) {
           transformed = aWh.xyz + p;
         }
         #endif`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake; varying vec3 vOp;')
+      // the paint: road dirt and dust splashed up the lower body and sills, a little more on the lighter colours to the eye
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { float body = step(vLight, .5) * step(.2, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+          float n = fract(sin(dot(floor(vOp.xz * 9.), vec2(12.99, 78.23))) * 43758.5);
+          float low = smoothstep(.75, .38, vOp.y) * body;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.42, .36, .29), low * (.32 + .18 * n)); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float lk = floor(vLight + .5), fl = floor(vBrake + .5);
         float hl = step(63.5, fl); fl -= 64. * hl; float rv = step(31.5, fl); fl -= 32. * rv;   // headlights on; reversing
