@@ -1015,7 +1015,11 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
         diffuseColor.rgb *= (.82 + .4 * lf) * (1. - csh(vLp.xz) * .45);`)
       // far away the texture's smaller mipmaps fade the leaf edges and whole cards would vanish: keep their coverage
       .replace('#include <alphatest_fragment>', `#ifdef USE_MAP
-        { vec2 tx = dFdx(vMapUv * 512.), ty = dFdy(vMapUv * 512.); float mip = max(0., .5 * log2(max(dot(tx, tx), dot(ty, ty)))); diffuseColor.a *= 1. + mip * .32; }
+        // (from the smaller of the two directions: a card seen edge-on is squashed one way only and must not be filled in solid,
+        // which drew dark streaks out of the crowns seen from above; edge-on cards fade out, the solid cores excepted)
+        { vec2 tx = dFdx(vMapUv * 512.), ty = dFdy(vMapUv * 512.); float mip = max(0., .5 * log2(min(dot(tx, tx), dot(ty, ty)))); diffuseColor.a *= 1. + mip * .32;
+          vec3 fn = normalize(cross(dFdx(vLp), dFdy(vLp))), vd = normalize(cameraPosition - vLp);
+          if (vMapUv.x < .87 || vMapUv.y < .87) diffuseColor.a *= smoothstep(.1, .32, abs(dot(fn, vd))); }
         #endif
         #include <alphatest_fragment>`);
   };
@@ -1436,10 +1440,13 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const px = -fzv, pz = fxv, c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0);
     const hf = Math.abs(fxv * c + fzv * sn) * b.w / 2 + Math.abs(-fxv * sn + fzv * c) * b.d / 2;   // half size toward the street
     const hp = Math.abs(px * c + pz * sn) * b.w / 2 + Math.abs(-px * sn + pz * c) * b.d / 2;       // ... and across
-    const edge = (b.e ? hwOf(b.e) : 3.5) + WALK_W, len = L - hf - edge;
+    const edge = (b.e ? hwOf(b.e) : 3.5) + WALK_W; let len = L - hf - edge;
     const q = (t, s2, o = 0) => [b.x + fxv * t + px * (o + s2), b.z + fzv * t + pz * (o + s2)];
     if (len > 1.5) {
       const side = b.tone < .5 ? -1 : 1, o = side * Math.max(0, hp - 2.9), w = 2.6;
+      // a house on a cul-de-sac: the driveway meets the turning circle's curb (not where the straight street would have ended)
+      for (const bl of city.bulbs || []) { if (Math.hypot(bl.x - b.fx, bl.z - b.fz) > bl.R + 20) continue;
+        for (let t = hf; t < hf + len + WALK_W + .5; t += .2) { const pp = q(t, 0, o); if (Math.hypot(pp[0] - bl.x, pp[1] - bl.z) < bl.R) { len = Math.max(1.6, t - WALK_W - hf); break; } } }
       drive.flat(q(hf, -w, o), q(hf, w, o), q(hf + len, w, o), q(hf + len, -w, o), .055);
       // on across the grass strip and the sidewalk to the street, with a cut curb (like the lots' driveways, smaller)
       { const tK = hf + len + WALK_W, prof = [[hf + len, .06, w], [hf + len + .3, .177, w], [tK - .15, .177, w + .7], [tK + .45, .034, w + .7]];
@@ -1649,7 +1656,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   // trees (plus woods on land the city hasn't reached yet) and shrubs
   const leaf = M.leaf || (M.leaf = leafMaterial(U, Q.treeDetail > 1)), wood = M.trunk || (M.trunk = new THREE.MeshStandardMaterial({ color: 0x4a3d31, roughness: .95 }));
-  const ownTrees = opt.more && opt.more.length ? city.trees.concat(opt.more) : city.trees;
+  let ownTrees = opt.more && opt.more.length ? city.trees.concat(opt.more) : city.trees;
+  if (opt.treeOK) ownTrees = ownTrees.filter(opt.treeOK);   // (none standing in a road, a turning circle, a driveway or against a wall)
   for (const [Tr, shadow] of [[ownTrees, true], [opt.wild || [], Q.shadows > 1]]) if (Tr.length) {
     // the woods round the town are mostly seen from afar: simpler crowns there
     const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));

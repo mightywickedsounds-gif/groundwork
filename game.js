@@ -15,6 +15,7 @@ import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
 import { createSound } from './sound.js';
 import { railPath, buildRail } from './rail.js';
+import { driveway } from './parking.js';
 import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
 
 const $ = id => document.getElementById(id);
@@ -489,12 +490,29 @@ const poolMat = (() => {
   return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, toneMapped: false });
 })();
 let sceneryG = null, countryG = null;
-let countryK = '';
+let countryK = '', treeOKfn = () => true;
 function countryKey() {
   const edge = o => { const r = Math.max(o.w, o.d) / 2 + 10; return !city.inCity(o.x - r, o.z - r) || !city.inCity(o.x + r, o.z - r) || !city.inCity(o.x - r, o.z + r) || !city.inCity(o.x + r, o.z + r); };
   const near = city.buildings.filter(edge).map(b => b.id + ':' + Math.round(b.x) + ':' + Math.round(b.z)).join(',') + '/' + city.lots.filter(edge).map(l => Math.round(l.x) + ':' + Math.round(l.z)).join(',');
   let h = 0; for (const e of net.edges.values()) h = (h * 31 + (typeof e.id === 'number' ? e.id : String(e.id).length) * 7 + Math.round(e.len * 10) + (e.lv | 0) * 3 + Math.round(e.pts[0][0])) | 0;   // (the roads, as they are now)
   return [h, net.edges.size, S && S.seed, JSON.stringify(city.unlocked), railP ? railP.length : 0, (city.bulbs || []).map(b => Math.round(b.x) + ':' + Math.round(b.z)).join(','), near].join('|');
+}
+// where a tree may stand: not in a road or a cul-de-sac's turning circle, not on a driveway or a parking lot, and not so
+// close to a building that its crown grows into the walls and roof (trees planted before a house or a road came along)
+function treeCheck() {
+  const DR = driveRects(net, city);
+  for (const b of city.buildings) { const d = driveway(b); if (!d) continue; const t0 = d.hf - .5, t1 = d.kerb + .5, m = d.q((t0 + t1) / 2); DR.push({ x: m[0], z: m[1], hw: 3.3, hd: (t1 - t0) / 2, r: Math.atan2(d.p[1], d.p[0]) }); }
+  const G = new Map(), K = (i, j) => i * 100003 + j, put = (o, R) => { for (let i = Math.floor((o.x - R) / 40); i <= Math.floor((o.x + R) / 40); i++) for (let j = Math.floor((o.z - R) / 40); j <= Math.floor((o.z + R) / 40); j++) { let L = G.get(K(i, j)); if (!L) G.set(K(i, j), L = []); L.push(o); } };
+  for (const b of city.buildings) put({ k: 'b', x: b.x, z: b.z, hw: b.w / 2, hd: b.d / 2, r: b.rot || 0 }, Math.hypot(b.w, b.d) / 2 + 6);
+  for (const l of city.lots) put({ k: 'l', x: l.x, z: l.z, hw: l.w / 2, hd: l.d / 2, r: l.rot || 0 }, Math.hypot(l.w, l.d) / 2 + 2);
+  for (const r of DR) put({ k: 'd', ...r }, Math.hypot(r.hw, r.hd) + 2);
+  const inBox = (o, x, z, pad) => { const c = Math.cos(o.r), s = Math.sin(o.r), dx = x - o.x, dz = z - o.z; return Math.abs(dx * c + dz * s) < o.hw + pad && Math.abs(-dx * s + dz * c) < o.hd + pad; };
+  return t => {
+    const x = t[0], z = t[1], crown = Math.max(2, 3.2 * (t[2] || 1));
+    for (const o of G.get(K(Math.floor(x / 40), Math.floor(z / 40))) || []) if (inBox(o, x, z, o.k === 'b' ? crown : o.k === 'l' ? .8 : 1.2)) return false;
+    for (const bl of city.bulbs || []) if (Math.hypot(x - bl.x, z - bl.z) < (bl.R || 12) + 1.5) return false;
+    const h = net.nearestEdge(x, z, 30); return !h || h.d > halfW(h.e) + 1;
+  };
 }
 function rebuildCity() {
   if (life) life.sync();
@@ -515,7 +533,7 @@ function rebuildCity() {
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
-  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, net, hide, month: builtMonth });
+  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, treeOK: (treeOKfn = treeCheck()), net, hide, month: builtMonth });
   // the town's trees, fences, shrubs, lawns and the like go into map tiles too, so what's off screen (or outside the
   // shadow's reach) isn't drawn; not the garage doors (they move) or anything with its own per-building data
   { tileUp(cityG, m => m !== cityG.userData.doorMesh && m.geometry !== parkedGeo && !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute), () => false);
@@ -530,7 +548,7 @@ function rebuildCity() {
   // leaf litter under the oaks in town (thicker in the autumn: see lighting)
   if (leafDecal) { scene.remove(leafDecal); leafDecal.dispose(); leafDecal = null; }
   if (Q.shadows > 0) {
-    const oaks = city.trees.concat(sceneryG.userData.trees || []).filter(t => t[3] < .7);
+    const oaks = city.trees.concat(sceneryG.userData.trees || []).filter(t => t[3] < .7 && treeOKfn(t));
     if (oaks.length) {
       leafDecal = new THREE.InstancedMesh(contactGeo, leafDecalMat, oaks.length); leafDecal.renderOrder = 1;
       oaks.forEach((t, i) => { const r = 7 * t[2]; dummy.position.set(t[0], .062, t[1]); dummy.rotation.set(0, t[3] * 40, 0); dummy.scale.set(r, 1, r); dummy.updateMatrix(); leafDecal.setMatrixAt(i, dummy.matrix); });
@@ -1554,12 +1572,18 @@ function drawCars() {
   const cnt = {}, cntF = {}; for (const k of kinds) cnt[k] = cntF[k] = 0; nFl = 0; const ft = performance.now() / 1000;
   const lit = beamMat.opacity > .02 || WX.rain > .3; let nb = 0;   // (headlights on in the rain too)
   flashes.length = 0; let nBlob = 0;
-  viewSetup(); FAR_D = Math.max(500, canvas.height * .85);
+  viewSetup(); FAR_D = Math.max(500, canvas.height * .85); riders.length = 0;
   for (const c of net.cars) {
     if (c.hide) continue;   // (still in its parking stall: the parked copy is drawn below)
     if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
     if (c.type === 'bus') { const dw = c.dwell !== undefined; if (dw && !c._dw) sound.hiss(c.x, c.z); c._dw = dw; }
     if (!inView(c.x, c.y || 0, c.z, c.type === 'semi' ? 18 : c.len * .5 + 2)) continue;
+    if (c.type === 'bike') {   // a cyclist in the road: drawn like the people riding on the sidewalk (a person on a bicycle), no car shadow under them
+      c._ph = ((c._ph || 0) + (c.v || 0) * drawDt * 2.6) % 1e4;
+      riders.push({ _q: [c.x, c.z, c.hx, c.hz], _y: c.y || 0, pid: c.pid || -(500000 + c.id), kind: 'bike', ph: c._ph, dodge: 0 });
+      if (lit && lightsOn(c.id)) { const f = c.len / 2 + 2.5; dummy.position.set(c.x + c.hx * f, (c.y || 0) + .1, c.z + c.hz * f); dummy.rotation.set(0, Math.atan2(-c.hz, c.hx), 0); dummy.scale.set(5, 1, 1.8); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
+      continue;
+    }
     const far = isFar(c.x, c.y || 0, c.z), FL = far ? fleetFar : fleet, CN = far ? cntF : cnt;
     const look = LOOK(c), m = FL[look], i = CN[look]++; if (i >= m.instanceMatrix.count) continue;
     const yaw = Math.atan2(-c.hz, c.hx) + (c.spin || 0);
@@ -1638,7 +1662,7 @@ const EXTRA = (() => {
 const extraMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
 const extras = {}; for (const [k, g] of Object.entries(EXTRA)) { const m = new THREE.InstancedMesh(g, extraMat, Math.max(1, Math.ceil(Q.peds / 4))); m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; if (k === 'dog') m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m); extras[k] = m; }
 const DOGS = [[.45, .3, .16], [.08, .07, .06], [.82, .62, .3], [.9, .88, .82], [.55, .4, .28]];
-const pedGrid = new Map(), pedM4 = new THREE.Matrix4();
+const pedGrid = new Map(), pedM4 = new THREE.Matrix4(), riders = [];
 function updatePeds(dt) {
   let n = 0; const ne = {}; for (const k in extras) ne[k] = 0;
   // people passing each other on the sidewalk step aside (to their right)
@@ -1651,17 +1675,17 @@ function updatePeds(dt) {
     }
     w.dodge = (w.dodge || 0) + (want - (w.dodge || 0)) * Math.min(1, dt * 3);
   }
-  for (const w of life.walkers) {
+  for (const w of riders.length ? life.walkers.concat(riders) : life.walkers) {
     if (n >= PED_MAX) break;
     if (!inView(w._q[0], 1, w._q[1], 2)) continue;
-    const [x0, z0, hx, hz] = w._q, p = life.person(w.pid), id = Math.abs(w.pid), dg = w.dodge || 0, x = x0 - hz * dg, z = z0 + hx * dg;
+    const [x0, z0, hx, hz] = w._q, p = life.person(w.pid), id = Math.abs(w.pid), dg = w.dodge || 0, x = x0 - hz * dg, z = z0 + hx * dg, y0 = w._y || 0;
     const h = p && p.kid ? .72 + hsh(id, 1) * .12 : .92 + hsh(id, 1) * .14, yaw = Math.atan2(-hz, hx), bike = w.kind === 'bike';
-    dummy.position.set(x, .16 + (bike ? .32 : Math.abs(Math.sin(w.ph)) * (w.kind === 'jog' ? .08 : .035)), z); dummy.rotation.set(0, yaw, w.kind === 'jog' ? -.14 : w.kind === 'cane' ? -.08 : 0); dummy.scale.setScalar(h); dummy.updateMatrix();
+    dummy.position.set(x, y0 + .16 + (bike ? .32 : Math.abs(Math.sin(w.ph)) * (w.kind === 'jog' ? .08 : .035)), z); dummy.rotation.set(0, yaw, w.kind === 'jog' ? -.14 : w.kind === 'cane' ? -.08 : 0); dummy.scale.setScalar(h); dummy.updateMatrix();
     if (w.kind && extras[w.kind] && ne[w.kind] < extras[w.kind].instanceMatrix.count) {
       const m = extras[w.kind], k = ne[w.kind]++;
       if (w.kind === 'dog') { const ds = .8 + hsh(id, 9) * .5; dummy.position.set(x + hx * .6 - hz * .55, .16 + Math.abs(Math.sin(w.ph * 1.6)) * .03, z + hz * .6 + hx * .55); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(ds); dummy.updateMatrix(); m.setMatrixAt(k, dummy.matrix); const c = DOGS[Math.floor(hsh(id, 10) * DOGS.length)]; m.setColorAt(k, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
         dummy.position.set(x, .16 + Math.abs(Math.sin(w.ph)) * .035, z); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(h); dummy.updateMatrix(); }
-      else { const ms = pedM4.copy(dummy.matrix); if (bike) { dummy.position.y = .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
+      else { const ms = pedM4.copy(dummy.matrix); if (bike) { dummy.position.y = y0 + .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = y0 + .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
     }
     pedMesh.setMatrixAt(n, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; pedMesh.setColorAt(n, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
     pedLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); pedWalk.setX(n, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : pedWalk.getX(n)); n++;
