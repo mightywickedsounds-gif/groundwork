@@ -10,7 +10,7 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
-import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
+import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects } from './scenery.js';
 import { createSound } from './sound.js';
@@ -209,16 +209,34 @@ ground.receiveShadow = true; scene.add(ground);
 let net, city, S;          // S = game state
 let roadsG = null, cityG = null, sigG = null, lampsG = null, overlay = null;
 const VG = vehicleGeos(), carMat = vehicleMaterial(U, qName !== 'low'); M.car = carMat;
-const parkedGeo = staticCarGeo();
+const parkedGeo = staticCarGeo(), parkedGeos = { car: parkedGeo };   // (parked cars: the Blender models replace these once loaded)
 let fleet = makeFleet(VG, carMat, Q.maxCars + 50); for (const m of Object.values(fleet)) scene.add(m);
 // vehicles far from the camera (a few pixels on screen) are drawn with the plain far models; the switch is beyond where you could see the difference
 const fleetFar = makeFleet(farVehicleGeos(VG), carMat, Q.maxCars + 50); for (const m of Object.values(fleetFar)) scene.add(m);
-let FAR_D = 900;   // (set each frame: where a car is about 7 pixels long on this screen)
+// the models made in Blender (assets/models/vehicles.glb): full detail up close (fleet), a lighter copy in between (fleetMid);
+// until the file has loaded (or if it can't be) both use the models built in code
+const fleetMid = makeFleet(VG, carMat, Q.maxCars + 50); for (const m of Object.values(fleetMid)) scene.add(m);
+let FAR_D = 900, NEAR_D = 90;   // (set each frame: where a car is about 7 / 60 pixels long on this screen)
+let glbReady = false;
+if (typeof fetch !== 'undefined') fetch('assets/models/vehicles.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+  const G = glbVehicles(buf), near = {}, mid = {};
+  for (const [k, g] of Object.entries(G)) (k.endsWith('@1') ? mid : near)[k.replace('@1', '')] = g;
+  refit(fleet, near); refit(fleetMid, mid); glbReady = true; if (window.FT) window.FT.glb = Object.keys(near);
+  const zb = parkedGeo.attributes.aBrake;
+  for (const [k, g] of Object.entries(G)) if (k.endsWith('@2')) { g.setAttribute('aBrake', zb); parkedGeos[k.replace('@2', '')] = g; }
+  seenCity = -1;   // (the town is redrawn with them)
+}).catch(e => console.warn('vehicle models not loaded:', e));
 const pedMat = personMaterial(U), beamMat = beamMaterial();
-let pedMesh = new THREE.InstancedMesh(personGeo(), pedMat, Math.max(1, Q.peds)); pedMesh.count = 0; pedMesh.frustumCulled = false; pedMesh.castShadow = Q.shadows > 1; scene.add(pedMesh);
+let pedMesh = new THREE.InstancedMesh(personGeo(true), pedMat, Math.max(1, Q.peds)); pedMesh.count = 0; pedMesh.frustumCulled = false; pedMesh.castShadow = Q.shadows > 1; scene.add(pedMesh);
 const pedLook = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds) * 3), 3), pedWalk = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds)), 1);
 pedLook.setUsage(THREE.DynamicDrawUsage); pedWalk.setUsage(THREE.DynamicDrawUsage); pedMesh.geometry.setAttribute('aLook', pedLook); pedMesh.geometry.setAttribute('aWalk', pedWalk);
 pedMesh.setColorAt(0, new THREE.Color(1, 1, 1));
+// people near the camera are drawn with the Blender model (assets/models/people.glb) once it has loaded; the rest stay simple
+const PED_NEAR_MAX = Math.min(Math.max(1, Q.peds), 400);
+const pedNear = new THREE.InstancedMesh(personGeo(), pedMat, PED_NEAR_MAX); pedNear.count = 0; pedNear.frustumCulled = false; pedNear.castShadow = Q.shadows > 1; scene.add(pedNear);
+const nearLook = new THREE.InstancedBufferAttribute(new Float32Array(PED_NEAR_MAX * 3), 3), nearWalk = new THREE.InstancedBufferAttribute(new Float32Array(PED_NEAR_MAX), 1);
+nearLook.setUsage(THREE.DynamicDrawUsage); nearWalk.setUsage(THREE.DynamicDrawUsage); pedNear.geometry.setAttribute('aLook', nearLook); pedNear.geometry.setAttribute('aWalk', nearWalk);
+pedNear.setColorAt(0, new THREE.Color(1, 1, 1));
 
 function fresh(seed = (Math.random() * 1e6) | 0) {
   firstCity = true; schoolKey = '';
@@ -339,7 +357,7 @@ function tileLOD() {   // small things: only the tiles near where the camera loo
   const R = 220 + cam.dist * 1.2;
   if (countryG && countryG.userData.lodTiles) for (const t of countryG.userData.lodTiles) { const c = t.boundingSphere.center; t.visible = Math.hypot(c.x - cam.x, c.z - cam.z) - t.boundingSphere.radius < R; }
 }
-function disposeGroup(g) { if (!g) return; scene.remove(g); for (const c of g.userData.shared || []) c.dispose(); g.traverse(o => { if (o.geometry && o.geometry !== parkedGeo && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
+function disposeGroup(g) { if (!g) return; scene.remove(g); for (const c of g.userData.shared || []) c.dispose(); g.traverse(o => { if (o.geometry && !Object.values(parkedGeos).includes(o.geometry) && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
 let ageDay = 0, youngRoads = false, reflM = [];
 // ---- work zones: for a few game hours after a road is built or widened, cones along the curb, barrels at each end,
@@ -533,10 +551,10 @@ function rebuildCity() {
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
-  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, { car: parkedGeo }, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, treeOK: (treeOKfn = treeCheck()), net, hide, month: builtMonth });
+  disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, parkedGeos, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, treeOK: (treeOKfn = treeCheck()), net, hide, month: builtMonth });
   // the town's trees, fences, shrubs, lawns and the like go into map tiles too, so what's off screen (or outside the
   // shadow's reach) isn't drawn; not the garage doors (they move) or anything with its own per-building data
-  { tileUp(cityG, m => m !== cityG.userData.doorMesh && m.geometry !== parkedGeo && !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute), () => false);
+  { tileUp(cityG, m => m !== cityG.userData.doorMesh && (m.userData.parked || !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute)), () => false);
     const L = cityG.userData.treeLOD; if (L) for (const t of L.slice()) for (const c of t.m.children) if (c.isInstancedMesh) L.push({ m: c, full: c.geometry, lite: shareGeo(t.lite, cityG) }); }
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
@@ -682,6 +700,11 @@ for (const m of [sitMesh, chatMesh]) {
   look.setUsage(THREE.DynamicDrawUsage); walk.setUsage(THREE.DynamicDrawUsage); m.geometry.setAttribute('aLook', look); m.geometry.setAttribute('aWalk', walk);
   m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m);
 }
+if (typeof fetch !== 'undefined') fetch('assets/models/people.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+  const G = glbPeople(buf); if (!G.walker || !G.seated) return;
+  swapGeo(pedNear, G.walker); swapGeo(chatMesh, G.walker); swapGeo(sitMesh, G.seated); seenCity = -1;   // (the road crews and crossing guards are made again with it)
+  if (window.FT) window.FT.people = true;
+}).catch(e => console.warn('people models not loaded:', e));
 function drawIdlers(t) {
   let ns = 0, nc = 0; const hour = (S.time / DAY * 24) % 24, slot = Math.floor(S.time / 40), near = cam.dist < 500;
   const busy = hour < 6.5 || hour > 22 ? 0 : hour < 8 ? .25 : hour > 20 ? .35 : .65;   // (fewer early and late; nobody overnight)
@@ -1439,6 +1462,8 @@ $('dsGo').onclick = () => { show('daySum', false); setSpeed(S.daySpeed || 1); };
 
 // ---------------- per frame drawing ----------------
 const kinds = Object.keys(fleet);
+// which set of models: 0 full detail, 1 the lighter copy, 2 the plain far boxes
+function tierOf(x, y, z) { const p = camera.position, dx = x - p.x, dy = y - p.y, dz = z - p.z, d2 = dx * dx + dy * dy + dz * dz; return d2 > FAR_D * FAR_D ? 2 : d2 > NEAR_D * NEAR_D ? 1 : 0; }
 const LOOK = c => c.type === 'car' ? (c.id % 3 === 0 ? 'hatch' : 'car') : c.type === 'suv' ? (c.id % 2 ? 'pickup' : 'suv') : c.type;
 const flashes = [];   // emergency lights: [x, z, phase]
 const beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), beamMat, Q.maxCars + 50); beams.count = 0; beams.frustumCulled = false; beams.renderOrder = 1; scene.add(beams);
@@ -1569,10 +1594,10 @@ function drawDebris() {
 function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
-  const cnt = {}, cntF = {}; for (const k of kinds) cnt[k] = cntF[k] = 0; nFl = 0; const ft = performance.now() / 1000;
+  const cnt = {}, cntM = {}, cntF = {}; for (const k of kinds) cnt[k] = cntM[k] = cntF[k] = 0; const FLS = [fleet, fleetMid, fleetFar], CNS = [cnt, cntM, cntF]; nFl = 0; const ft = performance.now() / 1000;
   const lit = beamMat.opacity > .02 || WX.rain > .3; let nb = 0;   // (headlights on in the rain too)
   flashes.length = 0; let nBlob = 0;
-  viewSetup(); FAR_D = Math.max(500, canvas.height * .85); riders.length = 0;
+  viewSetup(); FAR_D = Math.max(500, canvas.height * .85); NEAR_D = Math.max(45, canvas.height * .1); riders.length = 0;
   for (const c of net.cars) {
     if (c.hide) continue;   // (still in its parking stall: the parked copy is drawn below)
     if (c.siren || c.lights) flashes.push([c.x, c.z, c.id]);
@@ -1584,7 +1609,7 @@ function drawCars() {
       if (lit && lightsOn(c.id)) { const f = c.len / 2 + 2.5; dummy.position.set(c.x + c.hx * f, (c.y || 0) + .1, c.z + c.hz * f); dummy.rotation.set(0, Math.atan2(-c.hz, c.hx), 0); dummy.scale.set(5, 1, 1.8); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
       continue;
     }
-    const far = isFar(c.x, c.y || 0, c.z), FL = far ? fleetFar : fleet, CN = far ? cntF : cnt;
+    const tr = tierOf(c.x, c.y || 0, c.z), FL = FLS[tr], CN = CNS[tr];
     const look = LOOK(c), m = FL[look], i = CN[look]++; if (i >= m.instanceMatrix.count) continue;
     const yaw = Math.atan2(-c.hz, c.hx) + (c.spin || 0);
     if (c._df !== drawFrame - 1) { c._hd = yaw; c._v0 = c.v || 0; c._lat = c._acc = c._pv = c._pp = c._rv = c._rr = c._st = 0; c._skP = null; c._tr = undefined; }   // (back in view: start the body still, the trailer straight)
@@ -1624,7 +1649,7 @@ function drawCars() {
   // cars in the parking lots: parked, pulling in, backing out
   const pk = life.park, putCar = (type, id, color, x, z, yaw, brake) => {
     if (!inView(x, 0, z, 4)) return;
-    const far = isFar(x, 0, z), look = LOOK({ type, id }), m = (far ? fleetFar : fleet)[look]; if (!m) return; const i = (far ? cntF : cnt)[look]++; if (i >= m.instanceMatrix.count) return;
+    const tr = tierOf(x, 0, z), look = LOOK({ type, id }), m = FLS[tr][look]; if (!m) return; const i = CNS[tr][look]++; if (i >= m.instanceMatrix.count) return;
     dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.setXY(i, 0, 0);
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(x, .2, z); dummy.scale.set(5.6, 1, 3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.scale.set(1, 1, 1); }
   };
@@ -1636,10 +1661,10 @@ function drawCars() {
   }
   // police parked out of sight at their spots, watching the traffic
   for (const u of law.units) {
-    if (u.state !== 'hide' || !u.spot || !inView(u.spot.x, 0, u.spot.z, 4)) continue; const far = isFar(u.spot.x, 0, u.spot.z), m = (far ? fleetFar : fleet).police, i = (far ? cntF : cnt).police++; if (i >= m.instanceMatrix.count) continue;
+    if (u.state !== 'hide' || !u.spot || !inView(u.spot.x, 0, u.spot.z, 4)) continue; const tr = tierOf(u.spot.x, 0, u.spot.z), m = FLS[tr].police, i = CNS[tr].police++; if (i >= m.instanceMatrix.count) continue;
     dummy.position.set(u.spot.x, 0, u.spot.z); dummy.rotation.set(0, u.spot.yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, 1, 1)); m.geometry.attributes.aBrake.array[i] = 0;
   }
-  for (const [FL, CN] of [[fleet, cnt], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 2); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
+  for (const [FL, CN] of [[fleet, cnt], [fleetMid, cntM], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 2); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
   carBlobs.count = nBlob; sendInst(carBlobs.instanceMatrix, nBlob, 16);
   flares.count = nFl; sendInst(flares.instanceMatrix, nFl, 16); if (flares.instanceColor) sendInst(flares.instanceColor, nFl, 3);
   beams.count = nb; beams.visible = lit; sendInst(beams.instanceMatrix, nb, 16);
@@ -1664,7 +1689,7 @@ const extras = {}; for (const [k, g] of Object.entries(EXTRA)) { const m = new T
 const DOGS = [[.45, .3, .16], [.08, .07, .06], [.82, .62, .3], [.9, .88, .82], [.55, .4, .28]];
 const pedGrid = new Map(), pedM4 = new THREE.Matrix4(), riders = [];
 function updatePeds(dt) {
-  let n = 0; const ne = {}; for (const k in extras) ne[k] = 0;
+  let n = 0, nn = 0; const ne = {}, nearP = Math.max(30, canvas.height * .06);   // (near: a person about 40 pixels tall or more) for (const k in extras) ne[k] = 0;
   // people passing each other on the sidewalk step aside (to their right)
   pedGrid.clear();
   for (const w of life.walkers) { const q = walkPos(w); w._q = q; const k = Math.floor(q[0] / 2) * 100003 + Math.floor(q[1] / 2); let L = pedGrid.get(k); if (!L) pedGrid.set(k, L = []); L.push(w); }
@@ -1687,9 +1712,12 @@ function updatePeds(dt) {
         dummy.position.set(x, .16 + Math.abs(Math.sin(w.ph)) * .035, z); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(h); dummy.updateMatrix(); }
       else { const ms = pedM4.copy(dummy.matrix); if (bike) { dummy.position.y = y0 + .16; dummy.scale.setScalar(h * 1.05); dummy.updateMatrix(); ms.copy(dummy.matrix); dummy.position.y = y0 + .48; dummy.updateMatrix(); } m.setMatrixAt(k, ms); }
     }
-    pedMesh.setMatrixAt(n, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; pedMesh.setColorAt(n, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
-    pedLook.setXYZ(n, hsh(id, 3), hsh(id, 4), hsh(id, 5)); pedWalk.setX(n, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : pedWalk.getX(n)); n++;
+    const cp = camera.position, nr = nn < PED_NEAR_MAX && (x - cp.x) ** 2 + (y0 - cp.y) ** 2 + (z - cp.z) ** 2 < nearP * nearP;
+    const PM = nr ? pedNear : pedMesh, LK = nr ? nearLook : pedLook, WK = nr ? nearWalk : pedWalk, j = nr ? nn++ : n++;
+    PM.setMatrixAt(j, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; PM.setColorAt(j, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
+    LK.setXYZ(j, hsh(id, 3), hsh(id, 4), hsh(id, 5)); WK.setX(j, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : WK.getX(j));
   }
+  pedNear.count = nn; sendInst(pedNear.instanceMatrix, nn, 16); if (pedNear.instanceColor) sendInst(pedNear.instanceColor, nn, 3); sendInst(nearLook, nn, 3); sendInst(nearWalk, nn, 1);
   for (const [k, m] of Object.entries(extras)) { m.count = ne[k]; sendInst(m.instanceMatrix, ne[k], 16); if (m.instanceColor) sendInst(m.instanceColor, ne[k], 3); }
   pedMesh.count = n; sendInst(pedMesh.instanceMatrix, n, 16); if (pedMesh.instanceColor) sendInst(pedMesh.instanceColor, n, 3); sendInst(pedLook, n, 3); sendInst(pedWalk, n, 1);
 }
@@ -2261,7 +2289,7 @@ window.FT = {
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; },
   pickAt(sx, sy) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(sx / innerWidth * 2 - 1, -(sy / innerHeight) * 2 + 1), camera); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => [h.object.type, h.object.geometry && h.object.geometry.type, h.object.material && (h.object.material.type + ':' + (h.object.material.color ? h.object.material.color.getHexString() : '')), +h.distance.toFixed(1), h.point.toArray().map(v => +v.toFixed(1)), h.object.count]); },
-  closeCam(x, y, z, tx, ty, tz) { closeV = [x, y, z, tx, ty, tz]; },
+  closeCam(x, y, z, tx, ty, tz) { closeV = x == null ? null : [x, y, z, tx, ty, tz]; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
   newCity(seed) { newCity(seed); setSpeed(0); },
   pedPos(i) { const w = life.walkers[i]; if (!w) return null; const q = walkPos(w); return [q[0], q[1]]; }, get life() { return life; }, get law() { return law; }, select, onTapWorld, buyLand, doBuild, openPicker, money,
