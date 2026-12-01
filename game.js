@@ -10,9 +10,9 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
-import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
+import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
-import { buildScenery, driveRects, inRects } from './scenery.js';
+import { buildScenery, driveRects, inRects, setPropModels, propModel } from './scenery.js';
 import { createSound } from './sound.js';
 import { railPath, buildRail } from './rail.js';
 import { driveway } from './parking.js';
@@ -432,7 +432,7 @@ function buildLamps() {
   if (!roadsG) return;
   disposeGroup(lampsG); lampsG = new THREE.Group(); const DR = city ? driveRects(net, city) : [], L = roadsG.userData.lamps.filter(l => !inRects(DR, l[0], l[1], .4));
   if (L.length) {
-    const pm = new THREE.InstancedMesh(lampGeo(), M.pole, L.length); pm.castShadow = Q.shadows > 1;
+    const lg = propModel('lamp'), pm = new THREE.InstancedMesh(lg || lampGeo(), lg ? (M.lampMat || (M.lampMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .5 }))) : M.pole, L.length); pm.castShadow = Q.shadows > 1;
     glowMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.3, .06, .62), lampGlowMat, L.length);
     poolMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, L.length);
     L.forEach((l, i) => {
@@ -705,6 +705,10 @@ if (typeof fetch !== 'undefined') fetch('assets/models/people.glb?' + (import.me
   swapGeo(pedNear, G.walker); swapGeo(chatMesh, G.walker); swapGeo(sitMesh, G.seated); seenCity = -1;   // (the road crews and crossing guards are made again with it)
   if (window.FT) window.FT.people = true;
 }).catch(e => console.warn('people models not loaded:', e));
+// street lights, power poles, hydrants, benches, bins, shelters... (assets/models/props.glb): the streets are redrawn with them
+if (typeof fetch !== 'undefined') fetch('assets/models/props.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+  setPropModels(glbProps(buf)); seenCity = -1; if (window.FT) window.FT.props = true;
+}).catch(e => console.warn('street furniture models not loaded:', e));
 function drawIdlers(t) {
   let ns = 0, nc = 0; const hour = (S.time / DAY * 24) % 24, slot = Math.floor(S.time / 40), near = cam.dist < 500;
   const busy = hour < 6.5 || hour > 22 ? 0 : hour < 8 ? .25 : hour > 20 ? .35 : .65;   // (fewer early and late; nobody overnight)

@@ -11,6 +11,10 @@ const tint = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of O
 const merge = list => { const g = mergeGeometries(list); g.computeBoundingSphere(); return g; };
 const MAT = {};
 const mat = (k, o) => MAT[k] || (MAT[k] = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, ...o }));
+// props modelled in Blender (assets/models/props.glb, set by game.js once loaded) take the place of the simple ones below
+let MODELS = {};
+export function setPropModels(G) { MODELS = G; for (const k of Object.keys(G)) delete MAT['g' + k]; }
+export const propModel = k => MODELS[k];
 
 // street names for roads you build yourself (the town's own roads have names from the street plan)
 const SPARE = ['Live Oak St', 'Cypress Dr', 'Mesquite Ln', 'Pecan St', 'Bluebonnet Dr', 'Comal St', 'Llano St', 'Guadalupe St', 'Juniper Way', 'Sycamore Ln', 'Hackberry Dr', 'Elm Ct', 'Cedar Ridge Dr', 'Limestone Ln', 'Ranch View Dr', 'Prairie Ln', 'Mockingbird Ln', 'Hillcrest Dr', 'River Oaks Dr', 'Agarita Ln', 'Post Oak Rd', 'Persimmon St', 'Caliche Rd', 'Windmill Dr'];
@@ -197,7 +201,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
   // instance the props
   for (const [k, list] of Object.entries(P)) {
     if (!list.length) continue;
-    const geo = MAT['g' + k] || (MAT['g' + k] = PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
+    const geo = MAT['g' + k] || (MAT['g' + k] = MODELS[k] || PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
     list.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); });
     m.castShadow = k === 'pole' || k === 'shelter' || Q.shadows > 1; m.receiveShadow = true; G.add(m);
     if (!['pole', 'shelter'].includes(k)) (G.userData.small || (G.userData.small = [])).push(m);   // (hidden when zoomed far out)

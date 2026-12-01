@@ -2041,6 +2041,19 @@ export function glbPeople(buf) {
   });
   return PEOPLE = joinParts(parts);
 }
+// street furniture modelled in Blender (tools/blender/props.py -> assets/models/props.glb): one model per prop, coloured
+// per vertex from its parts' materials
+export function glbProps(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => {
+    for (const { pb, g } of prims) {
+      const bc = pb.baseColorFactor || [1, 1, 1, 1], n = g.attributes.position.count, c = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) c.set([bc[0], bc[1], bc[2]], i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); (parts[look] || (parts[look] = [])).push(g);
+    }
+  });
+  return joinParts(parts);
+}
 // swap an instanced mesh's model, keeping its per-instance attributes
 export function swapGeo(m, g) {
   const ng = g.clone(), old = m.geometry;
