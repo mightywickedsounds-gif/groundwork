@@ -719,7 +719,7 @@ The owner asked whether Blender could make the game look more real, and why it h
 - **Trees.** The town's live oaks and cedars are grown in Blender. The branches grow toward open space inside the crown, so a live oak gets a short thick trunk and long, low, crooked limbs, and a cedar gets its stems and cone. The leaves hang on the outer twigs. The trees use the same leaf texture, wind sway and seasonal colours as before. Trees far from the camera use the simpler crowns and now the simpler trunks too.
 - **Fixed on the way:** headlamps, tail lamps and blinkers no longer take on the car's paint colour (a black car had black headlamps).
 
-The models add about 1.6 MB to download (the files are packed to about half their normal size). They load in the background after the game starts.
+The models add about 1.5 MB to download (the files are packed to about half their normal size). They load in the background after the game starts.
 
 **Speed.** The picture is no lower in quality anywhere, and the extra detail only costs where you can see it. Measured on the high setting in the test browser (triangles drawn per frame, shadows included, averaged over four frames): about 11% more right down at street level, about 6% more at street-view zoom, under 2% more when zoomed out, and the same number of draw calls. The first versions of the trees and street lights cost far more than that. Their branches and parts were cut back until the totals came down to these numbers.
 
