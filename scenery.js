@@ -202,6 +202,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
   for (const [k, list] of Object.entries(P)) {
     if (!list.length) continue;
     const geo = MAT['g' + k] || (MAT['g' + k] = MODELS[k] || PROPS[k]()), m = new THREE.InstancedMesh(geo, mat('props', { roughness: .7, metalness: .1 }), list.length);
+    if (MODELS[k] && k === 'pole') m.userData.lod = { full: geo, lite: MAT.litePole || (MAT.litePole = PROPS.pole()) };   // (game.js: the simple pole when zoomed out)
     list.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); });
     m.castShadow = k === 'pole' || k === 'shelter' || Q.shadows > 1; m.receiveShadow = true; G.add(m);
     if (!['pole', 'shelter'].includes(k)) (G.userData.small || (G.userData.small = [])).push(m);   // (hidden when zoomed far out)

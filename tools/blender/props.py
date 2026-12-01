@@ -75,60 +75,58 @@ def start(look):
 # ---------- the props ----------
 def lamp():   # Texas street light: a galvanised pole, an arm reaching over the road (game +z = Blender -y), a cobra head
     start('lamp')
-    lathe('base', [(.2, 0), (.2, .35), (.15, .4)], 'conc', 10)
-    lathe('pole', [(.12, .38), (.1, 3.5), (.075, 7.4), (.06, 7.55)], 'galv', 10)
-    pts = [Vector((0, -(1.0 - math.cos(t * math.pi / 2)) * .35 - t * 1.25, 7.0 + math.sin(t * math.pi / 2) * .42)) for t in (k / 8 for k in range(9))]
-    tube('arm', pts, .045, 'galv', 8)
-    tube('brace', [(0, 0, 6.75), (0, -.35, 6.95), (0, -.8, 7.25)], .022, 'galv', 6)
+    lathe('base', [(.2, 0), (.2, .35), (.15, .4)], 'conc', 8)
+    lathe('pole', [(.12, .38), (.075, 7.4), (.06, 7.55)], 'galv', 8)
+    pts = [Vector((0, -(1.0 - math.cos(t * math.pi / 2)) * .35 - t * 1.25, 7.0 + math.sin(t * math.pi / 2) * .42)) for t in (k / 5 for k in range(6))]
+    tube('arm', pts, .045, 'galv', 6)
+    tube('brace', [(0, 0, 6.75), (0, -.35, 6.95), (0, -.8, 7.25)], .022, 'galv', 4)
     # the cobra head: a rounded housing, the lens underneath
-    head = lathe('head', [(.0, -.38), (.1, -.36), (.15, -.2), (.16, .1), (.13, .3), (.07, .4), (0, .42)], 'grey', 10)
+    head = lathe('head', [(.0, -.38), (.12, -.32), (.16, .05), (.11, .33), (0, .42)], 'grey', 8)
     head.data.transform(__import__('mathutils').Matrix.Diagonal((1.05, 1, .55, 1)) @ __import__('mathutils').Matrix.Rotation(math.pi / 2, 4, 'X'))
     head.data.transform(__import__('mathutils').Matrix.Translation((0, -1.72, 7.38)))
-    box('lens', (0, -1.78, 7.29), (.22, .44, .03), 'lens', bevel=.01)
+    box('lens', (0, -1.78, 7.29), (.22, .44, .03), 'lens')
     box('pcell', (0, -1.55, 7.47), (.06, .06, .04), 'black')
 
 def pole():   # wooden power pole: crossarm with insulators and braces, a transformer can, the ground wire
     start('pole')
-    lathe('pole', [(.17, 0), (.15, 4), (.13, 9.5), (.1, 9.55)], 'wood', 9)
+    lathe('pole', [(.17, 0), (.13, 9.5), (.1, 9.55)], 'wood', 7)
     box('arm', (0, 0, 8.9), (.12, 2.4, .12), 'woodlt')
     for s in (1, -1): tube(f'brace{s}', [(0, 0, 8.3), (0, s * .65, 8.84)], .02, 'steel', 5)
     for y in (-1.05, -.35, .35, 1.05):
-        lathe(f'ins{y}', [(.025, 8.96), (.05, 8.98), (.05, 9.02), (.035, 9.04), (.045, 9.06), (.045, 9.1), (.02, 9.13)], 'porcelain', 8, c=(0, -y, 0))
-    lathe('xf', [(.26, 7.2), (.28, 7.25), (.28, 7.9), (.26, 7.97), (.1, 8.0)], 'tank', 12, c=(.32, 0, 0))
-    for s in (1, -1): lathe(f'bush{s}', [(.03, 7.98), (.03, 8.1), (.015, 8.12)], 'porcelain', 6, c=(.32, s * .1, 0))
+        lathe(f'ins{y}', [(.05, 8.96), (.05, 9.04), (.035, 9.06), (.02, 9.13)], 'porcelain', 6, c=(0, -y, 0))
+    lathe('xf', [(.28, 7.2), (.28, 7.9), (.1, 8.0)], 'tank', 8, c=(.32, 0, 0))
+    for s in (1, -1): lathe(f'bush{s}', [(.03, 7.98), (.015, 8.12)], 'porcelain', 4, c=(.32, s * .1, 0))
     box('xfb', (.17, 0, 7.6), (.1, .12, .35), 'steel')
     tube('gw', [(-.16, 0, .3), (-.16, 0, 7.0)], .008, 'steel', 4)
 
 def hydrant():   # the classic: flange, barrel, bonnet, two hose nozzles and the pumper nozzle, operating nut
     start('hydrant')
-    lathe('body', [(.19, 0), (.19, .05), (.15, .07), (.14, .1), (.14, .5), (.16, .52), (.16, .56), (.15, .58)], 'red', 12)
-    lathe('bonnet', [(.15, .57), (.155, .6), (.13, .68), (.08, .73), (.04, .75)], 'yellow', 12)
+    lathe('body', [(.19, 0), (.19, .05), (.14, .1), (.14, .5), (.16, .52), (.15, .58)], 'red', 8)
+    lathe('bonnet', [(.15, .57), (.13, .68), (.04, .75)], 'yellow', 8)
     lathe('nut', [(.035, .74), (.035, .8), (.025, .81)], 'yellow', 5)
     for s in (1, -1):
-        cyl_y(f'noz{s}', (0, s * .19, .42), .045, .1, 'red', 8)
+        cyl_y(f'noz{s}', (0, s * .19, .42), .045, .1, 'red', 6)
         cyl_y(f'cap{s}', (0, s * .245, .42), .052, .04, 'yellow', 6)
-    cyl_x('pump', (.18, 0, .38), .065, .1, 'red', 10); cyl_x('pcap', (.24, 0, .38), .075, .04, 'yellow', 6)
-    for s in (1, -1): lathe(f'bolt{s}', [(.012, .05), (.012, .08)], 'red', 4, c=(s * .16, 0, 0))
+    cyl_x('pump', (.18, 0, .38), .065, .1, 'red', 6); cyl_x('pcap', (.24, 0, .38), .075, .04, 'yellow', 6)
 
 def bench():   # wooden slats on cast-iron ends (seat at 0.45 m, back towards game -z = Blender +y)
     start('bench')
     for k in range(4): box(f'seat{k}', (0, -.15 + k * .1, .45), (1.8, .085, .035), 'woodlt')
     for k in range(3): box(f'back{k}', (0, .22 + k * .006, .6 + k * .12), (1.8, .03, .085), 'woodlt', rot=__import__('mathutils').Matrix.Rotation(-.18, 3, 'X'))
     for x in (-.78, .78):
-        tube(f'leg{x}', [(x, -.2, 0), (x, -.18, .43), (x, .15, .44), (x, .2, .43), (x, .2, 0)], .022, 'black', 6)
-        tube(f'bk{x}', [(x, .17, .43), (x, .24, .62), (x, .28, .85)], .02, 'black', 6)
-        tube(f'arm{x}', [(x, -.2, .43), (x, -.2, .62), (x, .12, .64)], .02, 'black', 6)
+        tube(f'leg{x}', [(x, -.2, 0), (x, -.18, .43), (x, .2, .43), (x, .2, 0)], .022, 'black', 4)
+        tube(f'bk{x}', [(x, .17, .43), (x, .28, .85)], .02, 'black', 4)
+        tube(f'arm{x}', [(x, -.2, .43), (x, -.2, .62), (x, .12, .64)], .02, 'black', 4)
 
 def bin_():   # a slatted litter bin with a dome lid
     start('bin')
-    n = 14
-    lathe('liner', [(.22, .04), (.24, .88)], 'black', 12)
+    n = 10
+    lathe('liner', [(.22, .04), (.24, .88)], 'black', 8)
     for k in range(n):
         a = 2 * math.pi * k / n
         box(f'slat{k}', (math.cos(a) * .255, math.sin(a) * .255, .46), (.04, .08, .8), 'green', rot=__import__('mathutils').Matrix.Rotation(a, 3, 'Z'))
-    for z in (.12, .8): lathe(f'hoop{z}', [(.27, z - .02), (.27, z + .02)], 'green', 14)
-    lathe('lid', [(.28, .87), (.29, .9), (.26, .95), (.15, .99), (0, 1.0)], 'green', 14)
-    lathe('foot', [(.22, 0), (.22, .05)], 'black', 10)
+    for z in (.12, .8): lathe(f'hoop{z}', [(.27, z - .02), (.27, z + .02)], 'green', 10)
+    lathe('lid', [(.29, .87), (.27, .95), (0, 1.0)], 'green', 10)
 
 def shelter():   # bus shelter: posts, a sloping roof with a fascia, a glass back and side, a bench inside
     start('shelter')
@@ -143,9 +141,9 @@ def shelter():   # bus shelter: posts, a sloping roof with a fascia, a glass bac
 
 def mailboxes():   # a cluster box unit on its pedestal
     start('mailboxes')
-    box('ped', (0, 0, .25), (.5, .3, .5), 'grey', bevel=.01)
-    box('body', (0, 0, .95), (1.1, .5, .9), 'grey', bevel=.015)
-    box('cap', (0, 0, 1.42), (1.14, .54, .05), 'grey', bevel=.01)
+    box('ped', (0, 0, .25), (.5, .3, .5), 'grey')
+    box('body', (0, 0, .95), (1.1, .5, .9), 'grey')
+    box('cap', (0, 0, 1.42), (1.14, .54, .05), 'grey')
     for k in range(1, 4): box(f'v{k}', (-.55 + k * .275, -.252, .95), (.008, .004, .84), 'dkgrey')
     for k in range(1, 5): box(f'h{k}', (0, -.252, .5 + k * .18), (1.04, .004, .008), 'dkgrey')
 
@@ -165,8 +163,8 @@ def rack():   # three bent-pipe hoops
     start('rack')
     for k in range(3):
         y = (k - 1) * .5
-        pts = [(-.38, y, 0), (-.38, y, .45)] + [(-.38 * math.cos(t * math.pi), y, .45 + .38 * math.sin(t * math.pi)) for t in (j / 8 for j in range(1, 8))] + [(.38, y, .45), (.38, y, 0)]
-        tube(f'hoop{k}', pts, .028, 'galv', 6)
+        pts = [(-.38, y, 0), (-.38, y, .45)] + [(-.38 * math.cos(t * math.pi), y, .45 + .38 * math.sin(t * math.pi)) for t in (j / 5 for j in range(1, 5))] + [(.38, y, .45), (.38, y, 0)]
+        tube(f'hoop{k}', pts, .028, 'galv', 4)
 
 BUILD = {'lamp': lamp, 'pole': pole, 'hydrant': hydrant, 'bench': bench, 'bin': bin_, 'shelter': shelter, 'mailboxes': mailboxes, 'bollard': bollard, 'meter': meter, 'rack': rack}
 

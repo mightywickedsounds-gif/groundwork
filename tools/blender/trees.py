@@ -67,9 +67,9 @@ def wood_mesh(name, nodes, parent, r, kids, cut=.028):
         frm, c = chains[done]; done += 1
         ids = ([frm] if frm is not None else []) + chain(c)
         # thin limbs need fewer rings: keep every other node where the branch is under 8 cm
-        ids = [i for k, i in enumerate(ids) if k == 0 or k == len(ids) - 1 or (r[i] > .2 and k % 2 == 0) or k % 3 == 0]
+        ids = [i for k, i in enumerate(ids) if k == 0 or k == len(ids) - 1 or (r[i] > .25 and k % 2 == 0) or k % 4 == 0]
         if len(ids) < 2: continue
-        n = 6 if r[ids[0]] > .2 else 5 if r[ids[0]] > .1 else 4
+        n = 6 if r[ids[0]] > .25 else 4
         prev = None; u = None
         for k, i in enumerate(ids):
             d = (nodes[ids[min(k + 1, len(ids) - 1)]] - nodes[ids[max(k - 1, 0)]]).normalized()
@@ -154,8 +154,8 @@ def oak(tag, seed):
     trunk = [Vector((0, 0, 0)), Vector((0, 0, .45)) + lean * .2, Vector((0, 0, .9)) + lean * .5, Vector((0, 0, 1.25)) + lean * .7]
     nodes, parent = grow(seed, env, trunk, step=.34, infl=2.6, kill=.8, trop=Vector((0, 0, -.12)))
     r, kids = radii(nodes, parent, .36)
-    w = wood_mesh(f'{tag}|wood', nodes, parent, r, kids, cut=.05)
-    c = crown_mesh(f'{tag}|crown', nodes, r, kids, seed, Vector((0, 0, 3.3)), 1.15, per_tip=1, cap=170, lobes_n=11, core_k=.8, twig=2)
+    w = wood_mesh(f'{tag}|wood', nodes, parent, r, kids, cut=.075)
+    c = crown_mesh(f'{tag}|crown', nodes, r, kids, seed, Vector((0, 0, 3.3)), 1.15, per_tip=1, cap=118, lobes_n=7, core_k=.9, twig=2)
     return [w, c]
 
 def cedar(tag, seed):
@@ -170,7 +170,7 @@ def cedar(tag, seed):
     nodes, parent = grow(seed, env, trunk, step=.22, infl=1.3, kill=.42, trop=Vector((0, 0, .2)), n_att=700)
     r, kids = radii(nodes, parent, .17)
     w = wood_mesh(f'{tag}|wood', nodes, parent, r, kids, cut=.04)
-    c = crown_mesh(f'{tag}|crown', nodes, r, kids, seed, Vector((0, 0, 2.4)), .7, per_tip=1, cap=170, lobes_n=7, core_k=.85, flat=.8, twig=2)
+    c = crown_mesh(f'{tag}|crown', nodes, r, kids, seed, Vector((0, 0, 2.4)), .7, per_tip=1, cap=120, lobes_n=6, core_k=.9, flat=.8, twig=2)
     return [w, c]
 
 TREES = [('oakA', oak, 11), ('oakB', oak, 23), ('oakC', oak, 37), ('cedarA', cedar, 5), ('cedarB', cedar, 9)]

@@ -433,6 +433,7 @@ function buildLamps() {
   disposeGroup(lampsG); lampsG = new THREE.Group(); const DR = city ? driveRects(net, city) : [], L = roadsG.userData.lamps.filter(l => !inRects(DR, l[0], l[1], .4));
   if (L.length) {
     const lg = propModel('lamp'), pm = new THREE.InstancedMesh(lg || lampGeo(), lg ? (M.lampMat || (M.lampMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .5 }))) : M.pole, L.length); pm.castShadow = Q.shadows > 1;
+    if (lg) pm.userData.lod = { full: lg, lite: M.lampLite || (M.lampLite = (() => { const g = lampGeo(), n = g.attributes.position.count, c = new Float32Array(n * 3).fill(.42); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; })()) };
     glowMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.3, .06, .62), lampGlowMat, L.length);
     poolMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), poolMat, L.length);
     L.forEach((l, i) => {
@@ -1825,6 +1826,9 @@ function lighting(hour, t = performance.now() / 1000) {
     if (cityG && cityG.userData.treeLOD) { const P = camera.position;   // (and the tiles of trees well away from the camera, at any zoom)
       for (const t of cityG.userData.treeLOD) { const b = t.m.boundingSphere, d = b ? Math.hypot(b.center.x - P.x, b.center.y - P.y, b.center.z - P.z) - b.radius : 0, want = far || d > 470 ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; } }
     for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar;
+    // the Blender street lights and power poles up close, the simple ones once they're only a few pixels tall
+    const pfar = cam.dist > 240;
+    for (const G of [sceneryG, lampsG]) if (G) for (const m of G.children) { const L = m.userData.lod; if (L) { const want = pfar ? L.lite : L.full; if (m.geometry !== want) m.geometry = want; } }
     if (!vfar) tileLOD(); }
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
@@ -2289,6 +2293,7 @@ requestAnimationFrame(frame);
 
 // test hooks
 window.FT = {
+  frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
