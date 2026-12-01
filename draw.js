@@ -1668,7 +1668,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   if (opt.treeOK) ownTrees = ownTrees.filter(opt.treeOK);   // (none standing in a road, a turning circle, a driveway or against a wall)
   for (const [Tr, shadow] of [[ownTrees, true], [opt.wild || [], Q.shadows > 1]]) if (Tr.length) {
     // the woods round the town are mostly seen from afar: simpler crowns there
-    const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
+    const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = TREES && TREES.oakA && TREES.oakB && TREES.oakC && TREES.cedarA && TREES.cedarB ? [TREES.oakA, TREES.oakB, TREES.oakC, TREES.cedarA, TREES.cedarB] : [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
     // out in the woods some of the oaks are mesquites (picked by where they stand), and the countryside adds its own mesquites ('m') and scrub ('s')
     const mesq = t => t[4] === 'm' || (!own && !t[4] && t[3] < .7 && ((Math.imul(Math.round(t[0] * 3), 73856093) ^ Math.imul(Math.round(t[1] * 3), 19349663)) >>> 0) % 100 < 28);
     const pick = t => t[4] === 's' ? 7 + (Math.floor(t[3] * 97) % 2) : mesq(t) ? 5 + (Math.floor(t[3] * 97) % 2) : t[3] < .7 ? Math.floor(t[3] * 4.29) % 3 : 3 + (Math.floor(t[3] * 97) % 2);
@@ -1691,7 +1691,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       cm[v].setColorAt(i, col);
     }
     if (own) { const lite = M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]);
-      g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })); }   // (zoomed far out: simpler crowns)
+      g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })).concat(wm.map((m, v) => ({ m, full: kinds[v].wood, lite: lite[v].wood }))); }   // (zoomed far out: simpler crowns and trunks)
     for (let v = 0; v < kinds.length; v++) { if (!cnt[v]) continue; cm[v].count = wm[v].count = cnt[v]; cm[v].castShadow = shadow; cm[v].receiveShadow = true; cm[v].customDepthMaterial = leaf.userData.depth; wm[v].castShadow = shadow && Q.shadows > 1; g.add(cm[v], wm[v]); }
   }
   if (shrubs.length) {
@@ -1995,8 +1995,10 @@ export function readGLB(buf, each) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(acc(pr.attributes.POSITION), 3)); g.setAttribute('normal', new THREE.BufferAttribute(acc(pr.attributes.NORMAL), 3));
         if (pr.indices !== undefined) g.setIndex(new THREE.BufferAttribute(acc(pr.indices), 1));
+        if (pr.attributes.TEXCOORD_0 !== undefined) g.setAttribute('uv', new THREE.BufferAttribute(acc(pr.attributes.TEXCOORD_0), 2));
+        if (pr.attributes.COLOR_0 !== undefined) { const a = acc(pr.attributes.COLOR_0), k = json.accessors[pr.attributes.COLOR_0].type === 'VEC4' ? 4 : 3, n = a.length / k, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set([a[i * k], a[i * k + 1], a[i * k + 2]], i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
         g.applyMatrix4(m);   // (normals too, by the inverse transpose, normalised)
-        const mt = json.materials[pr.material] || {};
+        const mt = (json.materials || [])[pr.material] || {};
         prims.push({ nm: (mt.name || '').replace(/\.\d+$/, ''), pb: mt.pbrMetallicRoughness || {}, g });
       }
       each(look, part, prims);
@@ -2053,6 +2055,20 @@ export function glbProps(buf) {
     }
   });
   return joinParts(parts);
+}
+// trees grown in Blender (tools/blender/trees.py -> assets/models/trees.glb): live oaks oakA-C, Ashe junipers cedarA-B, each a
+// crown (leaf cards: uv into the leaf texture, shade in the vertex colour) and the wood (trunk and limbs)
+let TREES = null;
+export function glbTrees(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => { for (const { g } of prims) (parts[look] || (parts[look] = {}))[part] = g; });
+  const out = {};
+  for (const [k, p] of Object.entries(parts)) if (p.crown && p.wood && p.crown.attributes.uv && p.crown.attributes.color) {
+    for (const g of [p.crown, p.wood]) g.computeBoundingSphere();
+    const uv = p.crown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));   // (glTF counts v from the top; the leaf texture from the bottom)
+    out[k] = { crown: p.crown, wood: p.wood };
+  }
+  return TREES = out;
 }
 // swap an instanced mesh's model, keeping its per-instance attributes
 export function swapGeo(m, g) {

@@ -10,7 +10,7 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
 import { createLaw, aCar } from './police.js';
-import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
+import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, glbTrees, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects, setPropModels, propModel } from './scenery.js';
 import { createSound } from './sound.js';
@@ -709,6 +709,10 @@ if (typeof fetch !== 'undefined') fetch('assets/models/people.glb?' + (import.me
 if (typeof fetch !== 'undefined') fetch('assets/models/props.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
   setPropModels(glbProps(buf)); seenCity = -1; if (window.FT) window.FT.props = true;
 }).catch(e => console.warn('street furniture models not loaded:', e));
+// trees grown in Blender (assets/models/trees.glb): the town's own live oaks and cedars (the far woods keep their simpler crowns)
+if (typeof fetch !== 'undefined') fetch('assets/models/trees.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+  if (Object.keys(glbTrees(buf)).length < 5) return; delete M.treeGeos; seenCity = -1; if (window.FT) window.FT.trees = true;
+}).catch(e => console.warn('tree models not loaded:', e));
 function drawIdlers(t) {
   let ns = 0, nc = 0; const hour = (S.time / DAY * 24) % 24, slot = Math.floor(S.time / 40), near = cam.dist < 500;
   const busy = hour < 6.5 || hour > 22 ? 0 : hour < 8 ? .25 : hour > 20 ? .35 : .65;   // (fewer early and late; nobody overnight)

@@ -25,6 +25,7 @@ def arr(js, bn, i):
 
 def pack(src, dst):
     js, bn = read(src)
+    import copy; js_src = copy.deepcopy(js)
     out = bytearray(); views = []; accs = []
     def add(data, target, stride=None):
         while len(out) % 4: out.append(0)
@@ -57,7 +58,16 @@ def pack(src, dst):
             accs.append({'bufferView': vp, 'byteOffset': op, 'componentType': 5122, 'normalized': True, 'count': len(q), 'type': 'VEC3', 'min': [int(x) for x in q.min(0)], 'max': [int(x) for x in q.max(0)]})
             accs.append({'bufferView': vn, 'byteOffset': on, 'componentType': 5120, 'normalized': True, 'count': len(q), 'type': 'VEC3'})
             accs.append({'bufferView': vi, 'byteOffset': oi, 'componentType': 5123, 'count': ni, 'type': 'SCALAR'})
-            p['attributes'] = {'POSITION': len(accs) - 3, 'NORMAL': len(accs) - 2}; p['indices'] = len(accs) - 1
+            keep = {'POSITION': len(accs) - 3, 'NORMAL': len(accs) - 2}; p['indices'] = len(accs) - 1
+            # texture coordinates and vertex colours (the trees) are kept as plain floats
+            for k in ('TEXCOORD_0', 'COLOR_0'):
+                if k in p['attributes']:
+                    a = js_src['accessors'][p['attributes'][k]]; d = arr(js_src, bn, p['attributes'][k]).astype(np.float32)
+                    if a.get('normalized'): d = d / {5121: 255., 5123: 65535.}.get(a['componentType'], 1.)
+                    if k == 'COLOR_0': d = d[:, :3]
+                    vi2 = add(np.ascontiguousarray(d).tobytes(), 34962)
+                    accs.append({'bufferView': vi2, 'componentType': 5126, 'count': len(d), 'type': 'VEC2' if d.shape[1] == 2 else 'VEC3'}); keep[k] = len(accs) - 1
+            p['attributes'] = keep
             p.pop('extras', None)
     for m in js.get('materials', []):   # (only the name, colour, roughness and metal are read)
         pb = m.get('pbrMetallicRoughness', {})
