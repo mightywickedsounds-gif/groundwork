@@ -1620,10 +1620,18 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
     dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
   }
-  if (parked.length) {   // in parking lots and on driveways
-    const pm = new THREE.InstancedMesh(carGeos.car, M.car, parked.length); pm.castShadow = Q.shadows > 1; pm.receiveShadow = true;
-    parked.forEach((p, i) => { dummy.position.set(p[0], 0, p[1]); dummy.rotation.set(0, p[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); pm.setColorAt(i, carColor(p[3], col)); });
-    g.add(pm);
+  if (parked.length) {   // in parking lots and on driveways: a mix of sedans, SUVs, pickups, hatchbacks and vans (by where it stands)
+    const looks = Object.keys(carGeos), by = {};
+    for (const p of parked) {
+      const h = ((Math.sin(p[0] * 12.9898 + p[1] * 78.233) * 43758.5453) % 1 + 1) % 1;
+      let lk = 'car'; if (looks.length > 1) lk = h < .38 ? 'car' : h < .6 ? 'suv' : h < .77 ? 'pickup' : h < .92 ? 'hatch' : 'van';
+      if (!carGeos[lk]) lk = 'car'; (by[lk] || (by[lk] = [])).push(p);
+    }
+    for (const [lk, ps] of Object.entries(by)) {
+      const pm = new THREE.InstancedMesh(carGeos[lk], M.car, ps.length); pm.castShadow = Q.shadows > 1; pm.receiveShadow = true; pm.userData.parked = true;
+      ps.forEach((p, i) => { dummy.position.set(p[0], 0, p[1]); dummy.rotation.set(0, p[2], 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); pm.setColorAt(i, carColor(p[3], col)); });
+      g.add(pm);
+    }
   }
   if (mulch.p.length) { const m = new THREE.Mesh(mulch.build(), M.mulch || (M.mulch = patchy(new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 1 }), .5, 1.5))); m.receiveShadow = true; g.add(m); }
   if (lawn.p.length) { const m = new THREE.Mesh(lawn.build(), M.lawn || (M.lawn = patchy(new THREE.MeshStandardMaterial({ map: T.grass, color: 0xb6c88e, vertexColors: true, roughness: 1 }), .22, 7))); m.receiveShadow = true; g.add(m); }
@@ -1660,7 +1668,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   if (opt.treeOK) ownTrees = ownTrees.filter(opt.treeOK);   // (none standing in a road, a turning circle, a driveway or against a wall)
   for (const [Tr, shadow] of [[ownTrees, true], [opt.wild || [], Q.shadows > 1]]) if (Tr.length) {
     // the woods round the town are mostly seen from afar: simpler crowns there
-    const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
+    const own = Tr === ownTrees, kinds = own ? (M.treeGeos || (M.treeGeos = TREES && TREES.oakA && TREES.oakB && TREES.oakC && TREES.cedarA && TREES.cedarB ? [TREES.oakA, TREES.oakB, TREES.oakC, TREES.cedarA, TREES.cedarB] : [oakGeo(11), oakGeo(23), oakGeo(37), cedarGeo(5), cedarGeo(9)])) : (M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]));
     // out in the woods some of the oaks are mesquites (picked by where they stand), and the countryside adds its own mesquites ('m') and scrub ('s')
     const mesq = t => t[4] === 'm' || (!own && !t[4] && t[3] < .7 && ((Math.imul(Math.round(t[0] * 3), 73856093) ^ Math.imul(Math.round(t[1] * 3), 19349663)) >>> 0) % 100 < 28);
     const pick = t => t[4] === 's' ? 7 + (Math.floor(t[3] * 97) % 2) : mesq(t) ? 5 + (Math.floor(t[3] * 97) % 2) : t[3] < .7 ? Math.floor(t[3] * 4.29) % 3 : 3 + (Math.floor(t[3] * 97) % 2);
@@ -1683,7 +1691,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       cm[v].setColorAt(i, col);
     }
     if (own) { const lite = M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]);
-      g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })); }   // (zoomed far out: simpler crowns)
+      g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })).concat(wm.map((m, v) => ({ m, full: kinds[v].wood, lite: lite[v].wood }))); }   // (zoomed far out: simpler crowns and trunks)
     for (let v = 0; v < kinds.length; v++) { if (!cnt[v]) continue; cm[v].count = wm[v].count = cnt[v]; cm[v].castShadow = shadow; cm[v].receiveShadow = true; cm[v].customDepthMaterial = leaf.userData.depth; wm[v].castShadow = shadow && Q.shadows > 1; g.add(cm[v], wm[v]); }
   }
   if (shrubs.length) {
@@ -1734,7 +1742,7 @@ function paint(g, rgb, light = 0) {
   for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
   const n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n);
   for (let i = 0; i < n; i++) { c.set(rgb, i * 3); l[i] = light; }
-  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1));
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aRM', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   g.clearGroups(); return g;
 }
 function part(geos, w, h, d, x, y, z, rgb, light = 0) { geos.push(paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), rgb, light)); }
@@ -1949,17 +1957,145 @@ export function vehicleGeos() {
     }),
   };
 }
+// ---------- vehicles modelled in Blender (tools/blender/vehicles.py -> assets/models/vehicles.glb) ----------
+// The GLB holds objects named "<look>|<part>" (full detail) and "<look>@1|<part>" (fewer triangles, for cars further off).
+// A part's material name says what it is: paint (tinted with the car's colour), L1..L6 lamps (head, tail, left/right blinker,
+// red/blue emergency), rev (reversing lamp), anything else keeps its own colour, roughness and metal (aRM).
+// Wheels are parts named wheelF.. / wheelR..: each keeps its hub centre (aWh) so the shader can spin and steer it.
+const LAMP = { L1: 1, L2: 2, L3: 3, L4: 4, L5: 5, L6: 6, rev: 8 };
+// read a GLB: calls each(look, part, prims) for every node named "<look>|<part>"; prims = [{ nm: material name, pb: its
+// colour/roughness/metal, g: the geometry (position, normal, index) already moved into place }]
+export function readGLB(buf, each) {
+  const dv = new DataView(buf), td = new TextDecoder();
+  if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('not a GLB');
+  let o = 12, json = null, bin = null;
+  while (o < buf.byteLength) {
+    const len = dv.getUint32(o, true), type = dv.getUint32(o + 4, true);
+    if (type === 0x4E4F534A) json = JSON.parse(td.decode(new Uint8Array(buf, o + 8, len))); else if (type === 0x004E4942) bin = o + 8;
+    o += 8 + len;
+  }
+  // an accessor as plain numbers (16/8-bit packed values, KHR_mesh_quantization, are turned back into floats)
+  const acc = i => {
+    const a = json.accessors[i], v = json.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const T = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array, 5121: Uint8Array, 5122: Int16Array, 5120: Int8Array }[a.componentType];
+    const sz = T.BYTES_PER_ELEMENT, stride = v.byteStride || k * sz, o0 = bin + (v.byteOffset || 0) + (a.byteOffset || 0);
+    const out = new (T === Uint16Array || T === Uint32Array || T === Uint8Array ? Uint32Array : Float32Array)(a.count * k);
+    const sc = !a.normalized ? 1 : T === Int16Array ? 1 / 32767 : T === Int8Array ? 1 / 127 : T === Uint16Array ? 1 / 65535 : T === Uint8Array ? 1 / 255 : 1;
+    const get = { 1: (o) => T === Int8Array ? dv.getInt8(o) : dv.getUint8(o), 2: (o) => T === Int16Array ? dv.getInt16(o, true) : dv.getUint16(o, true), 4: (o) => T === Float32Array ? dv.getFloat32(o, true) : dv.getUint32(o, true) }[sz];
+    for (let e = 0; e < a.count; e++) for (let c = 0; c < k; c++) { const x = get(o0 + e * stride + c * sz) * sc; out[e * k + c] = a.normalized ? Math.max(-1, x) : x; }
+    return out;
+  };
+  const visit = (ni, parent) => {
+    const nd = json.nodes[ni], m = new THREE.Matrix4();
+    if (nd.matrix) m.fromArray(nd.matrix); else m.compose(new THREE.Vector3(...(nd.translation || [0, 0, 0])), new THREE.Quaternion(...(nd.rotation || [0, 0, 0, 1])), new THREE.Vector3(...(nd.scale || [1, 1, 1])));
+    if (parent) m.premultiply(parent);
+    if (nd.mesh !== undefined && nd.name && nd.name.includes('|')) {
+      const [look, part] = nd.name.split('|'), prims = [];
+      for (const pr of json.meshes[nd.mesh].primitives) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(acc(pr.attributes.POSITION), 3)); g.setAttribute('normal', new THREE.BufferAttribute(acc(pr.attributes.NORMAL), 3));
+        if (pr.indices !== undefined) g.setIndex(new THREE.BufferAttribute(acc(pr.indices), 1));
+        if (pr.attributes.TEXCOORD_0 !== undefined) g.setAttribute('uv', new THREE.BufferAttribute(acc(pr.attributes.TEXCOORD_0), 2));
+        if (pr.attributes.COLOR_0 !== undefined) { const a = acc(pr.attributes.COLOR_0), k = json.accessors[pr.attributes.COLOR_0].type === 'VEC4' ? 4 : 3, n = a.length / k, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set([a[i * k], a[i * k + 1], a[i * k + 2]], i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); }
+        g.applyMatrix4(m);   // (normals too, by the inverse transpose, normalised)
+        const mt = (json.materials || [])[pr.material] || {};
+        prims.push({ nm: (mt.name || '').replace(/\.\d+$/, ''), pb: mt.pbrMetallicRoughness || {}, g });
+      }
+      each(look, part, prims);
+    }
+    for (const c of nd.children || []) visit(c, m);
+  };
+  for (const ni of json.scenes[json.scene || 0].nodes) visit(ni, null);
+}
+const joinParts = parts => { const out = {}; for (const [look, gs] of Object.entries(parts)) { const g = mergeGeometries(gs); g.computeBoundingSphere(); out[look] = g; } return out; };
+export function glbVehicles(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => {
+    // wheels (parts named wheelF.. / wheelR..) carry their hub centre so the shader can spin them; F = steers
+    let hub = null;
+    if (/^wheel[FR]/.test(part)) { const b = new THREE.Box3(); for (const { g } of prims) { g.computeBoundingBox(); b.union(g.boundingBox); } hub = b.getCenter(new THREE.Vector3()); }
+    for (const { nm, pb, g } of prims) {
+      const bc = pb.baseColorFactor || [1, 1, 1, 1], n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n), rm = new Float32Array(n * 2), wa = new Float32Array(n * 4);
+      const paintIt = nm === 'paint', lk = paintIt ? 0 : LAMP[nm] || 7, rough = paintIt ? 0 : Math.max(.02, pb.roughnessFactor ?? 1), metal = pb.metallicFactor ?? 1;
+      for (let i = 0; i < n; i++) {
+        if (paintIt) c.set([1, 1, 1], i * 3); else c.set([bc[0], bc[1], bc[2]], i * 3); l[i] = lk; rm[i * 2] = rough; rm[i * 2 + 1] = metal;
+        if (hub) wa.set([hub.x, hub.y, hub.z, part[5] === 'F' ? 2 : 1], i * 4);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2)); g.setAttribute('aWh', new THREE.BufferAttribute(wa, 4));
+      (parts[look] || (parts[look] = [])).push(g);
+    }
+  });
+  return joinParts(parts);
+}
+// people modelled in Blender (tools/blender/people.py -> assets/models/people.glb): "walker" and "seated"; parts legL/legR/armL/armR
+// swing (aPart 1-4, as in personGeo), materials are the colour slots (aKind: shirt 0, skin 1, pants 2, hair 3, shoes 4)
+const KIND = { shirt: 0, skin: 1, pants: 2, hair: 3, shoes: 4 }, SWING = { legL: 1, legR: 2, armL: 3, armR: 4 };
+let PEOPLE = null;
+export function glbPeople(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => {
+    const sw = look === 'walker' ? SWING[part.slice(0, 4)] || 0 : 0;
+    for (const { nm, g } of prims) {
+      const n = g.attributes.position.count;
+      g.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(n).fill(sw), 1)); g.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(n).fill(KIND[nm] ?? 0), 1));
+      (parts[look] || (parts[look] = [])).push(g);
+    }
+  });
+  return PEOPLE = joinParts(parts);
+}
+// street furniture modelled in Blender (tools/blender/props.py -> assets/models/props.glb): one model per prop, coloured
+// per vertex from its parts' materials
+export function glbProps(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => {
+    for (const { pb, g } of prims) {
+      const bc = pb.baseColorFactor || [1, 1, 1, 1], n = g.attributes.position.count, c = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) c.set([bc[0], bc[1], bc[2]], i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); (parts[look] || (parts[look] = [])).push(g);
+    }
+  });
+  return joinParts(parts);
+}
+// trees grown in Blender (tools/blender/trees.py -> assets/models/trees.glb): live oaks oakA-C, Ashe junipers cedarA-B, each a
+// crown (leaf cards: uv into the leaf texture, shade in the vertex colour) and the wood (trunk and limbs)
+let TREES = null;
+export function glbTrees(buf) {
+  const parts = {};
+  readGLB(buf, (look, part, prims) => { for (const { g } of prims) (parts[look] || (parts[look] = {}))[part] = g; });
+  const out = {};
+  for (const [k, p] of Object.entries(parts)) if (p.crown && p.wood && p.crown.attributes.uv && p.crown.attributes.color) {
+    for (const g of [p.crown, p.wood]) g.computeBoundingSphere();
+    const uv = p.crown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));   // (glTF counts v from the top; the leaf texture from the bottom)
+    out[k] = { crown: p.crown, wood: p.wood };
+  }
+  return TREES = out;
+}
+// swap an instanced mesh's model, keeping its per-instance attributes
+export function swapGeo(m, g) {
+  const ng = g.clone(), old = m.geometry;
+  for (const [k, a] of Object.entries(old.attributes)) if (a.isInstancedBufferAttribute) ng.setAttribute(k, a);
+  m.geometry = ng; old.dispose();
+}
+// swap a fleet's models for the Blender ones (keeping the per-car attributes)
+export function refit(fleet, geos) {
+  for (const [k, m] of Object.entries(fleet)) {
+    const g = geos[k]; if (!g) continue;
+    const ng = g.clone(), old = m.geometry;
+    for (const a of ['aBrake', 'aWheel']) if (old.attributes[a]) ng.setAttribute(a, old.attributes[a]);
+    m.geometry = ng; old.dispose();
+  }
+}
 export function vehicleMaterial(U, fine = true) {
   const m = fine ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .32, metalness: .35, clearcoat: .9, clearcoatRoughness: .12 }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .3, metalness: .4 });
   m.onBeforeCompile = sh => {
     sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; varying float vLight; varying float vBrake; varying vec3 vOp;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; attribute vec2 aRM; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
       .replace('#include <color_vertex>', `#include <color_vertex>
         #if defined(USE_INSTANCING_COLOR) && defined(USE_COLOR)
-        if (aLight > 6.5) vColor.xyz = color.xyz;
+        if (aLight > .5) vColor.xyz = color.xyz;
         #endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vLight = aLight; vBrake = aBrake; vOp = position;
+        vLight = aLight; vBrake = aBrake; vOp = position; vRM = aRM;
         #ifdef WHEELS
         if (aWh.w > .5) {   // a wheel: spin it about its axle as the car rolls; the front ones also turn with the steering
           vec3 p = transformed - aWh.xyz; float a = -aWheel.x, cs = cos(a), sn = sin(a);
@@ -1968,7 +2104,11 @@ export function vehicleMaterial(U, fine = true) {
           transformed = aWh.xyz + p;
         }
         #endif`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake; varying vec3 vOp;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;')
+      // (models from Blender carry their own roughness and metal per part; the paint keeps the material's, with the clear coat)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (vRM.x > 0.) roughnessFactor = vRM.x;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (vRM.x > 0.) metalnessFactor = vRM.y;')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nif (vRM.x > 0.) material.clearcoat = 0.;\n#endif')
       // the paint: road dirt and dust splashed up the lower body and sills, a little more on the lighter colours to the eye
       .replace('#include <color_fragment>', `#include <color_fragment>
         { float body = step(vLight, .5) * step(.2, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
@@ -1976,7 +2116,7 @@ export function vehicleMaterial(U, fine = true) {
           float low = smoothstep(.75, .38, vOp.y) * body;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.42, .36, .29), low * (.32 + .18 * n)); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float lk = floor(vLight + .5), fl = floor(vBrake + .5);
+        float lk = floor(vLight + .5), fl = floor(vBrake + .5), aRMon = step(.001, vRM.x);
         float hl = step(63.5, fl); fl -= 64. * hl; float rv = step(31.5, fl); fl -= 32. * rv;   // headlights on; reversing
         float lt = step(7.5, fl); fl -= 8. * lt;
         float bk = mod(fl, 2.), sg = floor(fl / 2. + .01);
@@ -1984,8 +2124,8 @@ export function vehicleMaterial(U, fine = true) {
         float haz = 1. - step(.5, abs(sg - 3.));
         float bl = (1. - step(.5, abs(lk - 3.))) * max(1. - step(.5, abs(sg - 1.)), haz) + (1. - step(.5, abs(lk - 4.))) * max(1. - step(.5, abs(sg - 2.)), haz);
         float on = step(.5, fract(uTime * 1.4)), fa = step(.5, fract(uTime * 2.7 + floor(uTime * 1.35) * .5));
-        float b5 = 1. - step(.5, abs(lk - 5.)), b6 = 1. - step(.5, abs(lk - 6.));
-        totalEmissiveRadiance += vec3(1., .93, .78) * hd * (hl * 3. + .12) + vec3(1., .04, .02) * tl * (hl * 1.2 + bk * 2.5 + .05) + vec3(1., .95, .9) * tl * rv * 2.2 + vec3(1., .5, .05) * bl * on * 3.
+        float b5 = 1. - step(.5, abs(lk - 5.)), b6 = 1. - step(.5, abs(lk - 6.)), rl = 1. - step(.5, abs(lk - 8.));
+        totalEmissiveRadiance += vec3(1., .93, .78) * hd * (hl * 3. + .12) + vec3(1., .04, .02) * tl * (hl * 1.2 + bk * 2.5 + .05) + vec3(1., .95, .9) * (tl * (1. - aRMon) + rl) * rv * 2.2 + vec3(1., .5, .05) * bl * on * 3.
           + (vec3(1., .06, .03) * b5 * fa + vec3(.12, .3, 1.) * b6 * (1. - fa)) * lt * 9. + (b5 + b6) * .08;`);
   };
   return m;
@@ -1998,7 +2138,7 @@ export function farVehicleGeos(geos) {
     const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); g.deleteAttribute('uv');
     const n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n).fill(light);
     for (let i = 0; i < n; i++) c.set(rgb, i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aWh', new THREE.BufferAttribute(new Float32Array(n * 4), 4)); g.setAttribute('aRM', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
     return g;
   };
   for (const [k, geo] of Object.entries(geos)) {
@@ -2041,7 +2181,8 @@ export function staticCarGeo() {
 
 // people: torso, head and hair, legs and arms that swing as they walk (in the shader).
 // aPart: 0 still, 1/2 left/right leg, 3/4 left/right arm. aKind: 0 shirt (per-person colour), 1 skin, 2 trousers, 3 hair, 4 shoes
-export function personGeo() {
+export function personGeo(boxes = false) {
+  if (PEOPLE && PEOPLE.walker && !boxes) return PEOPLE.walker.clone();
   const geos = [];
   const add = (g, part, kind) => {
     g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
@@ -2067,6 +2208,7 @@ export function personGeo() {
 // someone sitting down (on a bench or at a bus stop): the same parts and colours as a walker, legs bent, arms resting;
 // the origin is the seat under them
 export function seatedGeo() {
+  if (PEOPLE && PEOPLE.seated) return PEOPLE.seated.clone();
   const geos = [];
   const add = (g, part, kind) => {
     g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
