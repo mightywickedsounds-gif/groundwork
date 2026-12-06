@@ -12,6 +12,10 @@ const LIMIT = 13.9;                 // 50 km/h
 const ACC = 1.6, DEC = 2.6, S0 = 2.2, HEAD = 1.15;  // IDM car following
 const GIVE_UP = 120;                // seconds stuck before a driver gives up
 const STOP_V = 3;                   // speed at a stop sign's line (a careful rolling stop)
+const CREEP = 2;                    // metres a driver edges forward from a give-way line to see past something in the way
+// how long a driver takes to notice the car in front (or the light) moving off: a queue pulls away in a ripple.
+// A driver who has waited a long time (car.imp, 0-1) is quicker off the mark
+const reactT = car => (.35 + ((car.id * .7548) % 1) * .4) * (1 - .6 * (car.imp || 0)) * (car.reckless ? .6 : 1);
 export const MAX_LANES = 3;         // lanes each way
 export const PED_WALK = 7, PED_CLEAR = 10;   // seconds of WALK, then of flashing DON'T WALK (counting down) at a signal
 export const MAP_EDGE = 1600;       // no roads further out (the hills round the town)
@@ -714,7 +718,7 @@ export class Net {
         const a = cs[i], b = cs[j]; if (a.in === b.in) continue;
         let hit = a.out === b.out;
         if (!hit) outer: for (let p = 1; p < a.pts.length; p++) for (let q = 1; q < b.pts.length; q++) if (segX(a.pts[p - 1], a.pts[p], b.pts[q - 1], b.pts[q])) { hit = true; break outer; }
-        if (hit) { a.conflicts.push(b); b.conflicts.push(a); }
+        if (hit) { a.conflicts.push(b); b.conflicts.push(a); if (a.out === b.out && a.in.edge === b.in.edge && a.in.dir === b.in.dir) a.zip = b.zip = true; }
       }
       // signal groups: approaches split by axis
       if (n.sig) {
@@ -907,8 +911,22 @@ export class Net {
     if (s.st === 'l') return isLeftLane(L) ? 'g' : 'r';   // the protected left arrow: only the left-turn lanes go
     return s.st === 'g' ? 'g' : s.st === 'y' ? 'y' : 'r';
   }
+  // can't see the road you're pulling out on to? Only where crossing traffic doesn't stop for you (a roundabout, or the
+  // main road past your stop sign): a vehicle waiting at the line in the lane beside you, a car stopped at the side of
+  // the crossing road by the corner, or a sharp corner where that traffic comes up from over your shoulder
+  blindAt(car, conn) {
+    const n = conn.node, L = conn.in;
+    if (n.sig || L.prio || car.cyclist || car.siren || car.flee || !conn.conflicts.length) return false;
+    const cross = conn.cross || (conn.cross = conn.conflicts.filter(c => c.in.edge !== L.edge && (c.in.prio || !this.stopAt(n, c.in.edge))));
+    if (!cross.length) return false;
+    if (conn.sharp === undefined) { const a = along(L.pts, L.cum, L.len); conn.sharp = cross.some(c => { const b = along(c.in.pts, c.in.cum, c.in.len); return a[2] * b[2] + a[3] * b[3] > .5; }); }
+    if (conn.sharp) return true;
+    for (const o of n.ins) if (o !== L && o.edge === L.edge && o.dir === L.dir) for (const c of o.cars) if (o.len - c.s < 4 && c.v < 1 && !c.cyclist && !c.blk) return true;
+    for (const c of cross) for (const x of c.in.cars) if ((x.aside || x.hold) && !x.cyclist && c.in.len - x.s < 25) return true;
+    return false;
+  }
   canEnter(car, conn, distLeft) {
-    const n = conn.node;
+    const n = conn.node, imp = car.imp || 0;
     if (!this.room(car, conn)) { car.why = 'room'; return false; }
     if (car.siren || car.flee) {   // lights and sirens (or running from them): through, but an ambulance or fire truck slows right down crossing against a red
       if (car.siren && n.sig && this.sigState(n, conn.in) !== 'g' && car.v > 6 && distLeft < 25) { car.slowFor = this.time; }
@@ -916,12 +934,21 @@ export class Net {
     }
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll === undefined) car.runRoll = Math.random();
     if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll < .35) { car.ranRed = this.time; return true; }
+    // the view is blocked: pull up a little short of the line (car.hb = how far short), then edge forward to see before going
+    const blind = this.blindAt(car, conn);
+    if (!blind) car.hb = 0; else if (car.creepOn !== conn) car.hb = CREEP;
     // a stop sign means stop: everyone (bar the odd hurried driver, who rolls it) comes to a halt at the line for a moment first
     if (!conn.in.prio && !car.cyclist && this.stopAt(n, conn.in.edge) && car.stopDone !== conn) {
       const rolls = car.reckless || ((car.id * 2654435761) >>> 0) % 100 < 12;
-      if (distLeft < 2.6 && car.v < (rolls ? 1.8 : .3)) { if (car.stopAt0 == null) car.stopAt0 = this.time; if (this.time - car.stopAt0 >= (rolls ? 0 : .9)) { car.stopDone = conn; car.stopAt0 = null; } }
+      if (distLeft < 2.6 + (car.hb || 0) && car.v < (rolls ? 1.8 : .3)) { if (car.stopAt0 == null) car.stopAt0 = this.time; if (this.time - car.stopAt0 >= (rolls ? 0 : .9 * (1 - .5 * imp))) { car.stopDone = conn; car.stopAt0 = null; } }
       else car.stopAt0 = null;
       if (car.stopDone !== conn) { car.why = 'stopsign'; return false; }
+    }
+    if (blind) {   // (stopped: edge forward from wherever it pulled up)
+      if (car.creepOn !== conn && distLeft < 2.6 + CREEP && car.v < .3) { car.creepOn = conn; car.creep = Math.max(0, CREEP - Math.max(0, distLeft - 2.5)); }
+      if (car.creepOn === conn) car.creep = Math.min(CREEP, car.creep + (this.dt || .1) * (.8 + .6 * imp));
+      car.hb = CREEP - (car.creepOn === conn ? car.creep : 0);
+      if (car.hb > .05) { car.why = 'creep'; return false; }
     }
     if (n.deg <= 2 && !n.ring && !conn.conflicts.length) return true;   // (two lanes merging into one still take turns)
     if (conn.out.prio && !conn.in.prio) {    // entering a roundabout: never fill the ring
@@ -932,13 +959,20 @@ export class Net {
       const st = this.sigState(n, conn.in);
       if (st === 'r') { car.why = 'red'; return false; }
       // the first car at the line takes a moment to notice the green and get going
-      if (car.v < .5 && distLeft < 6 && this.time - (n.sig.gStart ?? -99) < .6 + ((car.id * .618) % 1) * .9) { car.why = 'react'; return false; }
-      if (st === 'y' && distLeft > car.v * car.v / (2 * 3.5) + 1) { car.why = 'red'; return false; }
+      if (car.v < .5 && distLeft < 6 && this.time - (n.sig.gStart ?? -99) < (.6 + ((car.id * .618) % 1) * .9) * (1 - .6 * imp)) { car.why = 'react'; return false; }
+      if (st === 'y' && distLeft > car.v * car.v / (2 * (3.5 + imp)) + 1) { car.why = 'red'; return false; }
     }
     for (const c of conn.conflicts) if (c.busy > 0) { car.why = 'busy'; return false; }
     // yield to approaching traffic that has priority
     for (const c of conn.conflicts) {
       const L = c.in; if (L === conn.in) continue;
+      // lanes of one road merging into one (the road narrows): a zipper, one car from each lane in turn
+      if (conn.zip && c.out === conn.out && L.edge === conn.in.edge && L.dir === conn.in.dir) {
+        const f = L.cars.length ? L.cars.reduce((m, o) => o.s > m.s ? o : m) : null;
+        if (!f || f.granted || f.blk || (f.route && f.route[f.ri + 1]) !== c) continue;
+        if (conn.out.zipFrom === conn.in && L.len - f.s < 12 + f.v * 2 && this.room(f, c)) { car.why = 'zip'; return false; }
+        continue;
+      }
       let theyFirst;
       if (n.sig) theyFirst = this.sigState(n, L) !== 'r' && c.turn < conn.turn;
       else if (L.prio !== conn.in.prio) theyFirst = L.prio;
@@ -947,7 +981,7 @@ export class Net {
       if (!f || f.granted) continue;
       const nxt = f.route && f.route[f.ri + 1]; if (nxt !== c) continue;
       const d = L.len - f.s;
-      if (theyFirst === true) { if (d < 6 + f.v * 3.2) { car.why = 'yieldprio'; return false; } }
+      if (theyFirst === true) { if (d < (6 + f.v * 3.2) * (1 - .3 * imp)) { car.why = 'yieldprio'; return false; } }   // (a driver who has waited a long time takes a smaller gap)
       else if (theyFirst === null) { if (f.arrT && (!car.arrT || f.arrT < car.arrT - .01 || (Math.abs(f.arrT - car.arrT) < .01 && f.id < car.id)) && (this.room(f, c) || (L.pk && this.time - f.arrT > 12))) { car.why = 'fcfs'; return false; } }   // a long wait in a turn lane gets let through
     }
     return true;
@@ -956,7 +990,7 @@ export class Net {
   // ---------------- simulation step ----------------
   step(dt) {
     if (this.built !== this.ver) this.rebuild();
-    this.time += dt;
+    this.time += dt; this.dt = dt;
     // signals (actuated: a green with nobody waiting ends early)
     for (const n of this.nodes.values()) {
       const s = n.sig; if (!s || !s.groups) continue;
@@ -1010,9 +1044,10 @@ export class Net {
       if (B !== car.sigFor) { car.sigFor = B; car.sigT = 0; } else if (B) car.sigT += dt;   // (the blinker goes on first, then it moves over)
       if (B) {   // moving over to the lane beside: when there's a gap, else slow down and wait near the end
         const sb = this.mapS(lane, car.s, B);
-        if ((car.sigT > .9 || car.v < 1.5 || B.len - sb < 25) && sb >= (B.pk ? .5 : car.len + 1) && sb < B.len - 1 && this.gapOK(car, B, sb)) {
+        if ((car.sigT > .9 * (1 - .5 * (car.imp || 0)) || car.v < 1.5 || B.len - sb < 25) && sb >= (B.pk ? .5 : car.len + 1) && sb < B.len - 1 && this.gapOK(car, B, sb)) {
           lane.cars.splice(lane.cars.indexOf(car), 1);
           let j = 0; while (j < B.cars.length && B.cars[j].s > sb) j++; B.cars.splice(j, 0, car);
+          const beh = B.cars[j + 1]; if (beh && !beh.blk && sb - beh.s < 30 && car.chgWait > 1.2) beh.zipT = this.time;   // (it let us in: it lets nobody else in for a moment)
           car.lat = (car.lat || 0) + lane.off - B.off; car.side = lane; car.prev = null; car.lane = lane = B; car.s = sb; car.ri++; car.chgTo = null; car.chgWait = 0;
         } else {
           mustBy = Math.min(lane.len, this.mapS(B, B.len, lane)) - 1.5;
@@ -1027,12 +1062,13 @@ export class Net {
       if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
       let li = idx - 1; while (li >= 0 && lane.cars[li].aside && !car.aside && !(lane.cars[li].cyclist && (lane.conn || kerbLat(lane, car.w) < 1.4))) li--;   // a car pulled over to the side: drive on past it (a cyclist on a narrow street: wait behind)
-      if (li >= 0) { const L = lane.cars[li]; gap = L.s - L.len - car.s; lv = L.v; car.gw = 'leader'; car.ldr = L; } else { car.gw = 'free'; car.ldr = null; }
+      let lo = null;   // the vehicle we're following, if any
+      if (li >= 0) { const L = lane.cars[li]; gap = L.s - L.len - car.s; lv = L.v; car.gw = 'leader'; car.ldr = lo = L; } else { car.gw = 'free'; car.ldr = null; }
       if (lane.vis && !car.aside) for (const o of lane.vis) {
         if (o === car) continue;
-        const g = this.mapS(o.lane, o.s, lane) - o.len - car.s; if (g > -1 && g < gap) { gap = Math.max(0, g); lv = o.v; car.gw = 'vis'; }
+        const g = this.mapS(o.lane, o.s, lane) - o.len - car.s; if (g > -1 && g < gap) { gap = Math.max(0, g); lv = o.v; car.gw = 'vis'; lo = o; }
       }
-      if (lane.mq) for (const q of lane.mq) {   // let a waiting driver in from the next lane
+      if (lane.mq && !(car.zipT && this.time - car.zipT < 10)) for (const q of lane.mq) {   // let a waiting driver in from the next lane (one, like a zipper: after that the car behind lets the next one in)
         if (q.id === car.id) continue;
         const g = q.s - q.len - car.s; if (g > .5 && g < 30 && g < gap) { gap = g; lv = 0; car.gw = 'let'; }
       }
@@ -1074,9 +1110,9 @@ export class Net {
             if (car.granted !== nx) {
               if (lead) {
                 if (d < 8 && !car.arrT) car.arrT = this.time;
-                if (d < car.v * car.v / (2 * DEC) + 18 && this.canEnter(car, nx, d)) { car.granted = nx; nx.busy++; car.arrT = 0; }
+                if (d < car.v * car.v / (2 * DEC) + 18 && this.canEnter(car, nx, d)) { car.granted = nx; nx.busy++; car.arrT = 0; car.creepOn = null; car.hb = 0; if (nx.zip) nx.out.zipFrom = nx.in; }
               }
-              if (car.granted !== nx) { if (d - .3 < gap) { gap = d - .3; lv = 0; car.gw = 'line'; } prevConnOk = false; break; }
+              if (car.granted !== nx) { const hb = car.hb || 0; if (d - .3 - hb < gap) { gap = d - .3 - hb; lv = 0; car.gw = 'line'; } prevConnOk = false; break; }
             }
           } else if (nx.conn && k > car.ri + 1) {  // a later junction: don't plan through it, just slow for it
             if (d < gap) { gap = d + 4; lv = Math.min(lv, nx.vmax); car.gw = 'later'; }
@@ -1088,7 +1124,7 @@ export class Net {
           v0 = Math.min(v0, Math.sqrt(vIn * vIn + 2 * 1.8 * Math.max(0, d - 2)));
           if (idx === 0 || k > car.ri + 1) {
             let tail = null; for (const o of nx.cars) if (!o.aside && (!tail || o.s < tail.s)) tail = o;
-            if (tail) { const g = d + tail.s - tail.len; if (g < gap) { gap = g; lv = tail.v; car.gw = 'tail'; car.gwId = tail.id; } break; }
+            if (tail) { const g = d + tail.s - tail.len; if (g < gap) { gap = g; lv = tail.v; car.gw = 'tail'; car.gwId = tail.id; lo = tail; } break; }
           }
           if (nx === car.dest) { const g = d + car.destS; if (g < gap) { gap = g + 3; lv = 0; car.gw = 'dest2'; } break; }
           d += nx.len; k++;
@@ -1102,12 +1138,17 @@ export class Net {
       } else car.holdT = 0;
       // IDM
       if (this.wet > .3) v0 *= 1 - .15 * this.wet;   // a wet road: a little slower, and a longer gap to the car ahead
-      const v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1) * (1 + .35 * (this.wet || 0)) + v * dv / (2 * Math.sqrt(ACC * DEC)));
-      const A = ACC * (car.acc || 1);   // trucks and buses pull away more slowly
+      // (a driver held up a long time follows a little closer and pulls away a little harder)
+      const imp = car.imp || 0, v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0 * (1 - .2 * imp)) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1 - .15 * imp) * (1 + .35 * (this.wet || 0)) + v * dv / (2 * Math.sqrt(ACC * DEC)));
+      const A = ACC * (car.acc || 1) * (1 + .25 * imp);   // trucks and buses pull away more slowly
       let a = A * (1 - Math.pow(v / Math.max(.5, v0), 4)) - A * (ss / Math.max(.1, gap)) ** 2;
       // up a ramp: gravity holds the car back (a heavy truck or bus more: it has less power for its weight); down one it runs on a little
       if (lane.edge && lane.edge.lv && !lane.conn) { const gr = (this.laneH(lane, car.s + 2) - this.laneH(lane, car.s - 2)) / 4; a -= gr * 9.8 * (gr > 0 ? (car.acc ? .55 / car.acc : .4) : .25); }
       a = Math.max(-9, Math.min(A, a));
+      // standing in a queue: move off a moment after the car in front does, so the queue pulls away in a ripple
+      if (car.v < .2) car.still = (car.still || 0) + dt; else if (car.v > 2) { car.still = 0; car.goAt = null; }
+      if (lo && car.still > 1) { if (lo.v > .6) { if (car.goAt == null) car.goAt = this.time + reactT(car); } else if (lo.v < .1 && car.goAt != null && this.time >= car.goAt) car.goAt = null; }
+      if (car.goAt != null && this.time < car.goAt && !car.siren && !car.flee) a = Math.min(a, 0);
       car.brake = a < -1 || (car.v < .3 && a < .2) ? 1 : 0;
       car.v = Math.max(0, v + a * dt);
       let mv = car.v * dt;
@@ -1123,13 +1164,16 @@ export class Net {
         car.s -= was.len; was.cars.splice(was.cars.indexOf(car), 1);
         if (was.conn) was.busy = Math.max(0, was.busy - 1);
         car.ri++; car.lane = nx; nx.cars.push(car); car.prev = was; car.side = null;
-        if (!nx.conn) car.granted = null;
+        if (!nx.conn) { car.granted = null; car.hb = 0; car.creepOn = null; }
       }
       if (car.lotIn && car.kerbAt && car.lane === car.dest && car.destS - car.s < 70 && !car.lotChk && this.lotFull) { car.lotChk = true; if (this.lotFull(car)) this.retarget(car, car.kerbAt); }   // the lot filled up: the kerb out front instead
       if (car.lane === car.dest && car.s >= car.destS - .5 && (car.lotIn || car.keep || car.v < 1.2 || car.s >= car.destS + 2.5)) { if (car.keep) { car.v = 0; car.there = true; } else done.push(car); } else car.there = false;   // (pulls up and stops first: a lot's driveway takes over on the move)
       // waiting
       if (car.v < .6) { car.stuck += dt; } else if (car.v > 2.5) car.stuck = 0;
       if (car.v < 3) car.wait += dt;
+      // a driver held up a long time gets a little pushier: smaller gaps, quicker starts (eases off again on the open road)
+      if (car.v < .6 && car.stuck > 6) car.imp = Math.min(1, (car.imp || 0) + dt / 90);
+      else if (car.v > 6 && car.imp) car.imp = Math.max(0, car.imp - dt / 120);
       // a car stuck at a junction tries another way now and then
       car.rerouteT += dt;
       if (car.stuck > 12 && car.rerouteT > 10 && !car.lane.conn && !car.granted) { car.rerouteT = 0; this.reroute(car, car.chgWait > 6); car.chgWait = 0; }
@@ -1209,10 +1253,11 @@ export class Net {
   // is there room to move into lane B at sb (cars ahead and behind far enough)?
   gapOK(car, B, sb) {
     if (!B.pk && sb - car.len < B.inc + 2) return false;   // keep the start clear for cars coming out of the junction
+    const k = 1 - .35 * (car.imp || 0);   // (a driver who has waited a long time takes a smaller gap)
     for (const o of B.cars) {
       if (o === car) continue;
-      if (o.s >= sb) { if (o.s - o.len - sb < 1.5 + car.v * .5) return false; }
-      else if (sb - car.len - o.s < 1.5 + o.v * .9 + Math.max(0, o.v - car.v) * 1.2) return false;
+      if (o.s >= sb) { if (o.s - o.len - sb < 1.2 + (.3 + car.v * .5) * k) return false; }
+      else if (sb - car.len - o.s < 1.2 + (.3 + o.v * .9 + Math.max(0, o.v - car.v) * 1.2) * k) return false;
     }
     return true;
   }
