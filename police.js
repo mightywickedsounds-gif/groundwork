@@ -25,6 +25,7 @@ export function createLaw(net, city, life) {
     return names.slice(0, 2).join(' and ');
   };
   W.corner = corner;
+  W.speedTxt = v => Math.round(v * 2.237) + ' mph';   // (the game swaps in km/h when the player picks it in Settings)
   const alive = c => c && net.cars.includes(c);
 
   // ---------- the units: from the police station, the fire station and the hospital ----------
@@ -291,7 +292,7 @@ export function createLaw(net, city, life) {
         else if (c.ranRed && now() - c.ranRed < 8) why = 'redlight';
         else if (p && !p.reg && !c.read && (c.read = true) && R() < .55) why = 'expired';
         if (!why) continue;
-        if (pursue(c, u)) { u.task.why2 = why; feed('STOP', `Traffic stop: ${who(c)}, ${why === 'speeding' ? 'speeding on ' + life.streetName(s.e) : why === 'redlight' ? 'ran a red light' : 'expired tags'}`, c.x, c.z, { pid: c.pid }); }
+        if (pursue(c, u)) { u.task.why2 = why; feed('STOP', `Traffic stop: ${who(c)}, ${why === 'speeding' ? 'speeding on ' + life.streetName(s.e) + ' (' + W.speedTxt(c.v) + ')' : why === 'redlight' ? 'ran a red light' : 'expired tags'}`, c.x, c.z, { pid: c.pid }); }
         break;
       }
     }
