@@ -813,3 +813,5 @@ The Settings screen (from the title or the pause menu) is now one road-sign pane
 - On a computer the panel is two columns and fits without scrolling; on a phone it's one column that scrolls inside the panel.
 
 New test: `node tests/settings.cjs` presses every choice, checks it's saved and survives a reload, and checks each one does its job (24 hour and 12 hour clock, km/h and mph on a driver card, no green in the colour-blind traffic view, traffic view on at the start, edge scroll moves the camera and stops when switched off, inverted and normal tilt, the panel fits on desktop and phone with no label cut off).
+
+Tests after round 34: the new settings test passed all 22 checks; the browser play test passed all its checks; the offline test passed all 20; the soak test passed (200 random actions at desktop and phone size, no errors, GPU memory steady); `sim`, `life` and `law` passed. The traffic code wasn't touched.
