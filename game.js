@@ -21,6 +21,10 @@ import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCo
 const $ = id => document.getElementById(id);
 let titleUp = true;   // the title screen is up (the camera circles the town)
 const SAVE = 'flowtown.save.v2', QKEY = 'flowtown.quality';
+// three save slots: slot 1 keeps the old key (a town saved before slots is in it); each slot has a small card (name, people, day, picture) under its own key
+const SLOTS = 3, SLOT_KEY = 'flowtown.slot';
+const saveKey = n => n === 1 ? SAVE : SAVE + '.' + n, metaKey = n => 'flowtown.meta.' + n;
+let slot = Math.min(SLOTS, Math.max(1, +localStorage.getItem(SLOT_KEY) || 1)), thumb = null;
 const touch = matchMedia('(pointer: coarse)').matches; if (touch) document.body.classList.add('touch');
 const QS = {
   high: { pr: 2, shadow: 4096, shadows: 2, treeDetail: 2, peds: 1400, maxCars: 1600, post: 1, csm: 1 },
@@ -242,28 +246,59 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   firstCity = true; schoolKey = '';
   net = new Net(); city = createCity(net, seed); city.coreR = 0;
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
-  S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false };
+  S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false, name: '' };   // (no name yet: the player names it before it's played)
   law = createLaw(net, city, life); life.onCarOut = c => law.carOut(c);
   life.T = S.time; net.day = S.time / DAY; life.startTown(); for (const e of net.edges.values()) e.born = -40;   // (the town's own roads are old)
   city.sync(); life.sync(); lifeVer = city.ver;
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
 }
-function load() {
-  firstCity = true; schoolKey = '';
+function readSave(n) { try { const d = JSON.parse(localStorage.getItem(saveKey(n))); return d && d.v === 2 ? d : null; } catch (e) { return null; } }
+function readMeta(n) { try { return JSON.parse(localStorage.getItem(metaKey(n))) || null; } catch (e) { return null; } }
+// loads a saved town (a slot's, or one read from a file); all or nothing: if it can't be read, the town on screen stays as it was
+function load(d = readSave(slot)) {
   try {
-    const d = JSON.parse(localStorage.getItem(SAVE)); if (!d || d.v !== 2) return false;
-    net = new Net(); net.load(d.net); city = createCity(net, d.city.seed); city.load(d.city); city.sync();
-    S = Object.assign({ speed: 1, over: false, flow: 1 }, d.s); S.over = false; net.day = S.time / DAY;
-    if (city.ensureLots()) city.sync();   // towns from before parking lots get them now
-    life = createLife(net, city, d.city.seed); net.onDone = c => life.carDone(c); life.T = S.time; life.load(d.life); lifeVer = city.ver;
-    law = createLaw(net, city, life); life.onCarOut = c => law.carOut(c);
+    if (!d || d.v !== 2) return false;
+    const n = new Net(); n.load(d.net); const c = createCity(n, d.city.seed); c.load(d.city); c.sync();
+    const s = Object.assign({ speed: 1, over: false, flow: 1 }, d.s); s.over = false; n.day = s.time / DAY;
+    if (c.ensureLots()) c.sync();   // towns from before parking lots get them now
+    const l = createLife(n, c, d.city.seed); l.T = s.time; l.load(d.life);
+    const w = createLaw(n, c, l);
+    firstCity = true; schoolKey = '';
+    net = n; city = c; S = s; life = l; law = w; lifeVer = city.ver;
+    net.onDone = car => life.carDone(car); life.onCarOut = car => law.carOut(car);
+    if (!S.name) S.name = (readMeta(slot) || {}).name || townName(S.seed);   // (towns from before names get one)
     coreGrow(); return true;
   } catch (e) { console.warn('save unreadable', e); return false; }
 }
+function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name } }; }
+let fullT = 0;
 function save() {
-  if (!net || S.over) return; if (!titleUp) S.cam = [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch];
-  try { localStorage.setItem(SAVE, JSON.stringify({ v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam } })); } catch (e) { /* storage full: keep playing */ }
+  if (!net || S.over || !S.name) return;   // (a town nobody has named yet hasn't been played: nothing to keep)
+  if (!titleUp) { S.cam = [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch]; thumbWant = true; }
+  try {
+    localStorage.setItem(saveKey(slot), JSON.stringify(townData()));
+    localStorage.setItem(SLOT_KEY, String(slot)); writeMeta();
+  } catch (e) { if (Date.now() - fullT > 60000 && typeof toast === 'function') { fullT = Date.now(); toast('Storage full: not saved', true); } }
 }
+function writeMeta() {
+  const m = { name: S.name, pop: life.people.size, day: Math.floor(S.time / DAY) + 1, at: Date.now() };
+  if (thumb) m.thumb = thumb;
+  try { localStorage.setItem(metaKey(slot), JSON.stringify(m)); } catch (e) { /* storage full */ }
+}
+// a picture for the slot card: grabbed from the screen right after a frame is drawn (the canvas is only readable then)
+let thumbWant = false; const thumbCv = document.createElement('canvas'); thumbCv.width = 192; thumbCv.height = 108;
+function grabThumb() {
+  thumbWant = false;
+  try {
+    const W = canvas.width, H = canvas.height; let sw = W, sh = W * 9 / 16; if (sh > H) { sh = H; sw = H * 16 / 9; }
+    thumbCv.getContext('2d').drawImage(canvas, (W - sw) / 2, (H - sh) / 2, sw, sh, 0, 0, 192, 108);
+    thumb = thumbCv.toDataURL('image/jpeg', .72); if (S.name && localStorage.getItem(saveKey(slot))) writeMeta();
+  } catch (e) { /* no picture this time */ }
+}
+// a made-up Hill Country name for a new town (from the seed, so a town from before names gets the same one every time)
+const NAME_A = ['Cedar', 'Pecan', 'Limestone', 'Mesquite', 'Bluebonnet', 'Caliche', 'Red Bluff', 'Hackberry', 'Sycamore', 'Juniper', 'Agarita', 'Turkey', 'Coyote', 'Hawk', 'Prickly', 'Possum', 'Wren', 'Sandy', 'Dove', 'Bobcat'];
+const NAME_B = ['Creek', 'Springs', 'Hollow', 'Bend', 'Flats', 'Hill', 'Ridge', 'Gap', 'Crossing', 'Falls', 'Valley', 'Mill'];
+function townName(seed) { const h = Math.imul(seed | 0, 2654435761) >>> 0; return NAME_A[h % NAME_A.length] + ' ' + NAME_B[(h >>> 8) % NAME_B.length]; }
 let life, law, lifeVer = -1;
 // the town centre: none while it's a village; it grows (and gets taller) as people move in
 function coreGrow() { const p = life.people.size; city.coreR = p < 160 ? 0 : Math.min(175, 50 + (p - 160) * .5); }
@@ -1413,7 +1448,7 @@ const money = n => Math.floor(n).toLocaleString('en-US');
 function hud() {
   const h = (S.time / DAY * 24) % 24, day = Math.floor(S.time / DAY) + 1;
   $('clock').textContent = String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor(h % 1 * 60)).padStart(2, '0');
-  $('day').textContent = 'DAY ' + day;
+  $('day').textContent = 'DAY ' + day; if ($('town').textContent !== S.name) $('town').textContent = S.name;
   $('sCoins').textContent = money(life.coins);
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
   $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%';
@@ -2267,19 +2302,133 @@ $('nightBtn').onclick = () => { nightOn = !nightOn; localStorage.setItem('flowto
 $('soundBtn').onclick = () => { sound.toggle(); soundTxt(); };
 for (const r of document.querySelectorAll('#vols input')) { r.value = Math.round((sound.vol[r.dataset.v] ?? .8) * 100); r.oninput = () => { sound.start(); sound.setVol(r.dataset.v, r.value / 100); }; }
 for (const b of document.querySelectorAll('#qRow button')) { b.classList.toggle('on', b.dataset.q === qName); b.onclick = () => { localStorage.setItem(QKEY, b.dataset.q); save(); location.reload(); }; }
-$('resetBtn').onclick = () => { if (confirm('Start a brand new city? This one will be lost.')) { show('settings', false); show('menu', false); newCity(); if (titleUp) play(); } };
+$('resetBtn').onclick = () => {
+  if (!confirm('Start a brand new town in this slot? ' + (S.name || 'This one') + ' will be lost.')) return;
+  show('settings', false); show('menu', false); newCity();
+  if (titleUp) askName(play); else { setSpeed(0); askName(() => setSpeed(1), true); }
+};
 const HOME_CAM = { x: 0, z: 40, dist: 300, yaw: .55, pitch: .72 };
-function newCity(seed) { localStorage.removeItem(SAVE); fresh(seed); select(null); seenNet = seenCity = -1; Object.assign(cam, HOME_CAM); placeCamera(); setSpeed(titleUp ? 0 : 1); setTool(''); }
-let hadSave = !!localStorage.getItem(SAVE);
+// a different town is now on screen: drop what belonged to the last one (selection, undo, coach step) and redraw
+function townSwapped() {
+  select(null); seenNet = seenCity = -1; undoStack.length = 0; preEdit = null; undoT = 0; coach.step = null; setTool('');
+  if (S.cam) [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch] = S.cam; else Object.assign(cam, HOME_CAM);
+  placeCamera();
+}
+function newCity(seed) {
+  localStorage.removeItem(saveKey(slot)); localStorage.removeItem(metaKey(slot)); thumb = null;
+  fresh(seed); townSwapped(); Object.assign(cam, HOME_CAM); placeCamera(); setSpeed(titleUp ? 0 : 1);
+}
+let hadSave = !!localStorage.getItem(saveKey(slot));
+// ---------------- title: the three slots ----------------
+const ICON = {
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  exp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>',
+};
+let importing = null;   // a town read from a file, waiting for the player to pick its slot
+function slotInfo(n) {
+  if (!localStorage.getItem(saveKey(n))) return null;
+  const m = readMeta(n) || {};
+  if (n === slot && S.name) return { name: S.name, pop: life.people.size, day: Math.floor(S.time / DAY) + 1, thumb: thumb || m.thumb };   // (the town on screen: live numbers)
+  return { name: m.name || 'Town ' + n, pop: m.pop || 0, day: m.day || 1, thumb: m.thumb };
+}
 function titleButtons() {
+  hadSave = !!localStorage.getItem(saveKey(slot));
   $('playBtn').querySelector('span').textContent = hadSave ? 'Continue' : 'Start';
-  $('newBtn').style.display = hadSave ? '' : 'none';
   $('titlePop').textContent = 'POP ' + (life ? life.people.size.toLocaleString('en-US') : 0);
+  $('slotLbl').textContent = importing ? 'Pick a slot' : 'Towns';
+  $('importBtn').textContent = importing ? 'Cancel' : 'Import';
+  $('slots').classList.toggle('pick', !!importing);
+  let h = '';
+  for (let n = 1; n <= SLOTS; n++) {
+    const i = slotInfo(n), th = i && i.thumb && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(i.thumb) ? ` style="background-image:url('${i.thumb}')"` : '';
+    h += i ? `<div class="slot${n === slot ? ' on' : ''}" data-n="${n}"><div class="th"${th}></div><div class="si"><b>${esc(i.name)}</b><span class="num">POP ${i.pop.toLocaleString('en-US')} · DAY ${i.day}</span></div>`
+        + (importing ? '' : `<div class="sa"><button data-a="exp" aria-label="Export">${ICON.exp}</button><button data-a="del" aria-label="Delete">${ICON.del}</button></div>`) + '</div>'
+      : `<div class="slot empty${n === slot ? ' on' : ''}" data-n="${n}"><div class="th">${ICON.plus}</div><div class="si"><b>Empty</b><span>New town</span></div></div>`;
+  }
+  $('slots').innerHTML = h;
+}
+// switch the town behind the title to slot n (the one on screen is saved first)
+function toSlot(n) {
+  if (n === slot) return true;
+  save();
+  const d = readSave(n), was = slot; slot = n;
+  if (!d) fresh(); else if (!load(d)) { slot = was; toast('This save can\'t be read', true); return false; }
+  thumb = (d && (readMeta(n) || {}).thumb) || null;
+  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
+  if (d) localStorage.setItem(SLOT_KEY, String(n));
+  return true;
+}
+$('slots').addEventListener('click', e => {
+  const card = e.target.closest('.slot'); if (!card) return;
+  const n = +card.dataset.n, a = e.target.closest('button[data-a]'), has = !!localStorage.getItem(saveKey(n));
+  sound.start();
+  if (importing) return importTo(n);
+  if (a && a.dataset.a === 'exp') return exportSlot(n);
+  if (a && a.dataset.a === 'del') {
+    const i = slotInfo(n); if (!confirm('Delete ' + i.name + '? This can\'t be undone.')) return;
+    localStorage.removeItem(saveKey(n)); localStorage.removeItem(metaKey(n));
+    if (n === slot) { fresh(); thumb = null; townSwapped(); setSpeed(0); }
+    titleButtons(); return;
+  }
+  if (!toSlot(n)) return;
+  titleButtons();
+  if (has) { if (card.classList.contains('on')) play(); } else askName(play);   // (a tap on the chosen town plays it; another one is shown first)
+});
+// ---------------- naming a new town ----------------
+let nameDone = null;
+function askName(done, must = false) {
+  nameDone = done; const i = $('townIn');
+  i.value = ''; i.placeholder = townName(S.seed);
+  $('nameBack').style.display = must ? 'none' : '';
+  show('nameTown', true); if (!touch) setTimeout(() => i.focus(), 50);
+}
+function nameGo() {
+  const v = $('townIn').value.replace(/\s+/g, ' ').trim().slice(0, 22);
+  S.name = v || $('townIn').placeholder; $('townIn').blur(); show('nameTown', false);
+  save(); titleButtons(); const d = nameDone; nameDone = null; if (d) d();
+}
+$('nameGo').onclick = nameGo;
+$('nameBack').onclick = () => { $('townIn').blur(); show('nameTown', false); nameDone = null; titleButtons(); };
+$('nameDice').onclick = () => { $('townIn').value = ''; $('townIn').placeholder = townName((Math.random() * 1e9) | 0); };
+$('townIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nameGo(); } else if (e.key === 'Escape' && $('nameBack').style.display !== 'none') $('nameBack').click(); });
+// ---------------- export / import: a town as a file, to back it up or pass it on ----------------
+function exportSlot(n) {
+  if (n === slot) save();
+  const raw = localStorage.getItem(saveKey(n)); if (!raw) return;
+  const i = slotInfo(n);
+  const txt = '{"gridlock":1,"name":' + JSON.stringify(i.name) + ',"pop":' + (i.pop | 0) + ',"day":' + (i.day | 0) + ',"thumb":' + JSON.stringify(i.thumb || '') + ',"save":' + raw + '}';
+  const url = URL.createObjectURL(new Blob([txt], { type: 'application/json' })), a = document.createElement('a');
+  a.href = url; a.download = (i.name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') || 'town') + '.gridlock.json';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast('Exported ' + i.name);
+}
+$('importBtn').onclick = () => { sound.start(); if (importing) { importing = null; titleButtons(); return; } $('importFile').value = ''; $('importFile').click(); };
+$('importFile').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  try {
+    if (f.size > 20e6) throw new Error('too big');
+    const d = JSON.parse(await f.text()), sv = d && (d.gridlock ? d.save : d);   // (a bare save works too)
+    if (!sv || sv.v !== 2 || !sv.net || !sv.city || !sv.life || !sv.s) throw new Error('not a town');
+    const name = String(d.name || (sv.s && sv.s.name) || townName(sv.s.seed)).replace(/\s+/g, ' ').trim().slice(0, 22) || 'Imported town';
+    importing = { save: sv, name, thumb: typeof d.thumb === 'string' && d.thumb.startsWith('data:image/jpeg;base64,') ? d.thumb : null };
+    titleButtons(); toast(name + ': pick a slot');
+  } catch (err) { importing = null; titleButtons(); toast('Not a Gridlock town file', true); }
+});
+function importTo(n) {
+  const imp = importing, i = slotInfo(n);
+  if (i && !confirm('Replace ' + i.name + ' with ' + imp.name + '?')) return;
+  save();
+  const was = slot; slot = n;
+  if (!load(imp.save)) { slot = was; importing = null; titleButtons(); toast('That town file is damaged', true); return; }
+  importing = null; S.name = imp.name; thumb = imp.thumb;
+  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
+  save(); titleButtons(); toast(imp.name + ' imported');
 }
 // the title: the camera circles the town; leaving it flies down to where you were
 let orbit = 0;
 function toTitle() {
-  titleUp = true; hadSave = !!localStorage.getItem(SAVE); titleButtons(); setTool('');
+  titleUp = true; importing = null; titleButtons(); setTool('');
   S.titleSpeed = S.speed || S.lastSpeed || 1; setSpeed(0);
   document.body.classList.add('titleUp'); $('title').classList.remove('leaving'); show('title', true);
   fly = zoomTo = coast = null; orbit = 0;
@@ -2293,8 +2442,7 @@ function play() {
   setTimeout(() => { show('title', false); document.body.classList.remove('titleUp'); }, 650);
   setSpeed(S.titleSpeed || S.speed || 1);
 }
-$('playBtn').onclick = () => play();
-$('newBtn').onclick = () => { if (confirm('Start a brand new city? This one will be lost.')) { newCity(); S.cam = null; play(); } };
+$('playBtn').onclick = () => { if (importing) { importing = null; titleButtons(); } if (S.name && hadSave) play(); else askName(play); };
 function titleCam(dt) {   // a slow circle round the middle of town, low enough to see the streets
   orbit += dt;
   const b = city.bounds(), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
@@ -2304,6 +2452,7 @@ function titleCam(dt) {   // a slow circle round the middle of town, low enough 
 
 // ---------------- boot ----------------
 if (!(hadSave && load())) fresh();
+if (hadSave && S.name && !readMeta(slot)) writeMeta();   // (a town from before slots: its card)
 if (S.cam) [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch] = S.cam;
 placeCamera(); setTool(''); S.view = false;
 const startSpeed = S.speed || 1; setSpeed(0); S.lastSpeed = startSpeed; S.titleSpeed = startSpeed;
@@ -2346,6 +2495,7 @@ function frame(now) {
   cursor.material.opacity = .6 + .3 * Math.sin(now / 180);
   if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); camera.near = .1; camera.updateProjectionMatrix(); }   // (test hook: a close-up)
   draw();
+  if (thumbWant && !titleUp && !fly) grabThumb();
 }
 requestAnimationFrame(frame);
 
@@ -2356,7 +2506,7 @@ requestAnimationFrame(frame);
 window.FT = {
   frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
-  get coach() { return coach; }, coachTick,
+  get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },

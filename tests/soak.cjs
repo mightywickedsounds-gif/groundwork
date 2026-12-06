@@ -19,7 +19,7 @@ let fails = 0; const check = (name, ok, info = '') => { console.log((ok ? 'PASS 
     p.on('requestfailed', r => errs.push('request failed: ' + r.url()));
     await p.route('http://game.test/**', r => { const u = new URL(r.request().url()), f = u.pathname === '/' ? 'index.html' : u.pathname.slice(1), fp = path.join(ROOT, f); if (!fs.existsSync(fp)) return r.fulfill({ status: 404, body: '' }); r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: fs.readFileSync(fp) }); });
     await p.goto('http://game.test/'); await p.waitForSelector('#title.show');
-    await (tag === 'phone' ? p.tap('#playBtn') : p.click('#playBtn')); await p.waitForTimeout(800);
+    await (tag === 'phone' ? p.tap('#playBtn') : p.click('#playBtn')); if (await p.$('#nameTown.show')) await (tag === 'phone' ? p.tap('#nameGo') : p.click('#nameGo')); await p.waitForTimeout(800);
     await p.evaluate(() => { FT.life.coins = 1e7; FT.setSpeed(0); window.__R = (() => { let s = 12345; return () => (s = (s * 16807) % 2147483647) / 2147483647; })(); });
     const mem = [], bad = [], log = {};
     for (let i = 0; i < N; i++) {
@@ -67,7 +67,7 @@ let fails = 0; const check = (name, ok, info = '') => { console.log((ok ? 'PASS 
       if (i === Math.floor(N / 2)) {   // save and load in the middle of everything (cars parking, changing lanes, chases)
         const before = await p.evaluate(() => { FT.save && FT.save(); return { e: FT.net.edges.size, b: FT.city.buildings.length }; });
         await p.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-        await p.reload(); await p.waitForSelector('#title.show'); await (tag === 'phone' ? p.tap('#playBtn') : p.click('#playBtn')); await p.waitForTimeout(500);
+        await p.reload(); await p.waitForSelector('#title.show'); await (tag === 'phone' ? p.tap('#playBtn') : p.click('#playBtn')); if (await p.$('#nameTown.show')) await (tag === 'phone' ? p.tap('#nameGo') : p.click('#nameGo')); await p.waitForTimeout(500);
         const after = await p.evaluate(() => { FT.life.coins = 1e7; FT.setSpeed(0); window.__R = (() => { let s = 999; return () => (s = (s * 16807) % 2147483647) / 2147483647; })(); FT.step(30); return { e: FT.net.edges.size, b: FT.city.buildings.length, cars: FT.net.cars.length }; });
         check(tag + ': save and reload keeps the town', after.e === before.e && Math.abs(after.b - before.b) <= 2, JSON.stringify([before, after]));
       }

@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Gridlock</title>
 <meta name="theme-color" content="#101214">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=58","./city.js":"./city.js?v=58","./draw.js":"./draw.js?v=58","./sky.js":"./sky.js?v=58","./life.js":"./life.js?v=58","./police.js":"./police.js?v=58","./scenery.js":"./scenery.js?v=58","./parking.js":"./parking.js?v=58","./layout.js":"./layout.js?v=58","./sound.js":"./sound.js?v=58","./rail.js":"./rail.js?v=58","./country.js":"./country.js?v=58"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=59","./city.js":"./city.js?v=59","./draw.js":"./draw.js?v=59","./sky.js":"./sky.js?v=59","./life.js":"./life.js?v=59","./police.js":"./police.js?v=59","./scenery.js":"./scenery.js?v=59","./parking.js":"./parking.js?v=59","./layout.js":"./layout.js?v=59","./sound.js":"./sound.js?v=59","./rail.js":"./rail.js?v=59","./country.js":"./country.js?v=59"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -122,6 +122,43 @@
   .tb.main { background:var(--yellow); color:var(--ink); height:66px; font-size:22px; }
   .tb.main:hover { background:#ffd02a; }
   .tb svg { width:24px; height:24px; }
+  /* save slots: three towns, each a card with a picture of it */
+  .titleCol { overflow-y:auto; touch-action:pan-y; scrollbar-width:none; }
+  .slotHead { display:flex; align-items:center; justify-content:space-between; font-size:15px; font-weight:900; padding:0 2px; }
+  .slotHead span { background:var(--asphalt); padding:5px 10px 3px; border-radius:6px; box-shadow:var(--drop); }
+  .slotHead button { height:34px; border:0; border-radius:8px; background:var(--asphalt); color:var(--white); font:800 14px var(--font); padding:3px 14px 0; cursor:pointer; box-shadow:var(--drop); }
+  .slotHead button:hover { background:var(--tile2); }
+  #slots { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; }
+  #slots.pick .slot { box-shadow:inset 0 0 0 3px var(--white), var(--drop); }
+  .slot { display:flex; align-items:center; gap:12px; padding:8px; border-radius:12px; background:var(--asphalt); box-shadow:var(--drop); cursor:pointer; transition:transform .12s ease, background .12s ease; }
+  .slot:hover { background:var(--tile2); transform:translateX(6px); }
+  .slot.on { box-shadow:inset 0 0 0 3px var(--yellow), var(--drop); }
+  .slot .th { width:96px; height:54px; flex:none; border-radius:7px; background:var(--tile) center/cover no-repeat; display:flex; align-items:center; justify-content:center; color:#80858c; }
+  .slot .th svg { width:24px; height:24px; }
+  .slot .si { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
+  .slot .si b { font-size:18px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .slot .si span { font-size:12.5px; opacity:.75; }
+  .slot.empty .si b { opacity:.6; }
+  .slot .sa { display:flex; gap:6px; }
+  .slot .sa button { width:36px; height:36px; border:0; border-radius:8px; background:var(--tile); color:var(--white); padding:8px; cursor:pointer; }
+  .slot .sa button:hover { background:#4a4f57; }
+  .slot .sa svg { width:100%; height:100%; display:block; }
+  .trow { display:flex; gap:10px; } .trow .tb { flex:1; justify-content:center; }
+  .trow .tb:hover, .trow .tb:active { transform:translateY(-2px); }
+  /* naming a new town: a white field on the green sign */
+  .nameRow { display:flex; gap:8px; margin-top:4px; }
+  #townIn { flex:1; min-width:0; height:56px; border:0; border-radius:8px; background:var(--white); color:var(--green); font:900 26px var(--font); padding:5px 14px 0; outline:none; -webkit-user-select:text; user-select:text; touch-action:manipulation; }
+  #townIn::placeholder { color:#7a9c88; }
+  #nameDice { width:56px; height:56px; flex:none; border:0; border-radius:8px; background:rgba(0,0,0,.25); color:var(--white); padding:13px; cursor:pointer; }
+  #nameDice svg { width:100%; height:100%; display:block; }
+  #town { font-size:15px; font-weight:900; margin:-2px 0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:300px; }
+  #town:empty { display:none; }
+  @media (max-height:640px) {
+    .titleCol { gap:14px; padding-top:max(18px, env(safe-area-inset-top)); padding-bottom:18px; }
+    .logo { margin-bottom:22px; padding:9px 22px 8px; } .logo .lg { font-size:38px; } .logo .lt, .logo .lp { font-size:14px; }
+    .slot { padding:6px; } .slot .th { width:72px; height:40px; } .slot .si b { font-size:16px; }
+    .tb { height:48px; } .tb.main { height:54px; }
+  }
   .ver { position:fixed; right:16px; bottom:12px; font-size:12px; color:var(--white); background:var(--asphalt); padding:3px 8px 1px; border-radius:5px; }
   body.titleUp #hud, body.titleUp #topr { transform:translateY(-160%); pointer-events:none; } body.titleUp #hint, body.titleUp #toast, body.titleUp #lvl { display:none; }
   body.titleUp #bar { transform:translate(-50%, 160%); pointer-events:none; }
@@ -290,6 +327,7 @@
     #hud .top { gap:6px; } #clock { font-size:18px; } #day { font-size:9.5px; padding:3px 5px 1px; }
     #coins { margin-top:4px; gap:6px; } #coins b { font-size:18px; } #hud .coin { width:15px; height:15px; box-shadow:inset 0 0 0 2px #b38a00, inset 0 0 0 4px var(--yellow), inset 0 0 0 5px #b38a00; }
     #stats { display:none; } #hud.open #stats { display:grid; }
+    #hud:not(.open) #town { display:none; } #town { font-size:13px; margin:0 0 4px; max-width:none; }
     #goal { margin-top:5px; padding-top:5px; font-size:10px; border-top-width:1px; gap:5px; } #goal .gl { font-size:8.5px; padding:2px 4px 0; }
     #hud:not(.open) #goalPay { display:none; }
     #topr { gap:6px; }
@@ -336,6 +374,7 @@
 <canvas id="view"></canvas>
 
 <div id="hud" class="sign">
+  <div id="town"></div>
   <div class="top"><span id="clock" class="num">06:00</span><span id="day">DAY 1</span></div>
   <div id="coins"><i class="coin"></i><b id="sCoins" class="num">0</b></div>
   <div id="stats">
@@ -401,13 +440,22 @@
   <div class="titleCol">
     <div class="logo"><span class="lg">GRIDLOCK</span><span class="lt">CITY LIMIT</span><span class="lp" id="titlePop">POP 0</span></div>
     <div class="tbtns">
+      <div class="slotHead"><span id="slotLbl">Towns</span><button id="importBtn">Import</button></div>
+      <div id="slots"></div>
       <button id="playBtn" class="tb main"><span>Start</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
-      <button id="newBtn" class="tb" style="display:none">New city</button>
-      <button id="setBtn" class="tb">Settings</button>
-      <button id="credBtn" class="tb">Credits</button>
+      <div class="trow"><button id="setBtn" class="tb">Settings</button><button id="credBtn" class="tb">Credits</button></div>
     </div>
+    <input type="file" id="importFile" accept=".json,.gridlock,application/json" hidden>
   </div>
   <div class="ver">v23</div>
+</div>
+
+<div id="nameTown" class="screen">
+  <div class="panel guide sign">
+    <h3>Name your town</h3>
+    <div class="nameRow"><input id="townIn" maxlength="22" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go"><button id="nameDice" aria-label="Another name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg></button></div>
+    <div class="btns"><button id="nameGo" class="main">Start</button><button id="nameBack">Back</button></div>
+  </div>
 </div>
 
 <div id="menu" class="screen">
@@ -461,6 +509,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=58"></script>
+<script type="module" src="game.js?v=59"></script>
 </body>
 </html>
