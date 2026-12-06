@@ -15,7 +15,9 @@ const STOP_V = 3;                   // speed at a stop sign's line (a careful ro
 const CREEP = 2;                    // metres a driver edges forward from a give-way line to see past something in the way
 // how long a driver takes to notice the car in front (or the light) moving off: a queue pulls away in a ripple.
 // A driver who has waited a long time (car.imp, 0-1) is quicker off the mark
-const reactT = car => (.35 + ((car.id * .7548) % 1) * .4) * (1 - .6 * (car.imp || 0)) * (car.reckless ? .6 : 1);
+const reactT = (car, wx = 0) => (.35 + ((car.id * .7548) % 1) * .4) * (1 - .6 * (car.imp || 0)) * (car.reckless ? .6 : 1) * (1 + .45 * wx);   // (slower off the mark in the rain)
+// how much the weather holds drivers back, 0 (dry) to 1 (a downpour in a thunderstorm): from the game's rain, wet roads and storms
+export const wxOf = (rain = 0, wet = 0, storm = false) => Math.min(1, Math.max(wet * .55, rain * .85) + (storm && rain > .2 ? .3 * rain : 0));
 export const MAX_LANES = 3;         // lanes each way
 export const PED_WALK = 7, PED_CLEAR = 10;   // seconds of WALK, then of flashing DON'T WALK (counting down) at a signal
 export const MAP_EDGE = 1600;       // no roads further out (the hills round the town)
@@ -959,7 +961,7 @@ export class Net {
       const st = this.sigState(n, conn.in);
       if (st === 'r') { car.why = 'red'; return false; }
       // the first car at the line takes a moment to notice the green and get going
-      if (car.v < .5 && distLeft < 6 && this.time - (n.sig.gStart ?? -99) < (.6 + ((car.id * .618) % 1) * .9) * (1 - .6 * imp)) { car.why = 'react'; return false; }
+      if (car.v < .5 && distLeft < 6 && this.time - (n.sig.gStart ?? -99) < (.6 + ((car.id * .618) % 1) * .9) * (1 - .6 * imp) * (1 + .45 * (this.wx || 0))) { car.why = 'react'; return false; }
       if (st === 'y' && distLeft > car.v * car.v / (2 * (3.5 + imp)) + 1) { car.why = 'red'; return false; }
     }
     for (const c of conn.conflicts) if (c.busy > 0) { car.why = 'busy'; return false; }
@@ -981,7 +983,7 @@ export class Net {
       if (!f || f.granted) continue;
       const nxt = f.route && f.route[f.ri + 1]; if (nxt !== c) continue;
       const d = L.len - f.s;
-      if (theyFirst === true) { if (d < (6 + f.v * 3.2) * (1 - .3 * imp)) { car.why = 'yieldprio'; return false; } }   // (a driver who has waited a long time takes a smaller gap)
+      if (theyFirst === true) { if (d < (6 + f.v * 3.2) * (1 - .3 * imp) * (1 + .3 * (this.wx || 0))) { car.why = 'yieldprio'; return false; } }   // (a driver who has waited a long time takes a smaller gap)
       else if (theyFirst === null) { if (f.arrT && (!car.arrT || f.arrT < car.arrT - .01 || (Math.abs(f.arrT - car.arrT) < .01 && f.id < car.id)) && (this.room(f, c) || (L.pk && this.time - f.arrT > 12))) { car.why = 'fcfs'; return false; } }   // a long wait in a turn lane gets let through
     }
     return true;
@@ -991,6 +993,7 @@ export class Net {
   step(dt) {
     if (this.built !== this.ver) this.rebuild();
     this.time += dt; this.dt = dt;
+    const wx = this.wx = wxOf(this.rain, this.wet, this.storm);   // rain and storms: slower, further apart, braking earlier, slower off the mark
     // signals (actuated: a green with nobody waiting ends early)
     for (const n of this.nodes.values()) {
       const s = n.sig; if (!s || !s.groups) continue;
@@ -1120,8 +1123,8 @@ export class Net {
           }
           // turn speed
           // a stop sign (a plain junction of 3 or more roads): slow right down at the line before going on
-          const vIn = nx.conn && k === car.ri + 1 && !nx.in.prio && this.stopAt(nx.node, nx.in.edge) ? Math.min(nx.vmax, STOP_V) : nx.vmax;
-          v0 = Math.min(v0, Math.sqrt(vIn * vIn + 2 * 1.8 * Math.max(0, d - 2)));
+          const vIn = (nx.conn && k === car.ri + 1 && !nx.in.prio && this.stopAt(nx.node, nx.in.edge) ? Math.min(nx.vmax, STOP_V) : nx.vmax) * (1 - .18 * wx);   // (round a corner slower on a wet road)
+          v0 = Math.min(v0, Math.sqrt(vIn * vIn + 2 * 1.8 * (1 - .35 * wx) * Math.max(0, d - 2)));   // (and start braking for it sooner)
           if (idx === 0 || k > car.ri + 1) {
             let tail = null; for (const o of nx.cars) if (!o.aside && (!tail || o.s < tail.s)) tail = o;
             if (tail) { const g = d + tail.s - tail.len; if (g < gap) { gap = g; lv = tail.v; car.gw = 'tail'; car.gwId = tail.id; lo = tail; } break; }
@@ -1137,9 +1140,10 @@ export class Net {
         if (car.holdT > 2) { car.granted.busy = Math.max(0, car.granted.busy - 1); car.granted = null; car.holdT = 0; car.arrT = this.time - 5; }
       } else car.holdT = 0;
       // IDM
-      if (this.wet > .3) v0 *= 1 - .15 * this.wet;   // a wet road: a little slower, and a longer gap to the car ahead
+      if (wx > 0) v0 *= 1 - .2 * wx;   // rain: lower top speeds, a longer gap to the car ahead, gentler and earlier braking
+      const dec = DEC * (1 - .3 * wx);
       // (a driver held up a long time follows a little closer and pulls away a little harder)
-      const imp = car.imp || 0, v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0 * (1 - .2 * imp)) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1 - .15 * imp) * (1 + .35 * (this.wet || 0)) + v * dv / (2 * Math.sqrt(ACC * DEC)));
+      const imp = car.imp || 0, v = car.v, dv = v - lv, ss = (car.reckless ? S0 * .6 : S0 * (1 - .2 * imp)) + Math.max(0, v * HEAD * (car.reckless ? .5 : 1 - .15 * imp) * (1 + .55 * wx) + v * dv / (2 * Math.sqrt(ACC * dec)));
       const A = ACC * (car.acc || 1) * (1 + .25 * imp);   // trucks and buses pull away more slowly
       let a = A * (1 - Math.pow(v / Math.max(.5, v0), 4)) - A * (ss / Math.max(.1, gap)) ** 2;
       // up a ramp: gravity holds the car back (a heavy truck or bus more: it has less power for its weight); down one it runs on a little
@@ -1147,7 +1151,7 @@ export class Net {
       a = Math.max(-9, Math.min(A, a));
       // standing in a queue: move off a moment after the car in front does, so the queue pulls away in a ripple
       if (car.v < .2) car.still = (car.still || 0) + dt; else if (car.v > 2) { car.still = 0; car.goAt = null; }
-      if (lo && car.still > 1) { if (lo.v > .6) { if (car.goAt == null) car.goAt = this.time + reactT(car); } else if (lo.v < .1 && car.goAt != null && this.time >= car.goAt) car.goAt = null; }
+      if (lo && car.still > 1) { if (lo.v > .6) { if (car.goAt == null) car.goAt = this.time + reactT(car, wx); } else if (lo.v < .1 && car.goAt != null && this.time >= car.goAt) car.goAt = null; }
       if (car.goAt != null && this.time < car.goAt && !car.siren && !car.flee) a = Math.min(a, 0);
       car.brake = a < -1 || (car.v < .3 && a < .2) ? 1 : 0;
       car.v = Math.max(0, v + a * dt);

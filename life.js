@@ -68,7 +68,7 @@ const hrIn = (h, a, b) => { a = ((a % 24) + 24) % 24; b = ((b % 24) + 24) % 24; 
 export function createLife(net, city, seed = 1) {
   const L = { coins: 1500, people: new Map(), walkers: [], bmap: new Map(), ver: 0, seed,
     day: null, dayN: 0, goalI: 0, feed: [], events: [], hireT: 0, sliceI: 0, earnT: 0, bought: 0 };
-  const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, stops: 0, arrests: 0, robberies: 0 });
+  const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, skids: 0, stops: 0, arrests: 0, robberies: 0 });
   L.day = newDay();
   L.park = createParking(net, city);   // cars in the parking lots
   net.lotFull = car => { const b = car.kerbAt && L.bmap.get(car.kerbAt.b); return !b || !L.park.hasFree(b, null, car.type); };   // (heading for a lot: still a stall free?)
@@ -346,7 +346,7 @@ export function createLife(net, city, seed = 1) {
     if (A === B) { arrive(p, to, why); return; }
     const dA = D(A), dB = D(B); if (!dA || !dB) return;
     const d = Math.hypot(A.x - B.x, A.z - B.z);
-    const walkMax = p.kid ? 900 : why === 'lunch' ? 460 : why === 'walk' ? 900 : 90;   // Texas: most people drive anywhere further than next door
+    const walkMax = p.kid ? 900 : why === 'lunch' ? (net.rain > .2 ? 120 : 460) : why === 'walk' ? 900 : 90;   // Texas: most people drive anywhere further than next door (and in the rain they drive to lunch too)
     if (d < walkMax) {    // close: walk
       const pts = walkRoute(dA, dB, 1.75 + hash(p.id, 5, seed) * .95);   // (on the concrete: house streets have a grass strip by the curb)
       if (pts) { startWalk(p, pts, to, why); return; }
@@ -541,6 +541,7 @@ export function createLife(net, city, seed = 1) {
   function nearestCivic(p, t) { const hm = L.bmap.get(p.home); if (!hm) return null; let best = null, bd = 2500; for (const b of city.buildings) if (b.biz && b.biz.t === t) { const d = Math.hypot(b.x - hm.x, b.z - hm.z); if (d < bd) { bd = d; best = b; } } return best; }
   // an evening walk round the block
   function stroll(p) {
+    if (net.rain > .2) return;   // (not in the rain)
     const A = D(L.bmap.get(p.home)); if (!A) return;
     const E = [...net.edges.values()].filter(e => !e.ring && !e.lv && e.len > 30 && Math.hypot(e.cx - A.walk[0], e.cz - A.walk[1]) < 260); if (!E.length) return;
     const e = E[Math.floor(hash(p.id, Math.floor(now()), seed) * E.length)], s = e.len * (.2 + hash(p.id, 2, Math.floor(now())) * .6);

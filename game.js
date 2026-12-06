@@ -299,7 +299,7 @@ function load(d = readSave(slot)) {
     coreGrow(); return true;
   } catch (e) { console.warn('save unreadable', e); return false; }
 }
-function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name } }; }
+function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name, wx: S.wx } }; }
 let fullT = 0;
 function save() {
   if (!net || S.over || !S.name) return;   // (a town nobody has named yet hasn't been played: nothing to keep)
@@ -1569,7 +1569,7 @@ function coachTick(dt) {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
-  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; net.wet = WX.wet; net.schoolOn = schools.length ? schoolTime() : false;
+  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; { const w = weatherAt(S.time); net.wet = w.wet; net.rain = w.rain; net.storm = w.storm; } net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)
   if (builtMonth >= 0 && dateOf(S.time).month !== builtMonth) city.ver++;   // (a new month: the trees change with the season)   // (new roads weather a little each day: redraw them)
@@ -1588,7 +1588,7 @@ function simStep(dt) {
   goalT += dt; if (goalT > 1) { goalT = 0; life.checkGoal(); }
   for (const ev of life.events.splice(0)) {
     if (ev.k === 'goal') { toast('Goal done +' + money(ev.pay)); sound.coin(); }
-    if (ev.k === 'day' && !titleUp) daySummary(ev);
+    if (ev.k === 'day') { if (!titleUp) daySummary(ev); else if (S.wx) S.wx.day = null; }
   }
   // gridlock meter: when it's high, workers and shoppers don't get through (the businesses earn less)
   jamT += dt;
@@ -1596,18 +1596,42 @@ function simStep(dt) {
     let stuck = 0, flow = 0; for (const c of net.cars) { if (c.stuck > 25) stuck++; flow += Math.min(1, c.v / (c.lane.vmax * .8)); }
     const n = net.cars.length, jam = stuck / Math.max(40, n);
     S.flow += ((n ? flow / n : 1) - S.flow) * .1;
+    wxTally(jamT);
     const gave = net.stats.gaveUp - lastGave; lastGave = net.stats.gaveUp;
     S.meter = Math.max(0, Math.min(1, S.meter + (jam - .1) * jamT / 45 + gave * .006));
     jamT = 0;
     jamWarnT -= .5; if (S.meter > .85 && jamWarnT <= 0 && !titleUp) { jamWarnT = 60; toast('Gridlock: people can\'t get to work', true); }
   }
 }
+// how much the rain slowed traffic: the town's cars' speed against the speed the roads allow, in the rain, set against the
+// same hour of a dry day (S.wx.base, learned as the days go by and saved with the town)
+function wxTally(dt) {
+  const W = S.wx || (S.wx = { base: [], day: null });
+  const D = W.day || (W.day = { v: 0, x: 0, h: 0, storm: 0, dv: 0, df: 0 });
+  let sv = 0, sf = 0; for (const c of net.cars) { if (c.hold || c.hide || c.keep || c.cyclist || c.lotIn && c.lane === c.dest) continue; sv += c.v; sf += c.lane.vmax * (c.slow || 1); }
+  if (sf < 40) return;   // (hardly anyone on the road: nothing to measure)
+  const hr = (S.time / DAY * 24) % 24, hi = Math.floor(hr), eff = sv / sf, k = net.wx || 0;
+  if (k < .05) { const b = W.base[hi]; W.base[hi] = b == null ? eff : b + (eff - b) * .05; D.dv += sv; D.df += sf; return; }
+  if (k < .2) return;   // (a damp road after the rain: not counted either way)
+  let b = null; for (let o = 0; o <= 3 && b == null; o++) b = W.base[(hi + o) % 24] ?? W.base[(hi + 24 - o) % 24];   // (the nearest hour with a dry day's measure)
+  if (b == null && D.df > 0) b = D.dv / D.df;
+  if (b == null) return;
+  const gh = dt * clockRate(hr) / DAY * 24;
+  D.v += sv; D.x += sf * b; D.h += gh; if (net.storm) D.storm += gh;
+}
+// "Rain slowed traffic 18%": only if it rained for a while today and it really did slow things down
+function wxLine() {
+  const D = S.wx && S.wx.day; if (S.wx) S.wx.day = null;
+  if (!D || D.h < .4 || D.x <= 0) return '';
+  const pct = Math.round((1 - D.v / D.x) * 100); if (pct < 1) return '';
+  return `<span>${D.storm > D.h * .4 ? 'Storms' : 'Rain'} slowed traffic</span><b>${pct}%</b>`;
+}
 // the end of each day: the books, then on to the next day
 function daySummary(ev) {
   const s = ev.sum, row = (k, v, cls = '') => `<span class="${cls}">${k}</span><b class="${cls}">${v}</b>`;
   $('dsTitle').textContent = 'DAY ' + ev.day;
   $('dsRows').innerHTML = row('Businesses', '+' + money(s.biz)) + row('Taxes', '+' + money(s.tax)) + (s.fines ? row('Fines', '+' + money(s.fines)) : '') + (s.upkeep ? row('Services', '-' + money(s.upkeep)) : '') + (s.spent ? row('Spent', '-' + money(s.spent)) : '')
-    + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + (s.crashes ? row('Crashes', s.crashes) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people));
+    + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + wxLine() + (s.crashes ? row('Crashes', s.crashes) : '') + (s.skids ? row('Spun out in the rain', s.skids) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people));
   S.daySpeed = S.speed || S.lastSpeed || 1; setSpeed(0); show('daySum', true); sound.coin(); save();
 }
 $('hud').addEventListener('click', () => $('hud').classList.toggle('open'));
