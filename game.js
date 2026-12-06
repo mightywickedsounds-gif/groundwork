@@ -1744,6 +1744,61 @@ function drawDebris() {
   L.forEach((q, i) => { dummy.position.set(q[0], .06, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(1 + q[3] * .6, 1, 1 + (q[3] % 2) * .8); dummy.updateMatrix(); debrisM.setMatrixAt(i, dummy.matrix); debrisM.setColorAt(i, q[3] === 0 ? col.setRGB(.15, .15, .16) : q[3] === 1 ? col.setRGB(.8, .2, .1) : col.setRGB(.75, .85, .9)); });
   dummy.scale.set(1, 1, 1); scene.add(debrisM);
 }
+// ---- the suspension (looks only, on top of the driving): each vehicle sits on springs. The body leans out of a turn by the
+// sideways pull (speed x how fast it turns), the nose dips when it brakes (more when it brakes hard), the tail squats when it
+// pulls away, and it rides up and bounces over speed humps and the railroad crossing panels. Trucks, buses and semis sit on
+// softer, slower springs: they lean more, the load comes on later and they wallow a little longer.
+// w = spring speed (rad/s), z = damping, roll / dip / squat = lean (rad) per m/s² of sideways pull / braking / pulling away,
+// f = how quickly the weight shifts (1/s), max = the most it ever leans
+const SUSP = {
+  car: { w: 9, z: .42, roll: .010, dip: .0075, squat: .0055, f: 7, max: .06 },
+  police: { w: 9.5, z: .45, roll: .009, dip: .007, squat: .005, f: 7.5, max: .06 },
+  suv: { w: 7.8, z: .4, roll: .013, dip: .0085, squat: .006, f: 6, max: .07 },
+  van: { w: 7.2, z: .4, roll: .014, dip: .0085, squat: .006, f: 5.5, max: .07 },
+  ems: { w: 6.2, z: .38, roll: .016, dip: .009, squat: .0065, f: 4.5, max: .075 },
+  truck: { w: 5.6, z: .36, roll: .019, dip: .010, squat: .0075, f: 3.5, max: .08 },
+  fire: { w: 5.2, z: .36, roll: .019, dip: .010, squat: .0075, f: 3.2, max: .08 },
+  bus: { w: 4.8, z: .34, roll: .022, dip: .011, squat: .008, f: 3, max: .085 },
+  semi: { w: 4.4, z: .34, roll: .020, dip: .010, squat: .0075, f: 2.5, max: .08 },
+};
+// how far the road is raised under (x, z) by a railroad crossing on edge e: concrete panels .19 m up between the rails,
+// asphalt ramps down to a small lip either side (as rail.js lays them)
+function railBump(e, x, z) {
+  if (!railG || !e) return 0;
+  for (const r of railG.crossings) {
+    if (r.e !== e) continue;
+    const d = Math.abs((x - r.x) * -r.uz + (z - r.z) * r.ux);
+    if (d < 1.65) return .19; if (d < 3.6) return .03 + .16 * (3.6 - d) / 1.95; if (d < 3.8) return .03;
+  }
+  return 0;
+}
+function suspend(c, dt, lat, acc) {
+  const K = SUSP[c.type] || SUSP.car, semi = c.type === 'semi';
+  // the road under the front and back axles: the sim's own height and slope (ramps, humps) plus the crossing panels
+  const wb = semi ? 4 : c.len * .6, mid = semi ? c.len * .5 - 3 : 0, mx = c.x + c.hx * mid, mz = c.z + c.hz * mid, ed = c.lane && c.lane.edge;
+  let bf = 0, br = 0;
+  if (ed && railG && railG.crossings.length) { bf = railBump(ed, mx + c.hx * wb / 2, mz + c.hz * wb / 2); br = railBump(ed, mx - c.hx * wb / 2, mz - c.hz * wb / 2);
+    const on = bf > 0 || br > 0;
+    if (on && !c._onRail && cam.dist < 260 && c.v > 2) sound.thump(Math.min(1, 140 / (cam.dist + Math.hypot(c.x - cam.x, c.z - cam.z))), c.type !== 'car' && c.type !== 'police' && c.type !== 'suv');
+    c._onRail = on; }
+  const ry = (c.y || 0) + (bf + br) / 2, rp = (c.pitch || 0) + Math.atan2(bf - br, wb);
+  let B = c._sus;
+  if (!B || Math.abs(B.ry - ry) > 1.5) B = c._sus = { y: ry, yv: 0, ry, p: rp, pv: 0, rp, r: 0, rv: 0, lp: 0, lr: 0 };   // (new, or jumped: start level on the road)
+  if (dt <= 0) return;
+  const ryv = (ry - B.ry) / dt, rpv = (rp - B.rp) / dt; B.ry = ry; B.rp = rp;
+  // the weight shifting: braking (and hard braking more), pulling away, sideways pull in a turn, coming on at the vehicle's pace
+  const brake = Math.min(0, acc), lp = Math.max(-K.max, Math.min(K.max, brake * K.dip + Math.min(0, acc + 3) * K.dip * .8 + Math.max(0, acc) * K.squat));
+  const lr = Math.max(-K.max, Math.min(K.max, lat * K.roll * (.6 + .4 * Math.min(1, (c.v || 0) / 12))));
+  const n = Math.min(12, Math.ceil(dt / .016)), h = dt / n, w2 = K.w * K.w, d2 = 2 * K.z * K.w;
+  for (let k = 0; k < n; k++) {
+    const fk = Math.min(1, h * K.f); B.lp += (lp - B.lp) * fk; B.lr += (lr - B.lr) * fk;
+    // springs: the body follows the road (and the leaning load), overshooting a little and settling
+    B.yv += (w2 * (ry - B.y) + d2 * (ryv - B.yv)) * h; B.y += B.yv * h;
+    B.pv += (w2 * (rp + B.lp - B.p) + d2 * (rpv - B.pv)) * h; B.p += B.pv * h;
+    B.rv += (w2 * (B.lr - B.r) - d2 * B.rv) * h; B.r += B.rv * h;
+  }
+  B.y = ry + Math.max(-.05, Math.min(.08, B.y - ry));   // (never sinks far into the road or floats off it)
+}
 function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
@@ -1765,31 +1820,31 @@ function drawCars() {
     const tr = tierOf(c.x, c.y || 0, c.z), FL = FLS[tr], CN = CNS[tr];
     const look = LOOK(c), m = FL[look], i = CN[look]++; if (i >= m.instanceMatrix.count) continue;
     const yaw = Math.atan2(-c.hz, c.hx) + (c.spin || 0);
-    if (c._df !== drawFrame - 1) { c._hd = yaw; c._v0 = c.v || 0; c._lat = c._acc = c._pv = c._pp = c._rv = c._rr = c._st = 0; c._skP = null; c._tr = undefined; }   // (back in view: start the body still, the trailer straight)
+    if (c._df !== drawFrame - 1) { c._hd = yaw; c._v0 = c.v || 0; c._lat = c._acc = c._st = 0; c._skP = null; c._tr = undefined; c._sus = null; }   // (back in view: start the body still, the trailer straight)
     c._df = drawFrame;
-    const cy = c.y || 0;
+    const sp = titleUp ? 1 : S.over ? 0 : S.speed, sdt = Math.min(.4, drawDt * sp);   // (the body moves in game time: frozen while paused, quicker at 2x/4x)
     // turning: how fast the heading swings, times speed = sideways pull; on the banked main roads the car tilts with the road into the bend
-    { const hp = c._hd ?? yaw; let dy = yaw - hp; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c._hd = yaw; const yr = dy / Math.max(1e-3, drawDt), lat = Math.max(-6, Math.min(6, yr * (c.v || 0)));
-      const big = c.lane && c.lane.edge && (c.lane.edge.kind === 'avenue' || (c.lane.edge.nl || 1) > 1); c._lat = (c._lat || 0) + (lat - (c._lat || 0)) * Math.min(1, drawDt * 4); c._bank = big ? -c._lat * .006 : 0;
-      // the suspension: the nose dips under braking and lifts pulling away, the body leans out of a turn (softer on tall vehicles), settling with a little bounce
-      const acc = ((c.v || 0) - (c._v0 ?? c.v ?? 0)) / Math.max(1e-3, drawDt); c._v0 = c.v || 0; c._acc = (c._acc || 0) + (Math.max(-8, Math.min(4, acc)) - (c._acc || 0)) * Math.min(1, drawDt * 6);
-      const soft = c.type === 'suv' || c.type === 'van' || c.type === 'bus' ? 1.5 : c.type === 'truck' ? 1.2 : 1, tP = -c._acc * .006 * soft, tR = c._lat * .007 * soft;
-      c._pv = ((c._pv || 0) + (tP - (c._pp || 0)) * 60 * drawDt) * Math.exp(-7 * drawDt); c._pp = (c._pp || 0) + c._pv * drawDt;
-      c._rv = ((c._rv || 0) + (tR - (c._rr || 0)) * 50 * drawDt) * Math.exp(-7 * drawDt); c._rr = (c._rr || 0) + c._rv * drawDt;
+    { const hp = c._hd ?? yaw; let dy = yaw - hp; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c._hd = yaw; const yr = sp ? dy / Math.max(1e-3, drawDt * sp) : 0, lat = Math.max(-6, Math.min(6, yr * (c.v || 0)));
+      const acc = sp ? Math.max(-8, Math.min(4, ((c.v || 0) - (c._v0 ?? c.v ?? 0)) / Math.max(1e-3, drawDt * sp))) : 0; c._v0 = c.v || 0;
+      if (sp) { c._lat = (c._lat || 0) + (lat - (c._lat || 0)) * Math.min(1, drawDt * 4); c._acc = (c._acc || 0) + (acc - (c._acc || 0)) * Math.min(1, drawDt * 6); }
+      const big = c.lane && c.lane.edge && (c.lane.edge.kind === 'avenue' || (c.lane.edge.nl || 1) > 1); c._bank = big ? -c._lat * .006 : 0;
+      suspend(c, sdt, c.crashed || c.hold ? 0 : lat, c.crashed || c.hold ? 0 : acc);
       // the wheels roll with the distance driven; the front ones steer by how fast the car is turning
       c._roll = ((c._roll || 0) + (c.v || 0) * drawDt / (c.type === 'bus' || c.type === 'truck' ? .5 : .36)) % 6.2832;
-      const wb = c.len * .6, st = Math.max(-.55, Math.min(.55, Math.atan(yr * wb / Math.max(1.5, c.v || 0)))); c._st = (c._st || 0) + (st - (c._st || 0)) * Math.min(1, drawDt * 8);
+      const wb = c.len * .6, st = Math.max(-.55, Math.min(.55, Math.atan(yr * wb / Math.max(1.5, c.v || 0)))); if (sp) c._st = (c._st || 0) + (st - (c._st || 0)) * Math.min(1, drawDt * 8);
       wheelA = m.geometry.attributes.aWheel; if (wheelA) wheelA.setXY(i, c._roll, -c._st); }
-    dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set((c._bank || 0) + (c._rr || 0), yaw, (c.crashed ? .02 : 0) + (c.pitch || 0) + (c._pp || 0)); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
+    const B = c._sus, cy = B.y;
+    dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set((c._bank || 0) + B.r, yaw, (c.crashed ? .02 : 0) + B.p); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
     skids(c);
-    if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, cy + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
+    if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(c.x, (c.y || 0) + .2, c.z); dummy.scale.set(c.len + 1.4, 1, c.w + 1.3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.position.set(c.x, cy, c.z); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); }
     if (c.type === 'semi') {   // a semi: the tractor follows the road at the front, the trailer pivots on the fifth wheel and trails behind
       const g = net.posAt(c, c.s - c.len * .02), fx = g[0] - g[3] * (c.lat || 0), fz = g[1] + g[2] * (c.lat || 0), th = Math.atan2(-g[3], g[2]);
       const kx = fx - g[2] * 4.3, kz = fz - g[3] * 4.3;
       if (c._tr === undefined || Math.hypot(c._tr[0] - kx, c._tr[1] - kz) > 30) c._tr = [kx - g[2] * 12, kz - g[3] * 12];
       let tx = kx - c._tr[0], tz = kz - c._tr[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; c._tr = [kx - tx * 12, kz - tz * 12];
-      dummy.position.set(kx, cy, kz); dummy.rotation.set(0, th, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
-      const tm = FL.trailer, ti = CN.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set(0, Math.atan2(-tz, tx), 0); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
+      dummy.rotation.order = 'YZX'; dummy.position.set(kx, cy, kz); dummy.rotation.set((c._bank || 0) + B.r, th, B.p); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+      const tm = FL.trailer, ti = CN.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set((c._bank || 0) + B.r * 1.15, Math.atan2(-tz, tx), (c.pitch || 0) + (B.p - (c.pitch || 0)) * .35); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
+      dummy.rotation.order = 'XYZ';
       m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (lightsOn(c.id) ? 64 : 0);
       if (lit) { const f = 4.5 + 6.5; dummy.position.set(kx + g[2] * f, cy + .1, kz + g[3] * f); dummy.rotation.set(0, th, 0); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
       continue;
