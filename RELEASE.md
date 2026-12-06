@@ -8,9 +8,10 @@ The plan: sell the full game on Steam (PC and Mac, a one-time price), with a fre
 
 - [x] **Nothing loads from other websites.** The 3D engine (three.js) used to come from a public code site. It's now packed inside the game (`lib/three/`), which Steam and offline play need. (Round 30)
 - [x] **First-play tutorial.** A new player is walked through moving the map, collecting a coin, upgrading a shop, drawing a road and opening a business. (Round 30)
-- [ ] **(owner) Decide what happens to the free copy on GitHub.** Right now the whole game is free to play at the GitHub Pages address, and the code is public, so anyone can copy it. Before the Steam launch, either:
-  - make the repository private (GitHub Pages from a private repository needs a paid GitHub plan, about $4 a month), and put a demo build on itch.io instead; or
-  - keep the public site, but turn it into the demo (see section 4).
+- [x] **(owner) Decided: the repository goes private before launch.** The full game shouldn't stay free next to a paid copy. As of round 30 nobody has forked (copied) it, so going private does cut off the free version. Anyone who simply saved the files still has them, though, so the sooner the better once the demo exists.
+  - [ ] When: once the demo build is ready (section 4), and before the Steam "Coming soon" page goes up.
+  - [ ] **(owner)** In the repository's Settings on GitHub: Danger zone, "Change visibility", Private. Claude keeps working on it as before.
+  - [ ] The free demo then lives on **itch.io** (free hosting for web games) and as a Steam demo. The GitHub Pages address stops working on a private repository unless you pay for GitHub Pro (about $4 a month), so the itch.io page becomes the link to share.
 - [ ] **(owner) Check the name.** The game is now called **Gridlock** (round 30). It's a common word, so other games have probably used it, and a plain word is hard to find in search. Search Steam, the app stores and a trademark search (the US trademark office's website) for "Gridlock" before the store page goes up. If it's taken, a short add-on keeps the name (for example "Gridlock: Hill Country" or "Gridlock Town"). Changing it after launch loses search traffic.
 
 ## 2. Steam account and paperwork (owner)
