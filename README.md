@@ -82,6 +82,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `node tests/life.mjs [days]` runs the starting town: people, jobs, trips, walks, earnings and growth.
 - `node tests/law.mjs [days]` adds a police station, fire station and hospital and checks hiding units, stops and tickets, a crash being cleared, a robbery and a chase.
 - `node tests/cars.mjs [days] [seed]` watches every car and person on foot, step by step, and counts what would look wrong: cars driving through each other or through parked cars, cars disappearing while still moving, cars appearing or disappearing at the kerb, sudden jumps and snaps, people walking into cars or buildings, people out in the road away from a crossing. It also counts cars turning into and backing out of home driveways.
+- `node tests/rain.mjs` runs the same morning rush dry and in a thunderstorm and checks the storm slows traffic, lengthens the gaps and trips, makes more queues, and that cars can spin out on wet bends (but never on a dry day). `RAIN=1 node tests/cars.mjs` watches the cars through a storm all day.
 - `node tests/play.cjs [folder]` opens the game in a hidden browser, checks the tools work and saves screenshots.
 
 ## History
@@ -850,3 +851,29 @@ Test results, before and after. The tests use random numbers, so a single run ca
 | `build` (3 runs, short) | 198 trips | 192 trips |
 
 Fewer drivers give up everywhere, and trips done are about the same (a little up in `sim`, a little down on the plain streets in `lanes`, within the run-to-run noise in `cars` and `build`). In `cars`, cars overlapping each other dropped from 82 to 74 and jumps from 26 to 23 over the 4 runs. All four tests pass in their normal form (`build`: 0 crossings without a junction), and `life`, `law`, the offline test and the browser play test pass too.
+
+### Round 37: rain and storms change the driving
+
+When it rains, drivers now drive the way people really do in the wet, and you can see what it cost at the end of the day.
+
+- **Slower:** cars keep about 20% under their usual top speed in a downpour (a little less in light rain, and a bit slower still in a thunderstorm). After the rain stops the road stays wet for a few hours and drivers stay a little careful until it dries.
+- **Further apart:** drivers leave a bigger gap to the car ahead (about half as much again).
+- **Braking sooner and gentler:** they start slowing down earlier for corners, stop signs and the car in front, and take corners slower.
+- **Slower off the mark:** a queue at a green light pulls away more slowly, drivers wait a moment longer after the car in front moves, and they want a bigger gap before pulling out in front of traffic. Together that means fewer cars get through each light, so rush hour jams up more in the rain.
+- **Spin-outs:** now and then in the rain a car taken a little too fast round a corner or a bend spins out. It's a crash like the others: police and an ambulance come, the lane is blocked until it's cleared, and the scanner says "Spun out on the wet road at ...".
+- **More people drive:** nobody goes for an evening stroll in the rain, and people drive to lunch instead of walking (bikes already stayed home in the rain).
+- **Day summary:** on a day it rained, the summary sign shows a line like **Rain slowed traffic 18%** ("Storms slowed traffic" when it was mostly a thunderstorm), plus how many cars **spun out in the rain**. The number is measured, not made up: the game compares how fast the town's cars actually moved in the rain (against the speed limits of the roads they were on) with the same hour on dry days. It learns those dry-day numbers as you play, and they're kept in your save.
+
+New test `node tests/rain.mjs` runs the same town through the same morning rush twice (same random numbers), once dry and once in a storm:
+
+| | Dry | Storm |
+|---|---|---|
+| Traffic speed (against the speed limits) | 33% | 27% (20% slower) |
+| Fastest car | 14.3 m/s | 11.4 m/s |
+| Gap to the car ahead | 1.9 s | 3.0 s |
+| Average trip | 43 s | 47 s |
+| Cars crawling (under 7 km/h) | 101 | 115 |
+| Cars stuck 20 s or more | 7.8 | 9.9 |
+| Spin-outs | 0 | some (14 when tried every 5 s) |
+
+The other tests pass as before (`sim`, `life`, `law`, `build` with 0 crossings without a junction, `lanes`, `bridge`, the offline test, the settings test, the browser play test and the soak test). `cars` on a dry day looks the same as before; with a storm all day (`RAIN=1 node tests/cars.mjs`) it shows no new kinds of problems, but some drivers give up behind spun-out cars, as you'd expect. A real browser run through a rainy day showed "Rain slowed traffic 11%" on the summary.

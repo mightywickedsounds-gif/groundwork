@@ -40,6 +40,7 @@ const prev = new Map(), blockT = new Map(), crooked = [], tl = new Map(), tlRuns
 const dt = .1;
 for (let i = 0; i < days * DAY / dt; i++) {
   T += dt; life.T = T; steps++;
+  if (process.env.RAIN) { net.rain = net.wet = 1; net.storm = true; }   // (RAIN=1: a storm all day)
   city.release(dt, 400); net.step(dt); life.step(dt); law.step(dt);
   if (grow) { const w = city.regrow(dt, life.wantHomes()); if (w) { city.sync(); life.sync(); } }
   life.events.length = 0;

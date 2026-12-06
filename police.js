@@ -80,10 +80,10 @@ export function createLaw(net, city, life) {
   function crash(a, b, how) {
     if (!alive(a) || a.crashed || a.keep) return null;
     const x = b ? (a.x + b.x) / 2 : a.x, z = b ? (a.z + b.z) / 2 : a.z;
-    for (const c of [a, b]) if (c) { c.hold = true; c.crashed = true; c.spin = (R() - .5) * (how === 'side' ? 1.6 : .5); c.v = 0; c.flee = false; c.chase = null; }
+    for (const c of [a, b]) if (c) { c.hold = true; c.crashed = true; c.spin = (R() - .5) * (how === 'side' ? 1.6 : how === 'skid' ? 2.4 : .5); c.v = 0; c.flee = false; c.chase = null; }
     const inc = { id: W.nid++, k: 'crash', cars: [a, b].filter(Boolean), x, z, t: now(), fire: R() < .18, hurt: R() < .55, units: [], clear: 0, police: 0, ems: 0, fireOut: 0 };
     W.inc.push(inc); life.day.crashes++;
-    feed('10-50', `Crash at ${corner(x, z)}`, x, z, { inc: inc.id, pid: a.pid });
+    feed('10-50', how === 'skid' ? `Spun out on the wet road at ${corner(x, z)}` : `Crash at ${corner(x, z)}`, x, z, { inc: inc.id, pid: a.pid });
     if (inc.fire) W.fires.push({ x: a.x, z: a.z, inc: inc.id, t: 0 });
     // the other driver hasn't got insurance: they might just drive off
     for (const c of inc.cars) {
@@ -332,8 +332,19 @@ export function createLaw(net, city, life) {
     feed('10-52', `Carjacking at ${corner(car.x, car.z)}: ${p.fn} ${p.ln}'s ${carName(car)} taken`, car.x, car.z, { pid: g.id });
   }
   // ---------- crashes, now and then ----------
+  // a bend: how far the road's curve bows out from the straight line, for its length (0 straight, ~.25 a sharp bend)
+  const bendOf = e => { const A = e.pts[0], B = e.pts[e.pts.length - 1]; return Math.hypot(e.cx - (A[0] + B[0]) / 2, e.cz - (A[1] + B[1]) / 2) / Math.max(10, e.len); };
+  function skid() {
+    if ((net.wx || 0) <= .15) return null;
+    const cand = net.cars.filter(c => !c.keep && !c.hold && !c.hide && !c.cyclist && !c.aside && (c.lane.conn ? c.lane.turn && c.v > Math.max(3.5, c.lane.vmax * .7) : c.v > 8 && c.lane.edge && bendOf(c.lane.edge) > .08));
+    if (!cand.length) return null;
+    const inc = crash(cand[Math.floor(R() * cand.length)], null, 'skid'); if (inc) life.day.skids++;
+    return inc;
+  }
   function maybeCrash() {
     const n = net.cars.length; if (n < 6) return;
+    // rain: now and then a car taken a little too fast round a corner or a bend slides into a spin
+    if ((net.wx || 0) > .15 && R() < n * .00004 * net.wx && skid()) return;
     let risky = 0; for (const c of net.cars) if (c.reckless || c.flee) risky++;
     if (R() > (risky * .004 + n * .00012)) return;
     // someone who isn't careful, going through a junction or closing fast on the car ahead
@@ -385,6 +396,6 @@ export function createLaw(net, city, life) {
     }
   }
   // test hooks
-  W.crash = crash; W.flee = flee; W.pursue = pursue; W.robbery = robbery; W.carjack = carjack; W.syncUnits = syncUnits; W.findSpots = findSpots;
+  W.crash = crash; W.skid = skid; W.flee = flee; W.pursue = pursue; W.robbery = robbery; W.carjack = carjack; W.syncUnits = syncUnits; W.findSpots = findSpots;
   return W;
 }
