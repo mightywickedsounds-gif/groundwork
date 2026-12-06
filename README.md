@@ -877,3 +877,16 @@ New test `node tests/rain.mjs` runs the same town through the same morning rush 
 | Spin-outs | 0 | some (14 when tried every 5 s) |
 
 The other tests pass as before (`sim`, `life`, `law`, `build` with 0 crossings without a junction, `lanes`, `bridge`, the offline test, the settings test, the browser play test and the soak test). `cars` on a dry day looks the same as before; with a storm all day (`RAIN=1 node tests/cars.mjs`) it shows no new kinds of problems, but some drivers give up behind spun-out cars, as you'd expect. A real browser run through a rainy day showed "Rain slowed traffic 11%" on the summary.
+
+### Round 38: making way for sirens
+
+When a police car, ambulance or fire truck comes through with lights and siren, the traffic now gets out of its way the way it does on a real street, and you can hear it push through red lights.
+
+- **A wave of drivers pulling over:** drivers up to about 130 m ahead of the unit pull to the kerb and stop, on both sides of the road (people coming the other way pull over to their own kerb too). They don't all move at once: the nearest go first and the ones further off a moment later, so you see a wave run out ahead of the siren. They blink towards the side they're moving to, wait until it has gone by, then drive on.
+- **Queues shuffle apart:** at a red light, the waiting cars edge sideways while standing still: the lanes to the unit's left move left, its own lane and the ones to its right move right (the kerb lane right in to the gutter). That opens a gap, and the unit threads down it, along the lane line, at a steady pace instead of full speed. On a two-lane street it goes down the middle once the oncoming cars have pulled over, and waits for any that haven't yet.
+- **Junctions ahead:** drivers waiting to come out of the side roads at the next junction the unit is heading for hold back, and the unit waits a moment for anyone already crossing in front of it before it goes through.
+- **The yelp:** as a unit crosses a junction against a red light it gives a short "yelp" (four quick whoops) that cuts through its usual wail, for police, ambulance and fire truck alike. The old random police yelp is gone, so the yelp now means something.
+
+New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
+
+Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.

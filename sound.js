@@ -173,22 +173,32 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
   // it passes (the Doppler effect) and it pans across as it goes by ----
   const sirenV = new Map();
   function sirenVoice(kind) {
-    const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lg = ctx.createGain(), lp = ctx.createBiquadFilter(), duck = ctx.createGain(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     o.type = kind === 'fire' ? 'sawtooth' : 'square'; lp.type = 'lowpass'; lp.frequency.value = 2400; g.gain.value = 0;
     if (kind === 'ems') { lfo.type = 'square'; lfo.frequency.value = .9; o.frequency.value = 880; lg.gain.value = 140; }            // hi-lo
     else if (kind === 'fire') { lfo.type = 'sine'; lfo.frequency.value = .22; o.frequency.value = 700; lg.gain.value = 380; }       // slow rising wail
     else { lfo.type = 'triangle'; lfo.frequency.value = .3; o.frequency.value = 940; lg.gain.value = 330; }                        // wail
-    lfo.connect(lg).connect(o.frequency); o.connect(lp).connect(g); if (p) g.connect(p).connect(B.effects); else g.connect(B.effects); o.start(); lfo.start();
-    return { o, lfo, g, p, kind, yelpT: 0 };
+    lfo.connect(lg).connect(o.frequency); o.connect(lp).connect(duck).connect(g); if (p) g.connect(p).connect(B.effects); else g.connect(B.effects); o.start(); lfo.start();
+    return { o, lfo, duck, g, p, kind, yelpN: 0 };
+  }
+  // a short yelp (a few quick whoops up and down) cutting through the wail as a unit crosses a junction against the light
+  function yelp(v, t) {
+    const o = ctx.createOscillator(), y = ctx.createGain(), n = 4, L = .24, lo = v.kind === 'fire' ? 560 : 700, hi = v.kind === 'fire' ? 1250 : 1550;
+    o.type = v.kind === 'fire' ? 'sawtooth' : 'square'; o.detune.value = v.o.detune.value;
+    for (let i = 0; i < n; i++) { const a = t + i * L; o.frequency.setValueAtTime(lo, a); o.frequency.exponentialRampToValueAtTime(hi, a + L * .55); o.frequency.exponentialRampToValueAtTime(lo * 1.05, a + L); }
+    y.gain.setValueAtTime(0, t); y.gain.linearRampToValueAtTime(1.4, t + .03); y.gain.setValueAtTime(1.4, t + n * L - .06); y.gain.linearRampToValueAtTime(0, t + n * L);
+    v.duck.gain.cancelScheduledValues(t); v.duck.gain.setValueAtTime(1, t); v.duck.gain.linearRampToValueAtTime(.12, t + .04); v.duck.gain.setValueAtTime(.12, t + n * L - .05); v.duck.gain.linearRampToValueAtTime(1, t + n * L + .15);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+    o.connect(lp).connect(y).connect(v.g); o.start(t); o.stop(t + n * L + .05);   // (after the duck, into the voice's own volume and pan)
   }
   function sirens(list, dt) {
     const t = now(), c = view(), seen = new Set();
     for (const u of list.slice(0, 3)) {
-      seen.add(u.id); let v = sirenV.get(u.id); if (!v) { v = sirenVoice(u.type); sirenV.set(u.id, v); }
+      seen.add(u.id); let v = sirenV.get(u.id); if (!v) { v = sirenVoice(u.type); v.yelpN = u.yelp || 0; sirenV.set(u.id, v); }
       const P = place(u.x, u.z, 160), dx = c.x - u.x, dz = c.z - u.z, L = Math.hypot(dx, dz) || 1, vr = (u.vx * dx + u.vz * dz) / L;   // speed towards the listener
       v.o.detune.setTargetAtTime(1200 * Math.log2(343 / (343 - clamp(vr, -60, 60))), t, .05);
       v.g.gain.setTargetAtTime(.035 * P.g, t, .1); if (v.p) v.p.pan.setTargetAtTime(P.pan, t, .1);
-      if (v.kind === 'police') { v.yelpT -= dt; if (v.yelpT < 0) { v.yelpT = 6 + Math.random() * 6; v.lfo.frequency.setValueAtTime(3.2, t); v.lfo.frequency.setValueAtTime(.3, t + 2.2); } }   // a burst of yelp at junctions now and then
+      if ((u.yelp || 0) !== v.yelpN) { v.yelpN = u.yelp || 0; yelp(v, t); }   // (it just went across a junction on a red: net.js counts them)
     }
     for (const [id, v] of sirenV) if (!seen.has(id)) { v.g.gain.setTargetAtTime(0, t, .3); setTimeout(() => { try { v.o.stop(); v.lfo.stop(); } catch (e) { /* stopped */ } }, 1500); sirenV.delete(id); }
   }
