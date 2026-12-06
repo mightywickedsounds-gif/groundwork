@@ -757,3 +757,5 @@ The owner wants the game released as a real game that makes money. The plan chos
 - **Fixed on the way:** Undo used to keep working after starting a new town, and pressing it could bring back roads from the old one. Undo now starts empty for each town. If the browser's storage is ever full, a red sign now says the town wasn't saved (before, it failed without a word).
 
 How it works: slot 1 keeps the old save key, slots 2 and 3 are `flowtown.save.v2.2` / `.3`, and each slot has a small card record (`flowtown.meta.N`: name, people, day, picture) so the title doesn't have to open every save. A save is about 80 KB for a town with 2,000 people, so three towns fit easily in browser storage.
+
+Tests after round 31: a new browser check of the slots passed all 22 steps: three empty slots on first play, naming, the name on the corner sign, the picture, a second town in slot 2, switching between towns, export to a file, import into slot 3, a wrong file turned down, slots kept after a reload, delete, and no page errors at desktop, phone and phone-sideways size. The existing browser play test passed all 24 checks. The traffic and town code wasn't touched.
