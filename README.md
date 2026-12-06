@@ -828,3 +828,25 @@ Cars now look like they have weight sitting on springs. This is only how they're
 - **Fixed:** the old version tipped the nose up when braking instead of down. The lean also now goes by game time, so it no longer looks four times as jerky at 4x speed, and it freezes while paused instead of settling.
 
 Tests after round 35: the browser play test passed all 23 checks; the offline test passed all 20; the settings test passed all 21; the soak test passed (150 random actions at desktop and phone size, no errors, no NaN cars, GPU memory steady); `sim` passed. Frame time on the laptop profile was the same before and after. The traffic code wasn't touched.
+
+### Round 36: drivers who behave more like people
+
+Four changes to how drivers act, all in the traffic simulation (nothing on screen changed except how the cars move):
+
+- **Impatience:** a driver who has been stuck for a long time gets a little pushier. They accept a slightly smaller gap when pulling out or changing lanes, pause a bit less at a stop sign, follow a little closer and pull away a little harder. It wears off again once they're moving freely.
+- **Queues pull away in a ripple:** when the light turns green (or any stopped line of cars starts moving), each driver waits a moment after the car in front moves before going themselves, so the queue moves off one car after another instead of all at once. Impatient drivers react quicker.
+- **Zipper merging:** where two lanes squeeze into one at a junction, drivers take turns, one from each lane. When a driver has to move over because their lane is ending, the car that lets them in lets only that one in; the car behind it lets in the next.
+- **Creeping forward to look:** at a give-way or stop line where the driver can't see well (a car waiting beside them, a car parked by the corner, or a sharp corner where traffic comes from over their shoulder), they stop a couple of metres short, then edge forward slowly to see before going.
+
+Test results, before and after. The tests use random numbers, so a single run can swing by 15 trips and a few give-ups either way; for a fair comparison each was run with the same fixed random numbers several times, on the old and the new code:
+
+| Test | Before: trips / gave up | After: trips / gave up |
+|---|---|---|
+| `sim` (6 runs, plain junctions) | 2,373 / 24 | 2,388 / 14 |
+| `sim` (6 runs, lights on every big junction) | 2,307 / 21 | 2,408 / 8 |
+| `lanes` (6 runs, plain streets) | 1,986 / 48 | 1,951 / 34 |
+| `lanes` (6 runs, wide avenues) | 2,110 / 13 | 2,113 / 4 |
+| `cars` (4 runs) | 528 / 0 | 522 / 0 |
+| `build` (3 runs, short) | 198 trips | 192 trips |
+
+Fewer drivers give up everywhere, and trips done are about the same (a little up in `sim`, a little down on the plain streets in `lanes`, within the run-to-run noise in `cars` and `build`). In `cars`, cars overlapping each other dropped from 82 to 74 and jumps from 26 to 23 over the 4 runs. All four tests pass in their normal form (`build`: 0 crossings without a junction), and `life`, `law`, the offline test and the browser play test pass too.
