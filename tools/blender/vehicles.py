@@ -1,4 +1,4 @@
-# Flowtown vehicles, built in Blender from code (no hand modelling): run with Blender's Python
+# Gridlock vehicles, built in Blender from code (no hand modelling): run with Blender's Python
 #   python tools/blender/vehicles.py [out.glb] [--render dir] [--only car,suv]
 # (with the `bpy` package installed: pip install bpy).
 # Blender axes: x forward, y left, z up. The game reads the GLB with x forward, y up, z right-hand (left = -z), which is what

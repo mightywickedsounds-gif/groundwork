@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Flowtown</title>
+<title>Gridlock</title>
 <meta name="theme-color" content="#101214">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","./net.js":"./net.js?v=57","./city.js":"./city.js?v=57","./draw.js":"./draw.js?v=57","./sky.js":"./sky.js?v=57","./life.js":"./life.js?v=57","./police.js":"./police.js?v=57","./scenery.js":"./scenery.js?v=57","./parking.js":"./parking.js?v=57","./layout.js":"./layout.js?v=57","./sound.js":"./sound.js?v=57","./rail.js":"./rail.js?v=57","./country.js":"./country.js?v=57"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=58","./city.js":"./city.js?v=58","./draw.js":"./draw.js?v=58","./sky.js":"./sky.js?v=58","./life.js":"./life.js?v=58","./police.js":"./police.js?v=58","./scenery.js":"./scenery.js?v=58","./parking.js":"./parking.js?v=58","./layout.js":"./layout.js?v=58","./sound.js":"./sound.js?v=58","./rail.js":"./rail.js?v=58","./country.js":"./country.js?v=58"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -316,6 +316,20 @@
     #scanX { width:34px; height:34px; padding:8px; }
     #scan:not(.fresh) { width:auto; }
   }
+  /* first play: one short instruction on a white sign, a blinking ring round the button to press, an arrow over the shop */
+  #coach { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:50%; top:max(12px, env(safe-area-inset-top)); transform:translateX(-50%); display:none; align-items:center; gap:12px; padding:9px 9px 9px 16px; font-size:16px; font-weight:900; white-space:nowrap; }
+  #coach.show { display:flex; }
+  #coachSkip { border:0; border-radius:7px; background:var(--ink); color:var(--white); font:800 13px var(--font); padding:8px 11px 6px; cursor:pointer; }
+  body.titleUp #coach, body.titleUp #coachArrow { display:none; }
+  .tut { animation:tut 1s steps(1) infinite; }
+  @keyframes tut { 0% { box-shadow:0 0 0 3px var(--ink), 0 0 0 6px var(--yellow); } 50% { box-shadow:none; } }
+  #coachArrow { position:fixed; width:34px; height:34px; margin:-40px 0 0 -17px; display:none; pointer-events:none; animation:bob .8s ease-in-out infinite alternate; }
+  #coachArrow.show { display:block; }
+  @keyframes bob { to { transform:translateY(-8px); } }
+  @media (max-width:760px) {
+    #coach { left:8px; right:58px; transform:none; top:calc(max(12px, env(safe-area-inset-top)) + 58px); font-size:14px; white-space:normal; padding:7px 7px 7px 12px; justify-content:space-between; }
+    #hud.open ~ #coach { display:none; }
+  }
 </style>
 </head>
 <body class="titleUp">
@@ -348,6 +362,8 @@
 <div id="lvl"><button data-lv="0">Street</button><button data-lv="1">Overpass</button><button data-lv="-1">Underpass</button></div>
 <div id="hint"></div>
 <div id="toast" class="sign"></div>
+<div id="coach" class="sign"><span id="coachTxt"></span><button id="coachSkip">Skip</button></div>
+<svg id="coachArrow" viewBox="0 0 24 24"><path d="M12 22 3 11h5V2h8v9h5z" fill="#f5c000" stroke="#121314" stroke-width="2" stroke-linejoin="round"/></svg>
 
 <div id="bar">
   <div id="tools">
@@ -376,14 +392,14 @@
 
 <div id="boot" class="screen show">
   <div class="bootIn">
-    <div class="logo sign"><span class="lt">CITY LIMIT</span><span class="lg">FLOWTOWN</span></div>
+    <div class="logo sign"><span class="lt">CITY LIMIT</span><span class="lg">GRIDLOCK</span></div>
     <div id="loadBar"><i></i></div>
   </div>
 </div>
 
 <div id="title" class="screen">
   <div class="titleCol">
-    <div class="logo"><span class="lg">FLOWTOWN</span><span class="lt">CITY LIMIT</span><span class="lp" id="titlePop">POP 0</span></div>
+    <div class="logo"><span class="lg">GRIDLOCK</span><span class="lt">CITY LIMIT</span><span class="lp" id="titlePop">POP 0</span></div>
     <div class="tbtns">
       <button id="playBtn" class="tb main"><span>Start</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
       <button id="newBtn" class="tb" style="display:none">New city</button>
@@ -445,6 +461,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=57"></script>
+<script type="module" src="game.js?v=58"></script>
 </body>
 </html>

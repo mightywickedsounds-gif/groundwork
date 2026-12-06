@@ -1,4 +1,4 @@
-// Browser checks for Flowtown: node tests/play.cjs [screenshot folder]. Needs Playwright with Chromium.
+// Browser checks for Gridlock: node tests/play.cjs [screenshot folder]. Needs Playwright with Chromium.
 // Files are served straight from disk (page.route), so no web server is needed.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');

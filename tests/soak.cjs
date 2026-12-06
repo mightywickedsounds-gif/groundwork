@@ -18,7 +18,6 @@ let fails = 0; const check = (name, ok, info = '') => { console.log((ok ? 'PASS 
     p.on('console', m => { if (m.type() === 'error' || (m.type() === 'warning' && !/GPU stall|GL Driver/.test(m.text()))) errs.push('console.' + m.type() + ': ' + m.text().slice(0, 200)); });
     p.on('requestfailed', r => errs.push('request failed: ' + r.url()));
     await p.route('http://game.test/**', r => { const u = new URL(r.request().url()), f = u.pathname === '/' ? 'index.html' : u.pathname.slice(1), fp = path.join(ROOT, f); if (!fs.existsSync(fp)) return r.fulfill({ status: 404, body: '' }); r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: fs.readFileSync(fp) }); });
-    await p.route(/^https:\/\/cdn\.jsdelivr\.net\//, r => r.continue());
     await p.goto('http://game.test/'); await p.waitForSelector('#title.show');
     await (tag === 'phone' ? p.tap('#playBtn') : p.click('#playBtn')); await p.waitForTimeout(800);
     await p.evaluate(() => { FT.life.coins = 1e7; FT.setSpeed(0); window.__R = (() => { let s = 12345; return () => (s = (s * 16807) % 2147483647) / 2147483647; })(); });

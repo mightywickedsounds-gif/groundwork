@@ -1,4 +1,4 @@
-# Flowtown street furniture, built in Blender from code: python tools/blender/props.py [out.glb] [--render dir]
+# Gridlock street furniture, built in Blender from code: python tools/blender/props.py [out.glb] [--render dir]
 # Each prop is an object "<prop>|<part>" standing on its origin (Blender x forward, y left, z up = the game's x, -z, y),
 # the same size and facing as the simple ones in scenery.js / draw.js it replaces. Colours come from the materials.
 import bpy, bmesh, math, sys, os

@@ -1,4 +1,4 @@
-# Flowtown trees, grown in Blender from code: python tools/blender/trees.py [out.glb] [--render dir]
+# Gridlock trees, grown in Blender from code: python tools/blender/trees.py [out.glb] [--render dir]
 # Branches grow by space colonisation (each tip reaches for the nearest open space in the crown), so a live oak gets its
 # short thick trunk and long, low, crooked limbs, and an Ashe juniper its several stems and dense cone. The leaves are cards
 # cut from the game's leaf texture (uv 0..0.86; a solid dark core uses the texture's corner at 0.93) hung on the branch

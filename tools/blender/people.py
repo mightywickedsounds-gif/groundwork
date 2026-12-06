@@ -1,4 +1,4 @@
-# Flowtown people, built in Blender from code: python tools/blender/people.py [out.glb] [--render dir]
+# Gridlock people, built in Blender from code: python tools/blender/people.py [out.glb] [--render dir]
 # Two poses: "walker" (standing: legs swing about the hip at 0.92 m, arms about the shoulder at 1.44 m, in the game's shader)
 # and "seated" (on a bench: the origin is the seat under them). Parts are named so the game knows what swings:
 # legL/legR/armL/armR (L = the person's left, Blender +y = the game's -z); everything else stays still.
