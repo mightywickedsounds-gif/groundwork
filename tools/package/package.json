@@ -1,0 +1,38 @@
+{
+  "name": "gridlock",
+  "productName": "Gridlock",
+  "version": "0.1.0",
+  "description": "Build the roads. Keep a Texas town moving.",
+  "author": "Gridlock",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "game": "node prepare.cjs",
+    "start": "node prepare.cjs && electron .",
+    "dist:win": "node prepare.cjs && electron-builder --win --publish never",
+    "dist:mac": "node prepare.cjs && electron-builder --mac --publish never",
+    "dist:linux": "node prepare.cjs && electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "game.gridlock.desktop",
+    "productName": "Gridlock",
+    "copyright": "Gridlock",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "package.json", "game/**/*"],
+    "asar": true,
+    "artifactName": "Gridlock-${version}-${os}-${arch}.${ext}",
+    "win": { "target": [{ "target": "zip", "arch": ["x64"] }], "icon": "build/icon.png" },
+    "mac": {
+      "target": [{ "target": "zip", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "category": "public.app-category.simulation-games",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": { "target": [{ "target": "tar.gz", "arch": ["x64"] }], "icon": "build/icon.png", "category": "Game" }
+  }
+}
