@@ -67,7 +67,7 @@ void main() {
 export function makeSky(renderer) {
   const U = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, 1, 0) }, uNight: { value: 0 }, uTime: { value: 0 }, uCloud: { value: .5 }, uEnv: { value: 0 } };
   const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat); mesh.frustumCulled = false; mesh.renderOrder = -10;
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat); mesh.frustumCulled = false; mesh.renderOrder = 1;   // (last of the solid things: it sits at the far plane, so its shader only runs on the pixels nothing else covered)
   // the environment (reflections, soft light) is the same sky, rendered without the sun disc and stars
   const envU = { ...U, uEnv: { value: 1 } };
   const envMat = new THREE.ShaderMaterial({ uniforms: envU, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false, fog: false });

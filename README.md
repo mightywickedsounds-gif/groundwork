@@ -770,3 +770,33 @@ Tests after round 31: a new browser check of the slots passed all 22 steps: thre
   - Nothing in the game changed for the app: it shows exactly the website's files.
 
 Tests after round 32: the new offline test (`tests/offline.cjs`) passed all 20 checks: every file the game loads is on the offline list, Chromium finds the game installable, with the network switched off the game starts and plays with its Blender models and asks the server for nothing, and a new version on the server replaces the offline copy (old one deleted) and then plays offline too. The desktop app test (`tools/package/smoke.cjs`) passed all 6 checks: the game loads inside the app, plays with its models and WebGL 2, has no errors, and the saved town is still there after closing and reopening. A packed Linux build started full screen with no errors, and a Windows build packed without errors here (the Mac build needs a Mac, so GitHub's Mac computer makes it). The existing browser play test passed all 23 checks. The traffic and town code wasn't touched.
+
+### Round 33: a faster frame, same picture
+
+Measured first, then changed only what the measurements pointed at. Nothing was made lower in resolution or quality: side-by-side pictures of the same frozen moment with the changes switched off and on differ no more than two renders of the same moment differ from each other (lamp light picking and shadow timing).
+
+**How it was measured** (new `tests/perf.cjs`): a grown town (8 districts bought and built up, about 820 cars and 180 buildings, mid-morning) on two profiles: a **mid-range phone** (Android-size screen 412x915 at 2.6x, the medium setting, its processor emulated at a quarter of this machine's speed) and a **laptop with integrated graphics** (1920x1080, the high setting, processor at half speed). Each was run twice on the old code and twice on the new, with the same town and the same dice. One honest limit: this cloud machine has no graphics chip, so Chromium draws with SwiftShader (graphics done in software on the processor). Its frame times are far slower than a real phone or laptop (about 1 frame a second here), so they only show *how much less work* the new version does, not the frame rate you'll see. The real frame rate still needs checking on real devices (it's on the release checklist).
+
+**The three most expensive things per frame, and what changed:**
+
+1. **Shadows on the high setting.** 70% of the laptop's 2,361 draw calls a frame were the 4 shadow layers, and two thirds of those were trees: every tree type drew its crown and its trunk separately into each shadow layer. Now each tree type's crown and trunk go into the shadows as one merged model (a shadow-only copy; the trunk is marked solid so the leaf cut-outs don't nibble it). Same shadows, half the tree draws.
+2. **The ground and sky shading pixels nobody sees.** The ground has the costliest shader in the game (grass, dry patches, pasture, hills, cloud shadows) and it was drawn *first*, so it was worked out for every pixel and then covered by roads, lots and buildings. The sky was also drawn first, over the whole screen. Now both are drawn after everything else solid, so the graphics chip skips the pixels already covered. On the phone the ground's cost fell by a third and the sky's by four fifths.
+3. **The main thread's drawing work.** Two pure wastes: (a) every frame, all ~4,800 objects in the scene worked out their position again, because the scene's own update forced it, quietly cancelling round 28's "freeze" of the town; (b) about 150 empty batches a frame (tile parents and vehicle kinds not on the road) were still set up for drawing in every pass. Both are gone.
+
+**Results** (average of 2 runs each; lower is better):
+
+| | Phone, before | Phone, after | Laptop, before | Laptop, after |
+|---|---|---|---|---|
+| Draw calls per frame | 466 | 466 | 2,361 | **1,819 (-23%)** |
+| Main thread per frame, drawing only (paused) | 47.4 ms | **42.7 ms (-10%)** | 41.3 ms | **38.0 ms (-8%)** |
+| Of that, three.js drawing (CPU profile) | 31.6 ms | **28.1 ms (-11%)** | 31.1 ms | **26.5 ms (-15%)** |
+| Of that, updating object positions | 6.4 ms | **0** | 2.1 ms | **0** |
+| Whole frame with the graphics finished (software) | 684 ms | **626 ms (-8.5%)** | 2,645 ms | **2,461 ms (-7%)** |
+| Main thread per frame, playing at 1x | 76.2 ms | **69.8 ms (-8%)** | 56.2 ms | 56.6 ms (no change) |
+| Time between frames, playing (software) | 769 ms | **708 ms (-8%)** | 2,672 ms | **2,525 ms (-5.5%)** |
+
+On the phone the ground went from 136 to 93 ms and the sky from 26 to 4.5 ms of the software frame. The laptop's playing number didn't move even though its drawing got 4.6 ms cheaper: while playing, the traffic simulation's share varies a lot from run to run (it wasn't touched), and with only about 10 frames per run on this machine that swamps the gain. The phone's draw call count didn't change because three.js already skipped the actual draw of an empty batch; what's saved is the setup before it.
+
+**What's still expensive** (for later rounds): on both profiles the town's buildings and trees in the main picture are most of the graphics work; on the processor, after drawing, the traffic simulation is the biggest job (about a third of the phone's frame while playing), and route finding is about a fifth of that.
+
+Tests after round 33: browser play test passed all 24 checks on the medium setting and all 24 on high; the offline test passed all 20; the soak test passed (60 random actions at desktop and phone size, no errors, GPU memory steady), and a 30-action soak on the high setting passed too. The traffic, people and town code wasn't touched; `sim`, `life`, `law`, `lanes`, `bridge`, `build` and `grow` ran as before, and `cars` reports the same kinds of walker and lane-change notes as the old code does (it varies run to run).

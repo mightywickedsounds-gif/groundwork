@@ -42,7 +42,19 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = Q.shadows > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// instanced batches that hold nothing right now (a map tile's parent once its tiles hold its instances, fleets of a kind
+// that isn't on the road) still cost a draw call's whole setup (program, uniforms) in every pass, for nothing on screen: skip them once their
+// shaders are ready (each is drawn once per material version, so a new or changed material still gets compiled up front)
+{ const rbd = renderer.renderBufferDirect;
+  renderer.renderBufferDirect = function (cam, sc, geo, mat, obj, grp) {
+    if (obj.isInstancedMesh && obj.count === 0) { const d = obj._drawn || (obj._drawn = new Map()); if (d.get(mat.id) === mat.version) return; d.set(mat.id, mat.version); }
+    return rbd.call(this, cam, sc, geo, mat, obj, grp);
+  };
+}
 const scene = new THREE.Scene();
+// the scene itself never moves: without this its own matrix update forces every object under it (the frozen town
+// included) to work out its matrix again every frame
+scene.matrixAutoUpdate = false;
 const FOG_DAY = new THREE.Color(0xb9c3c9), MIST_C = new THREE.Color(), MIST_N = new THREE.Color(.12, .14, .2);
 scene.fog = new THREE.Fog(FOG_DAY.clone(), 900, 4200);
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 2, 9000);
@@ -207,11 +219,21 @@ ${CLOUD}`)
       diffuseColor.rgb *= gc * (1. - csh(gw) * .45);`);
 };
 const ground = new THREE.Mesh(groundGeo, groundMat);
+// drawn after everything else solid (roads, lots, buildings, trees): its shader is the costliest in the scene, and this way
+// it only runs where the ground can actually be seen (the graphics chip skips the pixels already covered)
+ground.renderOrder = .5;
 ground.receiveShadow = true; scene.add(ground);
 
 // ---------------- world ----------------
 let net, city, S;          // S = game state
 let roadsG = null, cityG = null, sigG = null, lampsG = null, overlay = null;
+// meshes that only cast a shadow (draw.js: a tree's crown and trunk in one shadow draw) are shown just for the shadow passes
+{ const smr = renderer.shadowMap.render;
+  renderer.shadowMap.render = function (...a) {
+    const L = cityG && cityG.userData.shadowOnly; if (!L) return smr.apply(this, a);
+    for (const m of L) m.visible = true; try { smr.apply(this, a); } finally { for (const m of L) m.visible = false; }
+  };
+}
 const VG = vehicleGeos(), carMat = vehicleMaterial(U, qName !== 'low'); M.car = carMat;
 const parkedGeo = staticCarGeo(), parkedGeos = { car: parkedGeo };   // (parked cars: the Blender models replace these once loaded)
 let fleet = makeFleet(VG, carMat, Q.maxCars + 50); for (const m of Object.values(fleet)) scene.add(m);
@@ -2523,6 +2545,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 window.FT = {
   frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
+  get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },

@@ -1027,6 +1027,33 @@ float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return m;
 }
 
+// a tree's shadow in one draw: crown and trunk merged (position + uv; the trunk is flagged solid so the leaf cut-out test
+// passes it whole). The crown and trunk meshes then cast no shadow themselves, so the shadow passes draw half as many trees.
+function treeShadowGeo(k) {
+  if (k._sh) return k._sh;
+  const P = [], T = [], F = [], I = []; let base = 0;
+  for (const [g, solid] of [[k.crown, 0], [k.wood, 1]]) {
+    const p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); if (solid || !uv) T.push(...CORE_UV); else T.push(uv.getX(i), uv.getY(i)); F.push(solid); }
+    if (g.index) for (let i = 0; i < g.index.count; i++) I.push(base + g.index.getX(i)); else for (let i = 0; i < p.count; i++) I.push(base + i);
+    base += p.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); out.setAttribute('uv', new THREE.Float32BufferAttribute(T, 2)); out.setAttribute('aSolid', new THREE.Float32BufferAttribute(F, 1));
+  out.setIndex(I); out.computeBoundingSphere();
+  return k._sh = out;
+}
+function treeShadowMaterial(leaf) {
+  if (leaf.userData.treeDepth) return leaf.userData.treeDepth;
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf.map, alphaTest: .5, side: THREE.DoubleSide });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSolid; varying float vSolid;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSolid = aSolid;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSolid;').replace('#include <alphatest_fragment>', 'diffuseColor.a = max(diffuseColor.a, vSolid);\n#include <alphatest_fragment>');
+  };
+  m.customProgramCacheKey = () => 'treeDepth';
+  return leaf.userData.treeDepth = m;
+}
+
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
   g.userData.blist = B;
@@ -1692,7 +1719,17 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     }
     if (own) { const lite = M.treeLite || (M.treeLite = [oakGeo(11, true), oakGeo(23, true), oakGeo(37, true), cedarGeo(5, true), cedarGeo(9, true), mesquiteGeo(3, true), mesquiteGeo(17, true), scrubGeo(4), scrubGeo(12)]);
       g.userData.treeLOD = cm.map((m, v) => ({ m, full: kinds[v].crown, lite: lite[v].crown })).concat(wm.map((m, v) => ({ m, full: kinds[v].wood, lite: lite[v].wood }))); }   // (zoomed far out: simpler crowns and trunks)
-    for (let v = 0; v < kinds.length; v++) { if (!cnt[v]) continue; cm[v].count = wm[v].count = cnt[v]; cm[v].castShadow = shadow; cm[v].receiveShadow = true; cm[v].customDepthMaterial = leaf.userData.depth; wm[v].castShadow = shadow && Q.shadows > 1; g.add(cm[v], wm[v]); }
+    for (let v = 0; v < kinds.length; v++) { if (!cnt[v]) continue; cm[v].count = wm[v].count = cnt[v]; cm[v].castShadow = shadow; cm[v].receiveShadow = true; cm[v].customDepthMaterial = leaf.userData.depth; wm[v].castShadow = shadow && Q.shadows > 1; g.add(cm[v], wm[v]);
+      // crown and trunk both cast (high setting) and stand the same way (not a winter mesquite's shrunken crown): one shadow
+      // draw for both, drawn only in the shadow passes (game.js shows the `shadowOnly` meshes just for those)
+      const a = cm[v].instanceMatrix.array, b = wm[v].instanceMatrix.array; let same = wm[v].castShadow;
+      for (let i = 0; same && i < cnt[v] * 16; i++) if (a[i] !== b[i]) same = false;
+      if (!same) continue;
+      const sp = new THREE.InstancedMesh(treeShadowGeo(kinds[v]), leaf, cnt[v]); sp.instanceMatrix.array.set(a.subarray(0, cnt[v] * 16));
+      sp.castShadow = true; sp.customDepthMaterial = treeShadowMaterial(leaf); sp.visible = false; sp.raycast = () => {}; sp.userData.src = [cm[v], wm[v]];
+      cm[v].castShadow = wm[v].castShadow = false; g.add(sp); (g.userData.shadowOnly || (g.userData.shadowOnly = [])).push(sp);
+      if (own) g.userData.treeLOD.push({ m: sp, full: sp.geometry, lite: treeShadowGeo(M.treeLite[v]) });
+    }
   }
   if (shrubs.length) {
     const sm = new THREE.InstancedMesh(M.shrubGeo || (M.shrubGeo = shrubGeo()), leaf, shrubs.length);
