@@ -33,6 +33,13 @@ const QS = {
 };
 let qName = localStorage.getItem(QKEY) || (touch ? 'medium' : 'high');
 let Q = QS[qName] || QS.high;
+// player settings (round 34), kept in localStorage 'flowtown.set': traffic view at the start, edge scroll, inverted tilt,
+// 12 or 24 hour clock, mph or km/h, the colour-blind traffic palette (blue to orange). Sound, night and graphics keep their own keys.
+const SET_KEY = 'flowtown.set';
+const SET = Object.assign({ view: false, edge: false, invTilt: false, clock: 12, units: 'mph', cb: false }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })());
+const saveSet = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(SET)); } catch (e) { /* storage full */ } };
+const tiltK = () => SET.invTilt ? -1 : 1;
+const speedTxt = v => SET.units === 'kmh' ? Math.round((v || 0) * 3.6) + ' km/h' : Math.round((v || 0) * 2.237) + ' mph';
 
 // ---------------- renderer + scene ----------------
 const canvas = $('view');
@@ -269,7 +276,7 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   net = new Net(); city = createCity(net, seed); city.coreR = 0;
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
   S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false, name: '' };   // (no name yet: the player names it before it's played)
-  law = createLaw(net, city, life); life.onCarOut = c => law.carOut(c);
+  law = createLaw(net, city, life); law.speedTxt = v => speedTxt(v); life.onCarOut = c => law.carOut(c);
   life.T = S.time; net.day = S.time / DAY; life.startTown(); for (const e of net.edges.values()) e.born = -40;   // (the town's own roads are old)
   city.sync(); life.sync(); lifeVer = city.ver;
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
@@ -284,7 +291,7 @@ function load(d = readSave(slot)) {
     const s = Object.assign({ speed: 1, over: false, flow: 1 }, d.s); s.over = false; n.day = s.time / DAY;
     if (c.ensureLots()) c.sync();   // towns from before parking lots get them now
     const l = createLife(n, c, d.city.seed); l.T = s.time; l.load(d.life);
-    const w = createLaw(n, c, l);
+    const w = createLaw(n, c, l); w.speedTxt = v => speedTxt(v);
     firstCity = true; schoolKey = '';
     net = n; city = c; S = s; life = l; law = w; lifeVer = city.ver;
     net.onDone = car => life.carDone(car); life.onCarOut = car => law.carOut(car);
@@ -838,12 +845,17 @@ function laneLoad(l) {   // 0 free .. 1 jammed
   const dens = Math.min(1, occ / Math.max(8, l.len)), sp = 1 - Math.min(1, l.spd / l.vmax);
   return Math.min(1, Math.max(dens * .9 * (sp + .2), slow ? .5 + slow * .1 : 0, sp * .6 * Math.min(1, l.cars.length / 2)));
 }
+// free (0) .. jammed (1): green, yellow, red; or, for colour-blind players, sky blue, yellow, orange
+function loadColour(j) {
+  if (SET.cb) return j < .5 ? [.27 + j * 1.36, .65 + j * .5, .95 - j * 1.2] : [.95, .9 - (j - .5) * 1.1, .35 - (j - .5) * .6];
+  return [j < .5 ? .2 + j * 1.6 : 1, Math.max(.08, j < .5 ? .85 : .85 - (j - .5) * 1.6), Math.max(.05, .25 - j * .2)];
+}
 function paintOverlay() {
   if (!overlay || !overlay.visible) return;
   const c = overlay.geometry.attributes.color;
   for (const [ls, start, n] of overlay.userData.spans) {
-    let j = 0; for (const l of ls) j = Math.max(j, laneLoad(l)); const r = j < .5 ? .2 + j * 1.6 : 1, g = j < .5 ? .85 : .85 - (j - .5) * 1.6, b = .25 - j * .2;
-    for (let k = 0; k < n; k++) c.setXYZ(start + k, r, Math.max(.08, g), Math.max(.05, b));
+    let j = 0; for (const l of ls) j = Math.max(j, laneLoad(l)); const [r, g, b] = loadColour(j);
+    for (let k = 0; k < n; k++) c.setXYZ(start + k, r, g, b);
   }
   c.needsUpdate = true;
 }
@@ -1211,6 +1223,7 @@ function drawCard() {
     if (home) rows += `<span>Lives at</span><b class="link" data-b="${home.id}">${esc(life.address(home))}</b>`;
     else if (p.guest) rows += `<span>From</span><b>Out of town</b>`;
     if (!p.kid) rows += `<span>Car</span><b>${p.car && net.cars.includes(p.car) ? esc(aCar(p.car)) + ', ' : ''}${p.ins ? 'insured' : 'no insurance'}, ${p.reg ? 'tags current' : 'tags expired'}</b>`;
+    { const c = p.car && net.cars.includes(p.car) && !p.car.hide ? p.car : null; if (c) rows += `<span>Speed</span><b>${speedTxt(c.v)}</b>`; }
     if (p.temper > .955 && !p.kid) rows += `<span>Driving</span><b>Reckless</b>`; else if (p.temper > .7 && !p.kid) rows += `<span>Driving</span><b>Heavy right foot</b>`;
     C.innerHTML = `<div class="ch"><div><h4>${esc(p.fn + ' ' + p.ln)}</h4><div class="sub">${p.age} · ${esc(role)}</div></div><button class="x" data-act="close">${X_ICON}</button></div>
       <div class="doing">${esc(unitDoing(p.id) || (p.wanted && p.car ? 'Running from the police' : life.doing(p)))}</div><div class="rows">${rows}</div>
@@ -1243,7 +1256,11 @@ function drawCard() {
     <div class="rows"><span>Home now</span><b>${inside}</b></div>
     <div class="staff">${res.slice(0, 40).map(p => `<div data-p="${p.id}"><b>${esc(p.fn + ' ' + p.ln)}</b><span>${p.work ? esc(life.title(p)) : p.kid ? 'Student' : p.ret ? 'Retired' : 'Looking for work'}</span><i class="${p.state === 'in' && p.at === b.id ? 'in' : ''}"></i></div>`).join('')}</div>`;
 }
-const hhmm = h => { h = ((h % 24) + 24) % 24; const H = Math.floor(h), m = Math.round((h - H) * 60); return (H % 12 || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + (H < 12 ? ' am' : ' pm'); };
+const hhmm = h => {
+  h = ((h % 24) + 24) % 24; let H = Math.floor(h), m = Math.round((h - H) * 60); if (m === 60) { H = (H + 1) % 24; m = 0; }
+  if (SET.clock === 24) return String(H).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  return (H % 12 || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + (H < 12 ? ' am' : ' pm');
+};
 $('card').addEventListener('click', e => {
   const t = e.target.closest('[data-act],[data-b],[data-p]'); if (!t) return;
   if (t.dataset.act === 'close') return select(null);
@@ -1341,7 +1358,7 @@ canvas.addEventListener('pointermove', e => {
     let da = ang - pinch.ang; da = Math.atan2(Math.sin(da), Math.cos(da));
     const tilting = Math.abs(my - pinch.my) > 2 * Math.abs(d - pinch.d) && Math.abs(a.y - pinch.ay - (b.y - pinch.by)) < 14;   // both fingers slide together
     cam.dist *= pinch.d / Math.max(10, d); cam.yaw += da;
-    if (tilting) cam.pitch += (my - pinch.my) * .0045;
+    if (tilting) cam.pitch += (my - pinch.my) * .0045 * tiltK();
     pinch.d = d; pinch.ang = ang; pinch.my = my; pinch.ay = a.y; pinch.by = b.y; fly = zoomTo = coast = null; if (Math.abs(da) > .002) followUserT = 4;
     placeCamera(); const g = groundAt(mx, my); if (g && pinch.g0 && !tilting) { cam.x += pinch.g0[0] - g[0]; cam.z += pinch.g0[1] - g[1]; placeCamera(); }
     if (tilting) pinch.g0 = groundAt(mx, my);
@@ -1362,10 +1379,10 @@ canvas.addEventListener('pointermove', e => {
     else if (drag.start) { T.draw = { a: drag.start, b: g }; pin.visible = false; previewRoad(drag.start, g, null); }
     return;
   }
-  if (drag.btn === 2 || (drag.btn === 0 && e.shiftKey && e.pointerType === 'mouse')) { cam.yaw -= (e.movementX || 0) * .006; cam.pitch += (e.movementY || 0) * .005; placeCamera(); return; }
+  if (drag.btn === 2 || (drag.btn === 0 && e.shiftKey && e.pointerType === 'mouse')) { cam.yaw -= (e.movementX || 0) * .006; cam.pitch += (e.movementY || 0) * .005 * tiltK(); placeCamera(); return; }
   if (follow != null && drag.moved > 6) {   // following: a drag swings the camera round them
     const lx = drag.lx ?? drag.x0, ly = drag.ly ?? drag.y0; drag.lx = e.clientX; drag.ly = e.clientY;
-    cam.yaw -= (e.clientX - lx) * .008; cam.pitch += (e.clientY - ly) * .004; followUserT = 4; placeCamera(); return;
+    cam.yaw -= (e.clientX - lx) * .008; cam.pitch += (e.clientY - ly) * .004 * tiltK(); followUserT = 4; placeCamera(); return;
   }
   if (drag.moved > 6 && drag.g0) {
     const g = groundAt(e.clientX, e.clientY);
@@ -1438,13 +1455,19 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); edgeM = null; });
+let edgeM = null;   // where the mouse is in the window (for edge scroll); null once it leaves
+addEventListener('pointermove', e => { if (e.pointerType === 'mouse') edgeM = [e.clientX, e.clientY]; }, { passive: true });
+document.addEventListener('mouseout', e => { if (!e.relatedTarget) edgeM = null; });
 function keyMove(dt) {
   let mx = 0, mz = 0, ry = 0, rp = 0, z = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
   if (keys.has('KeyQ')) ry += 1; if (keys.has('KeyE')) ry -= 1; if (keys.has('KeyR')) rp += 1; if (keys.has('KeyF')) rp -= 1;
   if (keys.has('KeyZ') || keys.has('Equal')) z -= 1; if (keys.has('KeyX') || keys.has('Minus')) z += 1;
+  if (SET.edge && edgeM && !drag && !ptrs.size && !document.querySelector('.screen.show')) {   // edge scroll: the mouse resting at the edge of the window
+    const E = 14; if (edgeM[0] < E) mx -= 1; else if (edgeM[0] > innerWidth - 1 - E) mx += 1; if (edgeM[1] < E) mz -= 1; else if (edgeM[1] > innerHeight - 1 - E) mz += 1;
+  }
   if (!mx && !mz && !ry && !rp && !z) return;
   const sp = cam.dist * 1.2 * dt, c = Math.cos(cam.yaw), s = Math.sin(cam.yaw);
   cam.x += (mx * c + mz * s) * sp; cam.z += (-mx * s + mz * c) * sp; cam.yaw += ry * dt * 1.6; cam.pitch += rp * dt; cam.dist *= Math.exp(z * dt * 1.5);
@@ -1454,7 +1477,8 @@ function keyMove(dt) {
 // ---------------- HUD ----------------
 function toast(msg, bad = false) { const t = $('toast'); t.textContent = msg; t.classList.toggle('bad', bad); t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800); }
 function setSpeed(v) { if (v) S.lastSpeed = v; S.speed = v; for (const b of document.querySelectorAll('#speed button')) b.classList.toggle('on', +b.dataset.speed === v); if ($('pauseBtn')) spdTiles(); }
-function toggleView() { S.view = !S.view; $('viewBtn').classList.toggle('on', S.view); $('viewTile').classList.toggle('on', S.view); if (overlay) overlay.visible = S.view; paintOverlay(); }
+function setView(v) { S.view = !!v; $('viewBtn').classList.toggle('on', S.view); $('viewTile').classList.toggle('on', S.view); if (overlay) overlay.visible = S.view; paintOverlay(); }
+function toggleView() { setView(!S.view); }
 for (const b of document.querySelectorAll('#tools button[data-tool]')) b.addEventListener('click', () => { setTool(b.dataset.tool); sound.start(); });
 // (acts on touch-down as well as click: on iPhones a tap on the pause button's icon didn't always come through as a click)
 for (const b of document.querySelectorAll('#speed button')) { const go = () => setSpeed(+b.dataset.speed); b.addEventListener('pointerdown', go); b.addEventListener('click', go); }
@@ -1469,7 +1493,9 @@ const fmt = n => n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 const money = n => Math.floor(n).toLocaleString('en-US');
 function hud() {
   const h = (S.time / DAY * 24) % 24, day = Math.floor(S.time / DAY) + 1;
-  $('clock').textContent = String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor(h % 1 * 60)).padStart(2, '0');
+  { const H = Math.floor(h), mm = String(Math.floor(h % 1 * 60)).padStart(2, '0'), el = $('clock');
+    const t = SET.clock === 24 ? String(H).padStart(2, '0') + ':' + mm : (H % 12 || 12) + ':' + mm + '<small>' + (H < 12 ? 'am' : 'pm') + '</small>';
+    if (el._t !== t) { el._t = t; el.innerHTML = t; } }
   $('day').textContent = 'DAY ' + day; if ($('town').textContent !== S.name) $('town').textContent = S.name;
   $('sCoins').textContent = money(life.coins);
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
@@ -1872,7 +1898,7 @@ function drawJams(t) {
   jamMarks.forEach((m, i) => {
     const it = list[i]; m.visible = !!it; if (!it) return;
     const [n, q] = it, c = n.ring ? net.ringCenter(n.ring) : [n.x, n.z], r = 10 + Math.min(14, q * 1.2);
-    m.position.set(c[0], .4, c[1]); m.scale.set(r, 1, r); m.material.opacity = (.16 + .14 * Math.sin(t * 5)) * Math.min(1, q / 6);
+    m.position.set(c[0], .4, c[1]); m.scale.set(r, 1, r); m.material.color.setHex(SET.cb ? 0xff7a10 : 0xff3020); m.material.opacity = (.16 + .14 * Math.sin(t * 5)) * Math.min(1, q / 6);
   });
 }
 // day and night. Night is a soft moonlit blue (never black) so the city stays readable;
@@ -2311,17 +2337,26 @@ const show = (id, v) => $(id).classList.toggle('show', v);
 function showMenu(v) { show('menu', v); if (v) { S.menuSpeed = S.speed; setSpeed(0); } else setSpeed(S.menuSpeed ?? 1); }   // (paused before the menu: still paused after)
 $('menuBtn').onclick = () => showMenu(true);
 $('closeBtn').onclick = () => showMenu(false);
-$('menuSetBtn').onclick = () => { show('menu', false); settingsFrom = 'menu'; show('settings', true); };
-$('setBtn').onclick = () => { settingsFrom = null; show('settings', true); };
+$('menuSetBtn').onclick = () => { show('menu', false); settingsFrom = 'menu'; optsShow(); show('settings', true); };
+$('setBtn').onclick = () => { settingsFrom = null; optsShow(); show('settings', true); };
 $('setBack').onclick = () => { show('settings', false); if (settingsFrom) show(settingsFrom, true); };
 $('credBtn').onclick = () => show('credits', true);
 $('credBack').onclick = () => show('credits', false);
 $('quitBtn').onclick = () => { save(); show('menu', false); toTitle(); };
-const soundTxt = () => { $('soundBtn').textContent = sound.on ? 'Sound on' : 'Sound off'; $('soundBtn').classList.toggle('on', sound.on); };
-const nightTxt = () => { $('nightBtn').textContent = nightOn ? 'Night on' : 'Night off'; $('nightBtn').classList.toggle('on', nightOn); };
-soundTxt(); nightTxt();
-$('nightBtn').onclick = () => { nightOn = !nightOn; localStorage.setItem('flowtown.night', nightOn ? '1' : '0'); nightTxt(); };
-$('soundBtn').onclick = () => { sound.toggle(); soundTxt(); };
+// the two-way choices in Settings: each row is data-k (the setting) with buttons data-val (JSON, else plain text)
+const optGet = k => k === 'sound' ? sound.on : k === 'night' ? nightOn : SET[k];
+function optSet(k, v) {
+  if (k === 'sound') { if (sound.on !== v) sound.toggle(); if (v) sound.start(); return; }
+  if (k === 'night') { nightOn = v; localStorage.setItem('flowtown.night', v ? '1' : '0'); return; }
+  SET[k] = v; saveSet();
+  if (k === 'view' && !titleUp) setView(v);   // (the choice also switches it now)
+  if (k === 'cb') paintOverlay();
+  if (k === 'clock' || k === 'units') { hud(); if (sel) drawCard(); }
+}
+const optVal = b => { try { return JSON.parse(b.dataset.val); } catch (e) { return b.dataset.val; } };
+function optsShow() { for (const row of document.querySelectorAll('#settings .opt')) for (const b of row.querySelectorAll('button')) b.classList.toggle('on', optVal(b) === optGet(row.dataset.k)); }
+for (const row of document.querySelectorAll('#settings .opt')) for (const b of row.querySelectorAll('button')) b.onclick = () => { optSet(row.dataset.k, optVal(b)); optsShow(); };
+optsShow();
 for (const r of document.querySelectorAll('#vols input')) { r.value = Math.round((sound.vol[r.dataset.v] ?? .8) * 100); r.oninput = () => { sound.start(); sound.setVol(r.dataset.v, r.value / 100); }; }
 for (const b of document.querySelectorAll('#qRow button')) { b.classList.toggle('on', b.dataset.q === qName); b.onclick = () => { localStorage.setItem(QKEY, b.dataset.q); save(); location.reload(); }; }
 $('resetBtn').onclick = () => {
@@ -2462,7 +2497,7 @@ function play() {
   const goal = S.cam ? { x: S.cam[0], z: S.cam[1], dist: S.cam[2], yaw: S.cam[3], pitch: S.cam[4] } : HOME_CAM;
   flyTo(goal, 1.6);
   setTimeout(() => { show('title', false); document.body.classList.remove('titleUp'); }, 650);
-  setSpeed(S.titleSpeed || S.speed || 1);
+  setSpeed(S.titleSpeed || S.speed || 1); setView(SET.view);
 }
 $('playBtn').onclick = () => { if (importing) { importing = null; titleButtons(); } if (S.name && hadSave) play(); else askName(play); };
 function titleCam(dt) {   // a slow circle round the middle of town, low enough to see the streets
@@ -2552,7 +2587,7 @@ window.FT = {
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
-  soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; },
+  soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },
   pickAt(sx, sy) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(sx / innerWidth * 2 - 1, -(sy / innerHeight) * 2 + 1), camera); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => [h.object.type, h.object.geometry && h.object.geometry.type, h.object.material && (h.object.material.type + ':' + (h.object.material.color ? h.object.material.color.getHexString() : '')), +h.distance.toFixed(1), h.point.toArray().map(v => +v.toFixed(1)), h.object.count]); },
   closeCam(x, y, z, tx, ty, tz) { closeV = x == null ? null : [x, y, z, tx, ty, tz]; },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },

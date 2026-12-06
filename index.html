@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=61","./city.js":"./city.js?v=61","./draw.js":"./draw.js?v=61","./sky.js":"./sky.js?v=61","./life.js":"./life.js?v=61","./police.js":"./police.js?v=61","./scenery.js":"./scenery.js?v=61","./parking.js":"./parking.js?v=61","./layout.js":"./layout.js?v=61","./sound.js":"./sound.js?v=61","./rail.js":"./rail.js?v=61","./country.js":"./country.js?v=61"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=62","./city.js":"./city.js?v=62","./draw.js":"./draw.js?v=62","./sky.js":"./sky.js?v=62","./life.js":"./life.js?v=62","./police.js":"./police.js?v=62","./scenery.js":"./scenery.js?v=62","./parking.js":"./parking.js?v=62","./layout.js":"./layout.js?v=62","./sound.js":"./sound.js?v=62","./rail.js":"./rail.js?v=62","./country.js":"./country.js?v=62"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -183,9 +183,27 @@
   .screen .panel { animation:pop .22s cubic-bezier(.2,.8,.2,1); }
   @keyframes pop { from { transform:translateY(14px) scale(.97); } to { transform:none; } }
   .panel.credits .keys { font-size:15px; }
+  #settings .panel { width:min(820px, 94vw); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; }
+  .setCols { display:grid; grid-template-columns:1fr 1fr; gap:0 28px; }
+  .setCols > div > h3:first-child { margin-top:0; }
   #settings .seg { margin-bottom:4px; }
+  .opt { display:grid; grid-template-columns:9em 1fr; align-items:center; gap:10px; margin-bottom:6px; font-size:13px; font-weight:800; }
+  #settings .opt .seg { margin:0; } .opt .seg button { height:36px; font-size:13px; padding:0 6px; }
+  .opt .seg button.sw { display:flex; align-items:center; justify-content:center; gap:6px; }
+  .sw i { width:16px; height:8px; border-radius:2px; flex:none; }
+  .sw i.gr { background:linear-gradient(90deg, #33d940 0 33%, #ffd919 33% 66%, #ff1f0d 66%); }
+  .sw i.bo { background:linear-gradient(90deg, #45a6f2 0 33%, #f2e042 33% 66%, #f26b0d 66%); }
+  #clock small { font-size:.55em; margin-left:3px; }
+  .opt .seg button { white-space:nowrap; }
+  @media (max-width:900px) {
+    .setCols { grid-template-columns:1fr; }
+    .setCols > div + div > h3:first-child { margin-top:16px; }
+    #settings .panel { width:min(460px, 94vw); }
+  }
+  @media (max-width:760px) { #settings .panel { padding:20px 18px 18px; } }
+  @media (max-width:480px) { .opt { grid-template-columns:1fr; gap:4px; margin-bottom:8px; } }
   .vols { display:grid; gap:8px; margin-top:8px; }
-  .vols label { display:grid; grid-template-columns:9.5em 1fr; align-items:center; gap:10px; font-size:13px; font-weight:800; }
+  .vols label { display:grid; grid-template-columns:9em 1fr; align-items:center; gap:10px; font-size:13px; font-weight:800; }
   .vols input { -webkit-appearance:none; appearance:none; height:14px; border-radius:7px; background:var(--tile); margin:0; }
   .vols input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
   .vols input::-moz-range-thumb { width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
@@ -487,23 +505,40 @@
 
 <div id="settings" class="screen">
   <div class="panel dark">
-    <h3>Graphics</h3>
-    <div class="seg" id="qRow"><button data-q="high">High</button><button data-q="medium">Medium</button><button data-q="low">Low</button></div>
-    <h3>Sound and sky</h3>
-    <div class="seg"><button id="soundBtn">Sound on</button><button id="nightBtn">Night on</button></div>
-    <div class="vols" id="vols">
-      <label>Traffic<input type="range" min="0" max="100" data-v="traffic"></label>
-      <label>Town and country<input type="range" min="0" max="100" data-v="ambience"></label>
-      <label>Effects<input type="range" min="0" max="100" data-v="effects"></label>
-    </div>
-    <h3>Controls</h3>
-    <div class="keys">
-      <b>Move</b><span>Drag, or W A S D</span>
-      <b>Turn and tilt</b><span>Right-drag, Q E, or two fingers</span>
-      <b>Zoom</b><span>Scroll, pinch or double tap</span>
-      <b>Tools</b><span>B, 1 to 7, Esc to drop</span>
-      <b>Look at</b><span>Tap a car, a person or a building</span>
-      <b>Pause</b><span>Space</span>
+    <div class="setCols">
+      <div>
+        <h3>Graphics</h3>
+        <div class="seg" id="qRow"><button data-q="high">High</button><button data-q="medium">Medium</button><button data-q="low">Low</button></div>
+        <h3>Sound</h3>
+        <div class="opt" data-k="sound"><span>Sound</span><div class="seg"><button data-val="true">On</button><button data-val="false">Off</button></div></div>
+        <div class="vols" id="vols">
+          <label>Master<input type="range" min="0" max="100" data-v="master"></label>
+          <label>Traffic<input type="range" min="0" max="100" data-v="traffic"></label>
+          <label>Town and country<input type="range" min="0" max="100" data-v="ambience"></label>
+          <label>Effects<input type="range" min="0" max="100" data-v="effects"></label>
+        </div>
+        <h3>Camera</h3>
+        <div class="opt" data-k="edge"><span>Edge scroll</span><div class="seg"><button data-val="true">On</button><button data-val="false">Off</button></div></div>
+        <div class="opt" data-k="invTilt"><span>Tilt</span><div class="seg"><button data-val="false">Normal</button><button data-val="true">Inverted</button></div></div>
+      </div>
+      <div>
+        <h3>Display</h3>
+        <div class="opt" data-k="night"><span>Night</span><div class="seg"><button data-val="true">On</button><button data-val="false">Off</button></div></div>
+        <div class="opt" data-k="view"><span>Traffic view</span><div class="seg"><button data-val="false">Off at start</button><button data-val="true">On at start</button></div></div>
+        <div class="opt" data-k="cb"><span>Traffic colours</span><div class="seg"><button data-val="false" class="sw"><i class="gr"></i>Standard</button><button data-val="true" class="sw"><i class="bo"></i>Colour-blind</button></div></div>
+        <div class="opt" data-k="clock"><span>Clock</span><div class="seg"><button data-val="12">12 hour</button><button data-val="24">24 hour</button></div></div>
+        <div class="opt" data-k="units"><span>Speeds</span><div class="seg"><button data-val="mph">mph</button><button data-val="kmh">km/h</button></div></div>
+        <h3>Controls</h3>
+        <div class="keys">
+          <b>Move</b><span>Drag, or W A S D</span>
+          <b>Turn and tilt</b><span>Right-drag, Q E R F, or two fingers</span>
+          <b>Zoom</b><span>Scroll, pinch or double tap</span>
+          <b>Tools</b><span>B, 1 to 7, Esc to drop</span>
+          <b>Traffic view</b><span>T</span>
+          <b>Look at</b><span>Tap a car, a person or a building</span>
+          <b>Pause</b><span>Space</span>
+        </div>
+      </div>
     </div>
     <div class="btns">
       <button id="setBack" class="main">Back</button>
@@ -525,6 +560,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=61"></script>
+<script type="module" src="game.js?v=62"></script>
 </body>
 </html>

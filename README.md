@@ -800,3 +800,16 @@ On the phone the ground went from 136 to 93 ms and the sky from 26 to 4.5 ms of 
 **What's still expensive** (for later rounds): on both profiles the town's buildings and trees in the main picture are most of the graphics work; on the processor, after drawing, the traffic simulation is the biggest job (about a third of the phone's frame while playing), and route finding is about a fifth of that.
 
 Tests after round 33: browser play test passed all 24 checks on the medium setting and all 24 on high; the offline test passed all 20; the soak test passed (60 random actions at desktop and phone size, no errors, GPU memory steady), and a 30-action soak on the high setting passed too. The traffic, people and town code wasn't touched; `sim`, `life`, `law`, `lanes`, `bridge`, `build` and `grow` ran as before, and `cars` reports the same kinds of walker and lane-change notes as the old code does (it varies run to run).
+
+### Round 34: a proper Settings screen
+
+The Settings screen (from the title or the pause menu) is now one road-sign panel with everything a player might want to change. Every choice is saved in the browser and comes back next time.
+
+- **Sound:** sound on/off, and four volume sliders: **Master** (new: everything at once), **Traffic**, **Town and country** and **Effects**.
+- **Graphics:** High / Medium / Low, as before.
+- **Camera:** **Edge scroll** (new, off unless you turn it on: rest the mouse at the edge of the window and the map slides that way; it stops when the mouse leaves the window or a menu is open) and **Tilt** Normal / Inverted (flips which way dragging up and down tilts the view, with the mouse and with two fingers).
+- **Display:** Night on/off (as before), **Traffic view** off or on when you start playing (picking it also switches it right away), **Traffic colours** Standard (green to red) or **Colour-blind** (sky blue to yellow to orange, which people with red-green colour blindness can tell apart; the jam rings turn orange too), **Clock** 12 hour (10:11 am) or 24 hour (10:11) on the sign and in the shop and work hours, and **Speeds** in mph or km/h.
+- New places speeds show up: a driver's card now has a **Speed** row, and a radar stop on the police scanner says how fast they were going.
+- On a computer the panel is two columns and fits without scrolling; on a phone it's one column that scrolls inside the panel.
+
+New test: `node tests/settings.cjs` presses every choice, checks it's saved and survives a reload, and checks each one does its job (24 hour and 12 hour clock, km/h and mph on a driver card, no green in the colour-blind traffic view, traffic view on at the start, edge scroll moves the camera and stops when switched off, inverted and normal tilt, the panel fits on desktop and phone with no label cut off).
