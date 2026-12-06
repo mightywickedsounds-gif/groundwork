@@ -1,4 +1,4 @@
-// Flowtown: keep a growing city's traffic moving.
+// Gridlock: keep a growing city's traffic moving.
 import * as THREE from 'three';
 import { Net, ONEWAY_W, WALK_W, along, halfW } from './net.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';

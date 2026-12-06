@@ -1,4 +1,6 @@
-# Flowtown
+# Gridlock
+
+(Called Flowtown until round 30.)
 
 A town-building and traffic game you play in the browser. You start with a crossroads village in the Central Texas Hill Country: a handful of streets, a few shops and a dozen families. Every person in town has a name, a home, a job and a boss, and drives (or walks) to work, lunch and the shops. Businesses earn coins while their staff are in; you collect it, upgrade them, open new ones, build roads, buy land and add a police station, a fire station and a hospital. Police hide and run radar, pull people over, chase robbers and carjackers; crashes bring police, fire engines and ambulances.
 
@@ -727,7 +729,7 @@ Tests after round 29: the browser play test passes every check (roundabouts, lig
 
 ### Round 30: getting ready to sell (Steam + a free web demo)
 
-The owner wants Flowtown released as a real game that makes money. The plan chosen: sell it on Steam (PC and Mac, one price), with a free web demo that points players to the Steam page. This round did the groundwork that every store needs.
+The owner wants the game released as a real game that makes money. The plan chosen: sell it on Steam (PC and Mac, one price), with a free web demo that points players to the Steam page. This round did the groundwork that every store needs.
 
 - **Nothing loads from other websites any more.** The 3D engine (three.js) used to be fetched from a public code site each time the game started. It's now packed inside the game (`lib/three/`, about 850 KB, only the parts the game uses). Steam, an offline desktop app and most game sites need this. It also means the game no longer breaks if that site is slow or down.
 - **A tutorial for first-time players.** A small white sign at the top of the screen gives one short instruction at a time, and the button to press blinks with a yellow ring:
@@ -739,3 +741,4 @@ The owner wants Flowtown released as a real game that makes money. The plan chos
   6. "Nice. Follow the goal sign", and it's done.
   The steps follow the goals the game already had, so the coins from each goal still come in. Skip works at any time. It shows once per player (not again for a new city), and players whose town is already past these goals never see it.
 - **`RELEASE.md`:** the full checklist to get onto Steam: the paperwork only the owner can do (Steam account, $100 fee, bank and tax details, the 30-day wait), the desktop app version, Steam Cloud saves and achievements, the demo, the store page (trailer, screenshots, capsule images), pricing, and the order of the next rounds. It also covers the open question of the free copy on GitHub (the repository is public, so anyone can play or copy the full game today).
+- **New name: Gridlock.** The owner renamed the game. It's written "Gridlock" (browser tab, store, documents), and the green city-limit sign on the title screen reads GRIDLOCK in capitals, like a real highway sign. The town's police department, fire station, post office and library are now named after Gridlock too (in towns already saved, existing buildings keep their old names). Saved cities, settings and volume carry over: only the visible name changed. The yellow GRIDLOCK meter keeps its name, so the game's name is also the thing you're trying to avoid.

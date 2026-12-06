@@ -1,4 +1,4 @@
-# Getting Flowtown onto Steam
+# Getting Gridlock onto Steam
 
 The plan: sell the full game on Steam (PC and Mac, a one-time price), with a free web demo that sends players to the Steam page. This file lists everything that has to happen, who does it, and in what order. Tick things off as they're done.
 
@@ -11,7 +11,7 @@ The plan: sell the full game on Steam (PC and Mac, a one-time price), with a fre
 - [ ] **(owner) Decide what happens to the free copy on GitHub.** Right now the whole game is free to play at the GitHub Pages address, and the code is public, so anyone can copy it. Before the Steam launch, either:
   - make the repository private (GitHub Pages from a private repository needs a paid GitHub plan, about $4 a month), and put a demo build on itch.io instead; or
   - keep the public site, but turn it into the demo (see section 4).
-- [ ] **(owner) Check the name.** Search Steam, the app stores and a trademark search (the US trademark office's website) for "Flowtown". If another game already uses it, pick a new name before the store page goes up. Changing it later loses search traffic.
+- [ ] **(owner) Check the name.** The game is now called **Gridlock** (round 30). It's a common word, so other games have probably used it, and a plain word is hard to find in search. Search Steam, the app stores and a trademark search (the US trademark office's website) for "Gridlock" before the store page goes up. If it's taken, a short add-on keeps the name (for example "Gridlock: Hill Country" or "Gridlock Town"). Changing it after launch loses search traffic.
 
 ## 2. Steam account and paperwork (owner)
 
@@ -41,7 +41,7 @@ The plan: sell the full game on Steam (PC and Mac, a one-time price), with a fre
 - [ ] **Capsule images** (the boxes Steam shows in lists), in Steam's sizes: header 920 x 430, small 462 x 174, main 1232 x 706, vertical 748 x 896, library 600 x 900, library hero 3840 x 1240, logo.
 - [ ] **Description:** a short line ("Build the roads. Keep a Texas town moving.") and a few short paragraphs. Tags: City Builder, Simulation, Traffic, Relaxing, Building, Strategy, Singleplayer.
 - [ ] **System requirements** (from the real-computer checks).
-- [ ] **Content survey** (Steam's age-rating questions). Flowtown has police chases and crashes but nothing graphic.
+- [ ] **Content survey** (Steam's age-rating questions). Gridlock has police chases and crashes but nothing graphic.
 - [ ] **Privacy policy:** the game collects nothing, which keeps this short.
 
 ## 6. Making it worth paying for
@@ -60,7 +60,7 @@ What players will judge in reviews:
 
 ## Honest expectations
 
-Most games on Steam sell fewer than 1,000 copies. The ones that do well in this genre have a trailer that looks great in 10 seconds and thousands of wishlists before launch. Flowtown's strengths are the living town (everyone has a name and somewhere to be), the realistic look, and the police and crash stories. Those should lead every screenshot and clip.
+Most games on Steam sell fewer than 1,000 copies. The ones that do well in this genre have a trailer that looks great in 10 seconds and thousands of wishlists before launch. Gridlock's strengths are the living town (everyone has a name and somewhere to be), the realistic look, and the police and crash stories. Those should lead every screenshot and clip.
 
 ## Order of work (suggested rounds)
 
