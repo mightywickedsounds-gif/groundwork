@@ -1114,7 +1114,7 @@ function onTapWorld(x, z, sx, sy) {
 
 function collectAt(b) {
   const c = life.collect(b); if (!c) return;
-  life.stat.collected++; burst(b.x, b.z, 50, [1, .82, .2], 4); sound.coin(); gainFx(); toast('+' + money(c));
+  life.stat.collected++; coach.b = b.id; burst(b.x, b.z, 50, [1, .82, .2], 4); sound.coin(); gainFx(); toast('+' + money(c));
 }
 function select(s) {
   if (!s || !sel || s.k !== sel.k || s.id !== sel.id) setFollow(null);
@@ -1420,6 +1420,66 @@ function hud() {
   $('jamPct').textContent = Math.round(S.meter * 100) + '%';
   $('jamBar').querySelector('i').style.width = (S.meter * 100) + '%';
   $('jamBar').className = S.meter > .7 ? 'bad' : S.meter > .4 ? 'warn' : '';
+}
+
+// ---------------- first play: a small sign walks a new player through the first goals ----------------
+// (one short line at a time, pointing at the tool or the building; skip any time; shown once per player, not per city)
+const TUT = 'flowtown.tut';
+const coach = { on: localStorage.getItem(TUT) !== 'done', step: null, t: 0, cam0: null, hi: null, b: null, flew: false, seeded: false };
+const coachV = new THREE.Vector3();
+function coachHi(el) { if (coach.hi === el) return; if (coach.hi) coach.hi.classList.remove('tut'); coach.hi = el; if (el) el.classList.add('tut'); }
+function coachEnd() { coach.on = false; localStorage.setItem(TUT, 'done'); $('coach').classList.remove('show'); $('coachArrow').classList.remove('show'); coachHi(null); }
+$('coachSkip').onclick = () => { coachEnd(); sound.start(); };
+function coachPoint(x, y, z) {   // the arrow over a spot in the town (hidden when it's off screen)
+  const a = $('coachArrow');
+  if (x == null) { a.classList.remove('show'); return; }
+  coachV.set(x, y, z).project(camera);
+  const px = (coachV.x + 1) / 2 * innerWidth, py = (1 - coachV.y) / 2 * innerHeight;
+  const on = coachV.z < 1 && px > 10 && px < innerWidth - 10 && py > 40 && py < innerHeight - 10;
+  a.classList.toggle('show', on); if (on) { a.style.left = px + 'px'; a.style.top = py + 'px'; }
+}
+function coachShop() {   // a shop to point at: the one used last, else the one nearest the middle of the view
+  const was = coach.b && life.bmap.get(coach.b);
+  if (was && was.biz) return was;
+  let best = null, bd = 1e9;
+  for (const b of city.buildings) { if (!b.biz || b.biz.lvl >= 3 || !(BIZ[b.biz.t].rate || BIZ[b.biz.t].spend)) continue; const d = Math.hypot(b.x - cam.x, b.z - cam.z); if (d < bd) { bd = d; best = b; } }
+  return best;
+}
+function coachTick(dt) {
+  if (!coach.on) return;
+  const box = $('coach');
+  if (titleUp || fly) { box.classList.remove('show'); coachPoint(); return; }
+  const g = life.goalI;
+  if (coach.step === null) { if (g >= 4) return coachEnd(); coach.step = g === 0 ? 'move' : 'goal'; coach.cam0 = { ...cam }; coach.t = 0; }   // (a town already past the first goals: nothing to teach)
+  coach.t += dt;
+  let txt = '', el = null, pt = null, ok = 'Skip';
+  if (coach.step === 'move') {
+    const c = coach.cam0, moved = Math.hypot(cam.x - c.x, cam.z - c.z) > 30 || Math.abs(cam.dist / c.dist - 1) > .2 || Math.abs(Math.atan2(Math.sin(cam.yaw - c.yaw), Math.cos(cam.yaw - c.yaw))) > .35;
+    txt = touch ? 'Drag to move, pinch to zoom' : 'Drag to move, scroll to zoom';
+    if ((moved && coach.t > 1.5) || coach.t > 12) { coach.step = 'goal'; coach.t = 0; }
+  } else if (g === 0) {
+    const b = coachShop();
+    if (b && !coach.seeded) { coach.seeded = true; if ((b.biz.cash || 0) < Math.max(12, life.cashCap(b) * .12)) b.biz.cash = Math.round(life.cashCap(b) * .35); }   // (a first coin to collect right away)
+    if (b && !coach.flew && Math.hypot(b.x - cam.x, b.z - cam.z) > cam.dist * .6) { coach.flew = true; flyTo({ x: b.x, z: b.z, dist: Math.min(cam.dist, 180) }, 1.2); }
+    if (b) { coach.b = b.id; pt = [b.x, b.h + 3 + Math.max(2.4, Math.min(14, cam.dist * .025)) * 1.3, b.z]; }
+    txt = 'Tap the coin to collect';
+  } else if (g === 1) {
+    const s = sel && sel.k === 'b' && life.bmap.get(sel.id);
+    if (s && s.biz) { el = document.querySelector('#card [data-act="upgrade"]'); txt = el && el.disabled ? 'Not enough coins yet' : 'Tap Upgrade'; }
+    else { const b = coachShop(); if (b) pt = [b.x, b.h + 2, b.z]; txt = 'Tap a shop'; }
+  } else if (g === 2) {
+    if (T.tool === 'road' || T.tool === 'curve') txt = touch ? 'Hold, then drag to draw a road' : 'Click to start, click to end';
+    else { txt = 'Pick Road'; el = document.querySelector('#tools [data-tool="road"]'); }
+  } else if (g === 3) {
+    if (T.tool === 'build') txt = 'Tap a street to build';
+    else { txt = 'Pick Build'; el = document.querySelector('#tools [data-tool="build"]'); }
+  } else {
+    if (coach.step !== 'end') { coach.step = 'end'; coach.t = 0; }
+    txt = 'Nice. Follow the goal sign'; ok = 'OK'; el = $('goal');
+    if (coach.t > 9) return coachEnd();
+  }
+  $('coachTxt').textContent = txt; $('coachSkip').textContent = ok; box.classList.add('show');
+  coachHi(el); pt ? coachPoint(...pt) : coachPoint();
 }
 
 // ---------------- simulation tick ----------------
@@ -2276,7 +2336,7 @@ function frame(now) {
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
   if (railG) { railG.tick(0, S.time, now / 1000); const h = railG.hornDue(); if (h) sound.trainHorn(h.x, h.z); }
   updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
-  skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); coachTick(rdt); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
@@ -2295,6 +2355,7 @@ requestAnimationFrame(frame);
 window.FT = {
   frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
+  get coach() { return coach; }, coachTick,
   get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },

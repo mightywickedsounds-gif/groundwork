@@ -1,0 +1,72 @@
+# Getting Flowtown onto Steam
+
+The plan: sell the full game on Steam (PC and Mac, a one-time price), with a free web demo that sends players to the Steam page. This file lists everything that has to happen, who does it, and in what order. Tick things off as they're done.
+
+**Who does what.** Anything marked **(owner)** needs you: payments, your ID, bank and tax details, and signing agreements. Everything else can be done in these rounds.
+
+## 1. Before anything else
+
+- [x] **Nothing loads from other websites.** The 3D engine (three.js) used to come from a public code site. It's now packed inside the game (`lib/three/`), which Steam and offline play need. (Round 30)
+- [x] **First-play tutorial.** A new player is walked through moving the map, collecting a coin, upgrading a shop, drawing a road and opening a business. (Round 30)
+- [ ] **(owner) Decide what happens to the free copy on GitHub.** Right now the whole game is free to play at the GitHub Pages address, and the code is public, so anyone can copy it. Before the Steam launch, either:
+  - make the repository private (GitHub Pages from a private repository needs a paid GitHub plan, about $4 a month), and put a demo build on itch.io instead; or
+  - keep the public site, but turn it into the demo (see section 4).
+- [ ] **(owner) Check the name.** Search Steam, the app stores and a trademark search (the US trademark office's website) for "Flowtown". If another game already uses it, pick a new name before the store page goes up. Changing it later loses search traffic.
+
+## 2. Steam account and paperwork (owner)
+
+- [ ] Sign up at partner.steamgames.com (Steamworks), sign the distribution agreement.
+- [ ] Bank details, tax interview (US: a W-9 form), identity check.
+- [ ] Pay the Steam Direct fee: **$100** for this game. Steam pays it back once the game has sold $1,000.
+- [ ] Steam makes you wait **30 days** after paying before you can release, and the store page has to be up as "Coming soon" for at least **2 weeks** before release. Start this early: the waiting can run alongside the work below.
+- [ ] Optional: a small business (an LLC) for the income. Not needed to start. Ask an accountant if you're unsure.
+
+## 3. Turning the web game into a desktop game
+
+- [ ] **Desktop app version** (Electron: the same game inside its own window, with the same browser engine on every computer, so the graphics behave the same on PC and Mac). A Windows build and a Mac build.
+- [ ] **Saves as files** instead of browser storage, so **Steam Cloud** can carry a city between computers.
+- [ ] **Steam achievements** from the goals (collect, first road, police station, 200 people, and so on), using the Steamworks connection for Electron (`steamworks.js`).
+- [ ] **Desktop settings:** full screen / window switch, quit button, pause when the window loses focus.
+- [ ] **Check on real computers:** a mid-range Windows laptop and a Mac (frame rate, fan noise, no crashes in a 2-hour session).
+
+## 4. The free demo
+
+- [ ] Decide the limit. Suggested: the starting town and the first day or two (the first goals), then a "Get the full game on Steam" sign with a wishlist link. Buying land, overpasses and the bigger buildings come with the full game.
+- [ ] Same demo on the web (itch.io and/or the GitHub site) and as a Steam demo (Steam demos get their own page and help a lot in **Steam Next Fest**, a free week-long demo festival held three times a year).
+
+## 5. Store page (needs to look great: it's what sells the game)
+
+- [ ] **Trailer**, 30 to 60 seconds: start with the best shot (a busy junction at sunset), show building a road and the traffic reacting, then the town growing. No logo intro.
+- [ ] **Screenshots**, at least 5, at 1920 x 1080. Real gameplay with the screen signs showing.
+- [ ] **Capsule images** (the boxes Steam shows in lists), in Steam's sizes: header 920 x 430, small 462 x 174, main 1232 x 706, vertical 748 x 896, library 600 x 900, library hero 3840 x 1240, logo.
+- [ ] **Description:** a short line ("Build the roads. Keep a Texas town moving.") and a few short paragraphs. Tags: City Builder, Simulation, Traffic, Relaxing, Building, Strategy, Singleplayer.
+- [ ] **System requirements** (from the real-computer checks).
+- [ ] **Content survey** (Steam's age-rating questions). Flowtown has police chases and crashes but nothing graphic.
+- [ ] **Privacy policy:** the game collects nothing, which keeps this short.
+
+## 6. Making it worth paying for
+
+What players will judge in reviews:
+- [ ] **The first hour** must be clear and rewarding: always a next goal, and enough coins coming in to act on it. Needs real play-testers (friends and family, then a small group from itch.io or Reddit).
+- [ ] **Something to aim for after hour 3:** more goals, harder towns, or challenge scenarios (for example: fix a jammed town in 3 days).
+- [ ] **No crashes or lost saves.** Back up the save before loading it, so a bad save can't wipe a city.
+- [ ] **Bug reports:** a simple way for players to send feedback (an email address or a Discord server).
+
+## 7. Price and launch
+
+- Suggested price: **$9.99 to $14.99**. Steam keeps 30 %.
+- Build a wishlist count before launch: post short clips (traffic jams, police chases, the town at night) on Reddit (r/CityBuilders, r/IndieGaming), TikTok and YouTube Shorts. Steam shows new games to people who wishlisted them.
+- Launch at full price with a launch discount of 10-15 % for the first week.
+
+## Honest expectations
+
+Most games on Steam sell fewer than 1,000 copies. The ones that do well in this genre have a trailer that looks great in 10 seconds and thousands of wishlists before launch. Flowtown's strengths are the living town (everyone has a name and somewhere to be), the realistic look, and the police and crash stories. Those should lead every screenshot and clip.
+
+## Order of work (suggested rounds)
+
+1. Release basics: packed engine, tutorial, this checklist. **(Round 30, done)**
+2. Play-test and balance the first hours; save backup.
+3. Desktop app version (Electron) with file saves, full screen, achievements.
+4. Demo build and the "get the full game" sign.
+5. Store art: screenshots, capsules, trailer shots.
+6. Steam setup, Coming Soon page, wishlists, Next Fest demo, launch.
