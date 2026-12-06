@@ -815,3 +815,16 @@ The Settings screen (from the title or the pause menu) is now one road-sign pane
 New test: `node tests/settings.cjs` presses every choice, checks it's saved and survives a reload, and checks each one does its job (24 hour and 12 hour clock, km/h and mph on a driver card, no green in the colour-blind traffic view, traffic view on at the start, edge scroll moves the camera and stops when switched off, inverted and normal tilt, the panel fits on desktop and phone with no label cut off).
 
 Tests after round 34: the new settings test passed all 21 checks; the browser play test passed all its checks; the offline test passed all 20; the soak test passed (200 random actions at desktop and phone size, no errors, GPU memory steady); `sim`, `life` and `law` passed. The traffic code wasn't touched.
+
+### Round 35: heavier cars (springs under every vehicle)
+
+Cars now look like they have weight sitting on springs. This is only how they're drawn: the driving, lanes and traffic rules are exactly as before.
+
+- **Leaning in turns:** a vehicle leans out of a bend, and the faster it goes round, the more it leans. A car leans about 1.5° turning at a junction, a truck about 3°, a bus a little more.
+- **Braking:** the nose dips when a driver brakes, and a lot more when they brake hard. When the car comes to a stop it rocks back a touch and settles.
+- **Pulling away:** the back squats and the nose lifts as it sets off.
+- **Bumps:** the body rides over speed humps and bounces gently once or twice after. At the railroad crossing the cars now ride up onto the raised concrete panels (before, they sank into them) and get a jolt, with a thump you hear when the camera is close.
+- **Big vehicles:** trucks, buses, fire engines, ambulances and semis sit on softer, slower springs: they lean further, the weight shifts later and they wallow a little longer. Semis lean too now (before, they stayed bolt upright), with the trailer leaning a bit more than the cab.
+- **Fixed:** the old version tipped the nose up when braking instead of down. The lean also now goes by game time, so it no longer looks four times as jerky at 4x speed, and it freezes while paused instead of settling.
+
+Tests after round 35: the browser play test passed all 23 checks; the offline test passed all 20; the settings test passed all 21; the soak test passed (150 random actions at desktop and phone size, no errors, no NaN cars, GPU memory steady); `sim` passed. Frame time on the laptop profile was the same before and after. The traffic code wasn't touched.
