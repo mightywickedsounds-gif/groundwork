@@ -2502,6 +2502,23 @@ requestAnimationFrame(frame);
 // the version label on the title screen: the number of the game file that actually loaded (a phone holding an old copy shows the old number)
 { const v = new URL(import.meta.url).searchParams.get('v'), el = document.querySelector('.ver'); if (v && el) el.textContent = 'v' + v; }
 
+// offline play: sw.js keeps a copy of every file of this version (sw.js?v=N: a new version gets a fresh copy). Only on a real
+// web address (the desktop app has its files on disk already); started once the page has loaded, so it doesn't slow the start.
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  const reg = () => navigator.serviceWorker.register('sw.js?v=' + (new URL(import.meta.url).searchParams.get('v') || '0')).catch(err => console.warn('offline copy: ' + err.message));
+  if (document.readyState === 'complete') setTimeout(reg, 1500); else addEventListener('load', () => setTimeout(reg, 1500), { once: true });
+}
+// the Install button on the title screen: only where the browser offers to install the game (Chrome, Edge, Android)
+{
+  let ask = null; const btn = $('instBtn'), app = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  // an installed game: ask the browser to keep its saves even when the phone is short of space
+  const keep = () => { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {}); };
+  if (app()) keep();
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; btn.classList.add('show'); });
+  addEventListener('appinstalled', () => { ask = null; btn.classList.remove('show'); keep(); });
+  btn.onclick = () => { sound.start(); if (!ask) return; ask.prompt(); ask.userChoice.then(c => { if (c.outcome === 'accepted') { ask = null; btn.classList.remove('show'); } }).catch(() => {}); };
+}
+
 // test hooks
 window.FT = {
   frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)

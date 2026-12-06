@@ -1,0 +1,39 @@
+# Builds the desktop app (tools/package) on GitHub's own Windows, Mac and Linux computers.
+# Start it from the repository's Actions tab: "Desktop builds", then "Run workflow". When it's done (about 10 minutes),
+# the finished zips are at the bottom of the run's page under "Artifacts".
+name: Desktop builds
+on:
+  workflow_dispatch:
+  push:
+    tags: ['desktop-*']
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: win }
+          - { os: macos-latest, target: mac }
+          - { os: ubuntu-latest, target: linux }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tools/package
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/package/package-lock.json
+      - run: npm ci
+      - run: npm run dist:${{ matrix.target }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gridlock-${{ matrix.target }}
+          path: |
+            tools/package/dist/*.zip
+            tools/package/dist/*.tar.gz
+          if-no-files-found: error

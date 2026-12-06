@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Gridlock's icon: a yellow "cross road ahead" warning sign on asphalt. Full bleed (the maskable and Apple icons
+       use it as is; the plain icon is cut to a rounded square by icons.cjs). The sign stays inside the middle 80 %. -->
+  <rect width="512" height="512" fill="#1b1d20"/>
+  <g transform="translate(256 256) rotate(45)">
+    <rect x="-128" y="-128" width="256" height="256" rx="26" fill="#f5c000"/>
+    <rect x="-113" y="-113" width="226" height="226" rx="16" fill="none" stroke="#121314" stroke-width="9"/>
+  </g>
+  <g fill="#121314">
+    <rect x="236" y="148" width="40" height="216" rx="4"/>
+    <rect x="148" y="236" width="216" height="40" rx="4"/>
+  </g>
+</svg>

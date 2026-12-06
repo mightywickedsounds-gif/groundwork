@@ -24,10 +24,12 @@ The plan: sell the full game on Steam (PC and Mac, a one-time price), with a fre
 
 ## 3. Turning the web game into a desktop game
 
-- [ ] **Desktop app version** (Electron: the same game inside its own window, with the same browser engine on every computer, so the graphics behave the same on PC and Mac). A Windows build and a Mac build.
+- [x] **Desktop app version** (Electron: the same game inside its own window, with the same browser engine on every computer, so the graphics behave the same on PC and Mac). Windows, Mac (Apple Silicon + Intel) and Linux/Steam Deck builds, made by GitHub's "Desktop builds" action. Steps in `tools/package/README.md`. (Round 32)
+- [x] **Installable web game that plays offline** (icon, home screen / desktop install, every file kept for offline play). (Round 32)
+- [ ] **(owner) Signing:** an Apple Developer account ($99/year) so Macs open the app when downloaded from a website, and optionally a Windows code signing certificate. See `tools/package/README.md`.
 - [ ] **Saves as files** instead of browser storage, so **Steam Cloud** can carry a city between computers.
 - [ ] **Steam achievements** from the goals (collect, first road, police station, 200 people, and so on), using the Steamworks connection for Electron (`steamworks.js`).
-- [ ] **Desktop settings:** full screen / window switch, quit button, pause when the window loses focus.
+- [ ] **Desktop settings:** ~~full screen / window switch~~ (F11 or Alt+Enter, round 32), quit button, pause when the window loses focus.
 - [ ] **Check on real computers:** a mid-range Windows laptop and a Mac (frame rate, fan noise, no crashes in a 2-hour session).
 
 ## 4. The free demo
@@ -67,7 +69,7 @@ Most games on Steam sell fewer than 1,000 copies. The ones that do well in this 
 
 1. Release basics: packed engine, tutorial, this checklist. **(Round 30, done)**
 2. Play-test and balance the first hours; save backup.
-3. Desktop app version (Electron) with file saves, full screen, achievements.
+3. Desktop app version (Electron) with file saves, full screen, achievements. **(Round 32: the app, full screen and offline web play done; file saves and achievements next)**
 4. Demo build and the "get the full game" sign.
 5. Store art: screenshots, capsules, trailer shots.
 6. Steam setup, Coming Soon page, wishlists, Next Fest demo, launch.
