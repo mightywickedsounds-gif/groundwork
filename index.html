@@ -159,6 +159,14 @@
     .slot { padding:6px; } .slot .th { width:72px; height:40px; } .slot .si b { font-size:16px; }
     .tb { height:48px; } .tb.main { height:54px; }
   }
+  .slot .si span em { font-style:normal; margin-left:10px; }
+  @media (max-height:460px) {
+    .titleCol { gap:10px; padding-top:max(12px, env(safe-area-inset-top)); padding-bottom:12px; }
+    .logo { margin-bottom:16px; padding:7px 18px 6px; } .logo .lg { font-size:30px; } .logo .lt, .logo .lp { display:none; } .logo::before, .logo::after { height:14px; }
+    .tbtns { gap:8px; } #slots { gap:6px; margin-bottom:4px; } .slotHead button { height:30px; }
+    .slot { padding:4px; gap:10px; } .slot .th { width:56px; height:32px; } .slot .si { gap:2px; } .slot .si b { font-size:15px; } .slot .si span { font-size:11px; } .slot .sa button { width:30px; height:30px; padding:6px; }
+    .tb { height:42px; font-size:17px; } .tb.main { height:46px; font-size:19px; }
+  }
   .ver { position:fixed; right:16px; bottom:12px; font-size:12px; color:var(--white); background:var(--asphalt); padding:3px 8px 1px; border-radius:5px; }
   body.titleUp #hud, body.titleUp #topr { transform:translateY(-160%); pointer-events:none; } body.titleUp #hint, body.titleUp #toast, body.titleUp #lvl { display:none; }
   body.titleUp #bar { transform:translate(-50%, 160%); pointer-events:none; }

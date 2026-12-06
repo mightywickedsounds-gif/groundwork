@@ -2342,7 +2342,7 @@ function titleButtons() {
   let h = '';
   for (let n = 1; n <= SLOTS; n++) {
     const i = slotInfo(n), th = i && i.thumb && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(i.thumb) ? ` style="background-image:url('${i.thumb}')"` : '';
-    h += i ? `<div class="slot${n === slot ? ' on' : ''}" data-n="${n}"><div class="th"${th}></div><div class="si"><b>${esc(i.name)}</b><span class="num">POP ${i.pop.toLocaleString('en-US')} · DAY ${i.day}</span></div>`
+    h += i ? `<div class="slot${n === slot ? ' on' : ''}" data-n="${n}"><div class="th"${th}></div><div class="si"><b>${esc(i.name)}</b><span class="num">POP ${i.pop.toLocaleString('en-US')}<em>DAY ${i.day}</em></span></div>`
         + (importing ? '' : `<div class="sa"><button data-a="exp" aria-label="Export">${ICON.exp}</button><button data-a="del" aria-label="Delete">${ICON.del}</button></div>`) + '</div>'
       : `<div class="slot empty${n === slot ? ' on' : ''}" data-n="${n}"><div class="th">${ICON.plus}</div><div class="si"><b>Empty</b><span>New town</span></div></div>`;
   }
