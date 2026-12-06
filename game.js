@@ -1140,7 +1140,8 @@ function personHeading(p) {
 const X_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function drawCard() {
-  const C = $('card'); if (!sel) return;
+  // (the card is redrawn every half second: only touch the page when something on it changed, or a tap landing mid-redraw is lost)
+  const el = $('card'), C = { set innerHTML(h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } } }; if (!sel) return;
   if (sel.k === 'p') {
     const p = life.person(sel.id); if (!p) return select(null);
     const w = p.work && life.bmap.get(p.work), boss = life.boss(p), home = life.bmap.get(p.home);
