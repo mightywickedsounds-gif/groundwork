@@ -22,7 +22,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
   await p.waitForFunction(() => window.FT && FT.net, null, { timeout: 240000 });
   await p.waitForSelector('#title.show');
   check('title screen shows after loading', await p.evaluate(() => document.getElementById('boot').classList.contains('gone')));
-  await p.click('#playBtn');
+  await p.click('#playBtn'); if (await p.$('#nameTown.show')) await p.click('#nameGo');
   await p.evaluate(() => { FT.setSpeed(0); FT.life.coins = 1e6; });
   const st = () => p.evaluate(() => ({ cars: FT.net.cars.length, nodes: FT.net.nodes.size, edges: FT.net.edges.size, b: FT.city.buildings.length, arrived: FT.net.stats.arrived, gave: FT.net.stats.gaveUp, meter: FT.S.meter }));
   const inTown = await p.evaluate(() => [...FT.net.edges.values()].filter(e => FT.city.inCity(e.cx, e.cz)).length);
@@ -110,7 +110,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
       r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: fs.readFileSync(fp) });
     });
     await q.goto('http://game.test/'); await q.waitForFunction(() => window.FT && FT.net, null, { timeout: 240000 });
-    await q.waitForSelector('#title.show'); await q.click('#playBtn'); await q.evaluate(() => { FT.life.coins = 1e6; FT.setSpeed(0); Object.assign(FT.cam, { x: 0, z: 0, dist: 160, yaw: 0, pitch: 1.3 }); FT.placeCamera(); FT.setTool('road'); });
+    await q.waitForSelector('#title.show'); await q.click('#playBtn'); if (await q.$('#nameTown.show')) await q.click('#nameGo'); await q.evaluate(() => { FT.life.coins = 1e6; FT.setSpeed(0); Object.assign(FT.cam, { x: 0, z: 0, dist: 160, yaw: 0, pitch: 1.3 }); FT.placeCamera(); FT.setTool('road'); });
     const cdp = await ph.newCDPSession(q);
     // touches carry the time they happened (like a real phone), even when this slow test browser handles them late
     const touch = async (pts, holdMs = 0) => {
