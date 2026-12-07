@@ -64,15 +64,15 @@ export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware',
 const rung = (k, name, d, jam = .4) => ({ k, name, d, jam });
 export const LADDER = [
   rung('signal', 'Traffic lights', 1, 0),
-  rung('oneway', 'One-way streets', 40),
-  rung('turn', 'Turn lanes', 70),
-  rung('lane2', '2-lane roads', 95),
-  rung('ring', 'Roundabouts', 120),
-  rung('over', 'Overpasses', 145),
-  rung('under', 'Underpasses', 170),
-  rung('lane3', '3-lane roads', 200),
-  rung('ichg', 'Interchange', 230),
-  rung('stadium', 'Stadium', 265),
+  rung('oneway', 'One-way streets', 30),
+  rung('turn', 'Turn lanes', 55),
+  rung('lane2', '2-lane roads', 80),
+  rung('ring', 'Roundabouts', 100),
+  rung('over', 'Overpasses', 120),
+  rung('under', 'Underpasses', 140),
+  rung('lane3', '3-lane roads', 160),
+  rung('ichg', 'Interchange', 175),
+  rung('stadium', 'Stadium', 185),
 ];
 export const schoolDay = d => ((d % 7) + 7) % 7 < 5;   // (day 0 is a Monday)
 export const MAX_LVL = 5;

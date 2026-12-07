@@ -891,6 +891,19 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 40: a milestone ladder with unlocks
+
+The town now earns its tools as it grows. There are ten unlocks in order: traffic lights, one-way streets, turn lanes, 2-lane roads, roundabouts, overpasses, underpasses, 3-lane roads, a highway interchange and a stadium.
+
+- **How you get them:** each one comes when the town reaches a number of people, counted from the size it started at, since new towns start with 30 to 45. Keep the gridlock sign under 40% for a whole game day and each one after the first comes a bit sooner (at 80% of the people). A new town starts with only plain roads.
+- **On screen:** one short line under the goal says what's next and what it needs. Locked tools are grey with a padlock, and tapping one says when it unlocks. A new unlock pops up with a sound and its button blinks.
+- **Interchange (Build tool, tap a crossroads):** the bigger road goes up onto a bridge over the other, with four one-way ramps down to two junctions with traffic lights. It needs straight roads both ways and room around them.
+- **Stadium (Build tool):** one per town. On most game days there's a 1 pm or 7 pm game. Fans drive in from town and from out of town over the hours before it, park along the streets nearby and buy tickets, then all drive home after. That's a rush of traffic to plan roads for.
+- **Old saves** start at the unlock that fits their size, or the tools they already use, so nothing they built gets locked.
+- **Pacing:** aimed at about 5 minutes for the first unlock and about 3 hours for the tenth. For a player at a tutorial pace the first one comes when the first new family moves in, after about 4 to 10 minutes depending on the town. A computer player that builds and spends straight away got the 7th at about 2 hours 10 minutes, then got stuck at about 214 people with every junction jammed. The later targets were pulled closer together after that run (the last needs 185 more people than the start), and they haven't been timed in a full run since, so the 3-hour figure is an estimate. One thing found on the way: in towns past about 100 people the gridlock sign stays at 100% even with lights or roundabouts on every junction, mostly from queues of cars turning into parking lots. That's why gridlock only makes unlocks come sooner, never holds them back. It's worth its own round.
+
+Tests after round 40: the new `ladder` test (unlock rules, saves, lane limits, the interchange carrying traffic with no stranded trips, a stadium game night) passes, and so do `sim`, `life`, `lanes`, `bridge`, `build` (0 crossings without a junction) and `law`. The browser play test, the settings test, the offline test and the soak test (100 actions at desktop and phone size) pass too. `BALANCE=1 node tests/ladder.mjs` plays a town with a bot to time the unlocks (slow: about 40 minutes).
+
 ### Round 39: no more bumps at U-turns and turn lanes
 
 Round 38's siren test still caught units touching other cars now and then, mostly where a unit turns round at a dead end or edges past a turn lane. This round fixes those, and most of the rest.
