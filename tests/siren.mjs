@@ -3,6 +3,7 @@
 // road, nearest first (a wave), queues at red lights shuffle apart, the unit gets through without driving into anyone,
 // it yelps crossing a junction against the light, and everyone drives on again afterwards.
 import { Net } from '../net.js';
+{ let x = +(process.env.DICE || 12345); Math.random = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648); }   // (same dice each run: DICE=n for others)
 import { createCity, DAY } from '../city.js';
 import { createLife } from '../life.js';
 import { createLaw } from '../police.js';
@@ -43,7 +44,7 @@ for (let r = 0; r < runs * 6 && sent < runs; r++) {
   u.keep = true; u.siren = true; sent++;
   const first = new Map();   // car id -> [how long it took to pull over, distance from the unit when it noticed] (for those in range at the start)
   const heard = new Map();   // car id -> [time it noticed, distance]
-  const t0 = net.time; let onNow = new Set();
+  const t0 = net.time; let onNow = new Set(); const hist = new Map();
   for (let i = 0; i < 3600 && !u.there; i++) {
     step();
     for (const c of net.cars) {
@@ -57,11 +58,19 @@ for (let r = 0; r < runs * 6 && sent < runs; r++) {
       if (c.v < .3) stopped++;
       if (c.v < .3 && !c.lane.conn && c.lane.to.sig && Math.abs(c.ySide || 0) >= .8 && Math.abs(c.lat - c.ySide) < .2 && c.lane.len - c.s < 40) qShuffle++;   // (stopped at the lights, moved over)
     }
+    if (process.env.VERBOSE) { for (const c of net.cars) if (Math.hypot(c.x - u.x, c.z - u.z) < 30) { const h = hist.get(c.id) || []; h.push(`${(net.time - t0).toFixed(1)} ${c.lane.key} s${c.s.toFixed(1)} v${c.v.toFixed(1)} lat${(c.lat || 0).toFixed(2)} y${(c.yieldT || 0).toFixed(1)}${c.aside ? 'A' : ''}${c.granted ? 'G' : ''}${c.ywAt != null ? 'W' : ''} ${c.gw || ''} ${c.why || ''} ${(c.sirW || 0).toFixed(1)}`); if (h.length > (process.env.HLEN || 60)) h.shift(); hist.set(c.id, h); } }
     const now = new Set();
-    for (const c of net.cars) if (c !== u && !c.hide && Math.abs((c.y || 0) - (u.y || 0)) < 2.5 && Math.hypot(c.x - u.x, c.z - u.z) < 14 && hit(box(u), box(c))) { if (!onNow.has(c.id)) hits++; now.add(c.id); if (!hitEx) hitEx = { at: +(net.time - t0).toFixed(1), ang: +(Math.acos(Math.min(1, Math.abs(c.hx * u.hx + c.hz * u.hz))) * 57.3).toFixed(1), side: !!c.side, cv: +c.v.toFixed(1), uv: +u.v.toFixed(1), d: +Math.hypot(c.x - u.x, c.z - u.z).toFixed(2), uoff: u.lane.off, ooff: c.lane.off, conn: !!u.lane.conn, ut: u.type, unit: u.lane.key, s: +u.s.toFixed(1), lat: +(u.lat || 0).toFixed(2), other: c.lane.key, os: +c.s.toFixed(1), olat: +(c.lat || 0).toFixed(2), aside: !!c.aside }; }
+    for (const c of net.cars) if (c !== u && !c.hide && Math.abs((c.y || 0) - (u.y || 0)) < 2.5 && Math.hypot(c.x - u.x, c.z - u.z) < 14 && hit(box(u), box(c))) {
+      now.add(c.id); if (onNow.has(c.id)) continue;
+      hits++;
+      const ex = { at: +(net.time - t0).toFixed(1), ut: u.type, unit: u.lane.key, s: +u.s.toFixed(1), uv: +u.v.toFixed(1), lat: +(u.lat || 0).toFixed(2), thr: +(u.thr || 0).toFixed(2), gw: u.gw, uturn: !!(u.lane.conn && u.lane.in.edge === u.lane.out.edge),
+        other: c.lane.key, os: +c.s.toFixed(1), cv: +c.v.toFixed(1), olat: +(c.lat || 0).toFixed(2), ySide: c.ySide, yieldT: +(c.yieldT || 0).toFixed(1), side: c.side ? c.side.key : null, chg: c.chgTo ? c.chgTo.key : null,
+        ow: c.w, ol: c.len, chx: c.hx, chz: c.hz, uhx: u.hx, uhz: u.hz, ux: u.x, cx: c.x, hold: !!c.hold, lot: !!(c.lotIn || c.lotOut), ang: +(Math.acos(Math.min(1, Math.abs(c.hx * u.hx + c.hz * u.hz))) * 57.3).toFixed(1), d: +Math.hypot(c.x - u.x, c.z - u.z).toFixed(2) };
+      if (!hitEx) hitEx = ex; if (process.env.VERBOSE) { console.log('  HIT', JSON.stringify(ex)); console.log('   unit: ' + (hist.get(u.id) || []).slice(-60).join(' | ')); console.log('   other: ' + (hist.get(c.id) || []).slice(-(process.env.HLEN || 40)).join(' | ')); }
+    }
     onNow = now;
   }
-  if (u.there) arrived++; else console.log('  not there:', u.lane.key, u.s.toFixed(1), u.gw, u.why, u.v.toFixed(1));
+  if (u.there) arrived++; else console.log('  not there:', u.lane.key, u.s.toFixed(1), u.gw, u.why, u.v.toFixed(1), process.env.VERBOSE ? 'ri ' + u.ri + '/' + u.route.length + ' ' + u.route.filter(l => !l.conn).map(l => l.key).join(',') + ' km ' + ((u.odo || 0) / 1000).toFixed(1) : '');
   // the wave: drivers further off pull over later (rank correlation of distance against when)
   wave.push(...first.values());
   console.log(`  run ${sent}: ${u.type} ${u.there ? 'arrived' : 'still going'} in ${(net.time - t0).toFixed(0)} s, ${first.size} drivers pulled over`);
