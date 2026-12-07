@@ -1606,7 +1606,7 @@ function unlocked(r) {
 }
 
 // ---------------- simulation tick ----------------
-let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
+let jamT = 0, ovT = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
   S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; { const w = weatherAt(S.time); net.wet = w.wet; net.rain = w.rain; net.storm = w.storm; } net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
@@ -1634,12 +1634,11 @@ function simStep(dt) {
   // gridlock meter: when it's high, workers and shoppers don't get through (the businesses earn less)
   jamT += dt;
   if (jamT >= .5) {
-    let stuck = 0, flow = 0; for (const c of net.cars) { if (c.stuck > 25) stuck++; flow += Math.min(1, c.v / (c.lane.vmax * .8)); }
-    const n = net.cars.length, jam = stuck / Math.max(40, n);
+    let flow = 0; for (const c of net.cars) flow += Math.min(1, c.v / (c.lane.vmax * .8));
+    const n = net.cars.length;
     S.flow += ((n ? flow / n : 1) - S.flow) * .1;
     wxTally(jamT);
-    const gave = net.stats.gaveUp - lastGave; lastGave = net.stats.gaveUp;
-    S.meter = Math.max(0, Math.min(1, S.meter + (jam - .1) * jamT / 45 + gave * .006));
+    S.meter = net.gridlock(S.meter, jamT);
     jamT = 0;
     jamWarnT -= .5; if (S.meter > .85 && jamWarnT <= 0 && !titleUp) { jamWarnT = 60; toast('Gridlock: people can\'t get to work', true); }
   }

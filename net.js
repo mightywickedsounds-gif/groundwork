@@ -10,7 +10,8 @@ export const SNAP = 9;              // clicks this close to a node/road join it
 export const RING_R = 15;           // roundabout centre-line radius
 const LIMIT = 13.9;                 // 50 km/h
 const ACC = 1.6, DEC = 2.6, S0 = 2.2, HEAD = 1.15;  // IDM car following
-const GIVE_UP = 120;                // seconds stuck before a driver gives up
+const GIVE_UP = 120;
+const JAM_S = 60, JAM_K = 6;          // the gridlock sign: drivers still for longer than this, and how much each share of them counts                // seconds stuck before a driver gives up
 const STOP_V = 3;                   // speed at a stop sign's line (a careful rolling stop)
 const CREEP = 2;
 const SIREN_R = 130, SIREN_OPP = 90;   // how far ahead drivers pull over for a siren (its way / coming the other way)                    // metres a driver edges forward from a give-way line to see past something in the way
@@ -1516,6 +1517,14 @@ export class Net {
       else if (sb - car.len - o.s < 1.2 + (.3 + o.v * .9 + Math.max(0, o.v - car.v) * 1.2) * k) return false;
     }
     return true;
+  }
+  // the gridlock sign, 0-1, moved on by dt seconds: how many drivers have sat still for longer than a whole cycle of the
+  // lights (JAM_S), eased in over half a minute, plus a jump for each driver who gave up. A wait at a red light is not a jam
+  gridlock(meter, dt) {
+    let st = 0; for (const c of this.cars) if (c.stuck > JAM_S && !c.hide && !c.hold && !c.keep && !c.aside) st++;
+    const g = Math.max(0, this.stats.gaveUp - (this.gaveSeen ?? this.stats.gaveUp)); this.gaveSeen = this.stats.gaveUp;
+    const want = Math.min(1, st / Math.max(40, this.cars.length) * JAM_K);
+    return Math.max(0, Math.min(1, meter + (want - meter) * Math.min(1, dt / 30) + g * .03));
   }
   remove(car) {
     const l = car.lane, i = l.cars.indexOf(car); if (i >= 0) l.cars.splice(i, 1);

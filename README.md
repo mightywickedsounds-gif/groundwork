@@ -891,6 +891,17 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 41: a gridlock sign that tells the truth
+
+Round 40 found that the gridlock sign sat at 100% in any town past about 100 people, even when traffic was moving. The cause was the sign's own rule, not the traffic. It counted every car that had waited 25 seconds, but an ordinary red light in a busy town holds cars for 30 to 45 seconds. So a town with lights was "gridlocked" all day just from cars waiting their turn. Once over the line, the sign could only climb, so it stuck at the top.
+
+- **The new rule:** a car counts as jammed once it has sat still for more than a minute, longer than a full cycle of the lights, so it's truly stuck and not waiting for green. Cars parked, crashed, pulling over or waiting hidden for a parking space don't count. Each driver who gives up still makes the sign jump. The sign follows what's happening now and comes back down when a jam clears.
+- **What it reads now:** a new town sits at 0-2%. A busy town of 90 people goes from a few percent to about 30% at rush hour. A town whose roads really fail (drivers giving up, cars stuck for minutes) goes to 60-100%. A town of 2,000 people with no traffic fixes at all reads about 40-50%, where it used to read 100%.
+- **Checked on the way:** I looked for a "ghost" junction bug, where a junction thinks a car is still crossing after it has gone, and found none. In a busy town 0.5-2% of trips still give up. Those are real jams (queues backed up round a block, or into a parking lot), which the player fixes with better roads. That's the game, not a bug.
+- The game, the ladder test and the growth test all use the same rule now (`net.gridlock`), so gridlock under 40% for a day (the early unlocks) is something a well-run town can reach.
+
+Tests after round 41: `ladder`, `sim`, `life`, `lanes`, `grow` (2,000 people: the sign peaks at 52%), the browser play test, the offline test and the soak test (60 actions at desktop and phone size) pass.
+
 ### Round 40: a milestone ladder with unlocks
 
 The town now earns its tools as it grows. There are ten unlocks in order: traffic lights, one-way streets, turn lanes, 2-lane roads, roundabouts, overpasses, underpasses, 3-lane roads, a highway interchange and a stadium.
