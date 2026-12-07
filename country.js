@@ -715,3 +715,5 @@ export function buildCountry(net, city, Q, opt = {}) {
   G.userData.tick = (dt, wind = .3, t = 0) => { tickFans(dt); if (dt > 0) tickBeasts(Math.min(dt, .5)); if (GEO.lakeMat && GEO.lakeMat.normalMap) { const o = GEO.lakeMat.normalMap.offset; o.x = (o.x + dt * (.004 + wind * .02)) % 1; o.y = (o.y + dt * (.002 + wind * .008)) % 1; GEO.lakeMat.normalScale.setScalar(.08 + wind * .22); } };
   return G;
 }
+// cattle for events.js's spill on the highway (game.js moves them): the pasture models, a body and a head turned at the neck
+export const cattleKit = () => ({ body: geo('beastfalse', () => beastGeo(false)), head: geo('headfalse', () => headGeo(false)), mat: material(), neck: [.95, 1.2] });

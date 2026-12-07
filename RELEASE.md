@@ -51,6 +51,7 @@ The plan: sell the full game on Steam (PC and Mac, a one-time price), with a fre
 
 What players will judge in reviews:
 - [x] **Milestone ladder:** ten unlocks (traffic lights up to a stadium) as the town grows, the next one shown on the screen. Paced for about 5 minutes to the first and 3 hours to the tenth. (Round 40)
+- [x] **Town events:** football, grand openings, road work, a light out, cattle on the highway and a parade, each called an hour ahead with a bonus for keeping gridlock under a line. (Round 44)
 - [ ] **The first hour** must be clear and rewarding: always a next goal, and enough coins coming in to act on it. Needs real play-testers (friends and family, then a small group from itch.io or Reddit).
 - [ ] **Something to aim for after hour 3:** more goals, harder towns, or challenge scenarios (for example: fix a jammed town in 3 days).
 - [ ] **No crashes or lost saves.** Back up the save before loading it, so a bad save can't wipe a city.

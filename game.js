@@ -10,13 +10,14 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay, LADDER } from './life.js';
 import { createLaw, aCar } from './police.js';
+import { createEvents, EVENTS } from './events.js';
 import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, glbTrees, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects, setPropModels, propModel } from './scenery.js';
 import { createSound } from './sound.js';
 import { railPath, buildRail } from './rail.js';
 import { driveway } from './parking.js';
-import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID } from './country.js';
+import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID, cattleKit } from './country.js';
 
 const $ = id => document.getElementById(id);
 let titleUp = true;   // the title screen is up (the camera circles the town)
@@ -277,6 +278,7 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   life = createLife(net, city, seed); net.onDone = c => life.carDone(c);
   S = { time: DAY * 7 / 24, meter: 0, speed: 1, over: false, flow: 1, cam: null, seed, view: false, name: '' };   // (no name yet: the player names it before it's played)
   law = createLaw(net, city, life); law.speedTxt = v => speedTxt(v); life.onCarOut = c => law.carOut(c);
+  events = createEvents(net, city, life, law, seed); events.hhmm = evClock;
   life.T = S.time; net.day = S.time / DAY; life.startTown(); for (const e of net.edges.values()) e.born = -40;   // (the town's own roads are old)
   city.sync(); life.sync(); lifeVer = city.ver;
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
@@ -292,14 +294,15 @@ function load(d = readSave(slot)) {
     if (c.ensureLots()) c.sync();   // towns from before parking lots get them now
     const l = createLife(n, c, d.city.seed); l.T = s.time; l.load(d.life);
     const w = createLaw(n, c, l); w.speedTxt = v => speedTxt(v);
+    const ev = createEvents(n, c, l, w, d.city.seed); ev.hhmm = evClock; ev.load(d.ev);
     firstCity = true; schoolKey = '';
-    net = n; city = c; S = s; life = l; law = w; lifeVer = city.ver;
+    net = n; city = c; S = s; life = l; law = w; events = ev; lifeVer = city.ver;
     net.onDone = car => life.carDone(car); life.onCarOut = car => law.carOut(car);
     if (!S.name) S.name = (readMeta(slot) || {}).name || townName(S.seed);   // (towns from before names get one)
     coreGrow(); return true;
   } catch (e) { console.warn('save unreadable', e); return false; }
 }
-function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name, wx: S.wx } }; }
+function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), ev: events.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name, wx: S.wx } }; }
 let fullT = 0;
 function save() {
   if (!net || S.over || !S.name) return;   // (a town nobody has named yet hasn't been played: nothing to keep)
@@ -328,7 +331,8 @@ function grabThumb() {
 const NAME_A = ['Cedar', 'Pecan', 'Limestone', 'Mesquite', 'Bluebonnet', 'Caliche', 'Red Bluff', 'Hackberry', 'Sycamore', 'Juniper', 'Agarita', 'Turkey', 'Coyote', 'Hawk', 'Prickly', 'Possum', 'Wren', 'Sandy', 'Dove', 'Bobcat'];
 const NAME_B = ['Creek', 'Springs', 'Hollow', 'Bend', 'Flats', 'Hill', 'Ridge', 'Gap', 'Crossing', 'Falls', 'Valley', 'Mill'];
 function townName(seed) { const h = Math.imul(seed | 0, 2654435761) >>> 0; return NAME_A[h % NAME_A.length] + ' ' + NAME_B[(h >>> 8) % NAME_B.length]; }
-let life, law, lifeVer = -1;
+let life, law, events, lifeVer = -1;
+const evClock = h => { const H = Math.floor(h) % 24, m = Math.round((h - Math.floor(h)) * 60); return SET.clock === 24 ? String(H).padStart(2, '0') + ':' + String(m).padStart(2, '0') : (H % 12 || 12) + (m ? ':' + String(m).padStart(2, '0') : '') + (H < 12 ? ' am' : ' pm'); };   // (the scanner's times, as the player's clock shows them)
 // the town centre: none while it's a village; it grows (and gets taller) as people move in
 function coreGrow() { const p = life.people.size; city.coreR = p < 160 ? 0 : Math.min(175, 50 + (p - 160) * .5); }
 
@@ -470,6 +474,166 @@ function buildWork() {
   }
   scene.add(workG);
 }
+// ---- the town's events (events.js) as they look: road work (barricades across the closed road, the crew at a trench,
+// their truck, DETOUR signs on the roads leading to it), a broken light (flashing red: drawSignals; a bucket truck), cattle
+// loose on the highway (the spilled trailer, a deputy with lights on, cattle wandering about, two hands on foot), a parade
+// (barricades at each end, people along the curb, the parade itself moving down the street), football (four light towers
+// at the school) and a grand opening (balloons and a banner at the door). Static pieces in evG, rebuilt when an event
+// starts or ends; the moving parts every frame (evFrame) ----
+let evG = null, evKey = '';
+const evCars = [], evPeds = [];
+const EVG = (() => {
+  const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const O = [1, .32, .02], W = [.95, .95, .92], G = [.42, .43, .44];
+  // a barricade: two legs, three boards striped orange and white (2.4 m wide, along x)
+  const bar = [P(new THREE.BoxGeometry(.08, 1.5, .5).translate(-1, .75, 0), G), P(new THREE.BoxGeometry(.08, 1.5, .5).translate(1, .75, 0), G)];
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) bar.push(P(new THREE.BoxGeometry(.4, .2, .04).translate(-1 + .2 + k * .4, .55 + r * .38, .27), (k + r) % 2 ? W : O));
+  const barricade = mergeGeometries(bar);
+  // a trench in the road: dark earth, a steel plate leaning by it, a pile of spoil
+  const trench = mergeGeometries([P(new THREE.BoxGeometry(5, .05, 1.6).translate(0, .03, 0), [.16, .11, .07]), P(new THREE.BoxGeometry(2.4, .03, 1.8).translate(3.9, .04, 0), [.3, .31, .32]), P(new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.4, .6, 1).translate(-3.8, 0, 0), [.42, .32, .22])]);
+  // a light tower: a lattice mast (a slim box here) with a bank of lamps at the top
+  const tower = mergeGeometries([P(new THREE.CylinderGeometry(.18, .32, 24, 6).translate(0, 12, 0), [.55, .56, .58]), P(new THREE.BoxGeometry(.3, 1.8, 3.2).translate(0, 24.6, 0), [.25, .26, .28])]);
+  const lampBank = new THREE.BoxGeometry(.06, 1.5, 2.9).translate(-.18, 24.6, 0);
+  const balloon = new THREE.SphereGeometry(.42, 10, 8).scale(1, 1.18, 1), string = new THREE.CylinderGeometry(.01, .01, 1, 3).translate(0, .5, 0);
+  return { barricade, trench, tower, lampBank, balloon, string };
+})();
+const evMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 });
+const signTex = (lines, bg, fg, w = 256, h = 128, arrow = 0) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = bg; x.fillRect(0, 0, w, h); x.strokeStyle = fg; x.lineWidth = 8; x.strokeRect(8, 8, w - 16, h - 16);
+  x.fillStyle = fg; x.textAlign = 'center'; x.font = `800 ${Math.round(h / (lines.length + 1.4))}px Overpass, sans-serif`; lines.forEach((l, i) => x.fillText(l, w / 2, h * (i + 1) / (lines.length + .6) + 6 - (arrow ? h * .12 : 0)));
+  if (arrow) { const y = h * .78; x.lineWidth = 10; x.beginPath(); x.moveTo(w * .28, y); x.lineTo(w * .72, y); x.stroke(); x.beginPath(); x.moveTo(w * .72 + 4, y); x.lineTo(w * .62, y - 16); x.lineTo(w * .62, y + 16); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, roughness: .5, side: THREE.DoubleSide }); };
+const closedMat = signTex(['ROAD', 'CLOSED'], '#f6f6f1', '#111'), detourMat = signTex(['DETOUR'], '#ff7f12', '#111', 256, 128, 1), openMat = signTex(['GRAND OPENING'], '#c9221b', '#f6f6f1', 512, 96);
+const towerLampMat = new THREE.MeshBasicMaterial({ color: 0xfff6dc, toneMapped: false });
+const BALLOON = [[.85, .1, .1], [.95, .78, .1], [.1, .35, .8], [.95, .95, .95], [.1, .6, .3]];
+// cattle loose on the road: the pasture models
+const COW = cattleKit(), cowBody = new THREE.InstancedMesh(COW.body.clone(), COW.mat, 14), cowHead = new THREE.InstancedMesh(COW.head.clone(), COW.mat, 14);
+for (const m of [cowBody, cowHead]) { m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 0; scene.add(m); }
+{ const CO = [[.07, .065, .06], [.45, .2, .1], [.6, .42, .25], [.07, .065, .06], [.82, .78, .7]]; for (let i = 0; i < 14; i++) { const c = CO[i % CO.length]; cowBody.setColorAt(i, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); cowHead.setColorAt(i, c[0] > .25 && c[0] < .7 ? col.setRGB(.9, .88, .82) : col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); } }
+// a building's frame: u = out of its front (towards its street), v = across; hu, hv = half its size each way
+function bFrame(b) {
+  const dx = (b.fx ?? b.x) - b.x, dz = (b.fz ?? b.z + 1) - b.z, dl = Math.hypot(dx, dz) || 1, ux = dx / dl, uz = dz / dl, r = b.rot || 0, ax = [Math.cos(r), Math.sin(r)], az = [-Math.sin(r), Math.cos(r)];
+  const ext = (x, z) => (Math.abs(x * ax[0] + z * ax[1]) * b.w + Math.abs(x * az[0] + z * az[1]) * b.d) / 2;
+  return { ux, uz, vx: -uz, vz: ux, hu: ext(ux, uz), hv: ext(-uz, ux) };
+}
+const evOn = () => events ? events.list.filter(ev => ev.state === 'on' || (ev.state === 'soon' && ev.k === 'game')) : [];
+// a point beside road e at arc s, o metres to the right of its a->b direction: [x, z, heading yaw]
+const roadPt = (e, s, o) => { const q = along(e.pts, e.cum, Math.max(0, Math.min(e.len, s))); return [q[0] - q[3] * o, q[1] + q[2] * o, Math.atan2(-q[3], q[2])]; };
+function buildEvents() {
+  if (evG) { scene.remove(evG); evG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); evG = null; }
+  const L = { bar: [], closed: [], detour: [], trench: [], cone: [], barrel: [], tower: [], lamps: [], balloon: [], string: [], banner: [] };
+  for (const ev of evOn()) {
+    if (ev.k === 'work' || ev.k === 'parade') {
+      for (const id of ev.eids || []) {
+        const e = net.edges.get(id); if (!e) continue; const hw = halfW(e), A = net.nodes.get(e.a), B = net.nodes.get(e.b);
+        const ta = (A && A.edges.size > 1 ? net.trimOf(A) : 0) + 2.5, tb = e.len - (B && B.edges.size > 1 ? net.trimOf(B) : 0) - 2.5;
+        for (const [s, end] of [[ta, A], [tb, B]]) {   // barricades across both ends (a gap at the kerb: residents only)
+          if (ev.k === 'parade' && ev.eids.some(o => o !== id && end && end.edges.has(o))) continue;   // (the parade carries on through this junction)
+          const n = Math.max(1, Math.floor((hw * 2 - 2.8) / 2.5)), lft = s === ta ? -1 : 1;   // (from the left as you drive in)
+          for (let k = 0; k < n; k++) { const p = roadPt(e, s, lft * (hw - 1.4 - k * 2.5)); L.bar.push([p[0], p[1], p[2] + Math.PI / 2]); }
+          const c = roadPt(e, s + lft * .3, lft * (hw - 1.4)); L.closed.push([c[0], c[1], c[2] + Math.PI / 2 + (s === ta ? Math.PI : 0)]);
+          // DETOUR on each road leading in to this end
+          if (end) for (const oid of end.edges) { if (oid === id || (ev.eids || []).includes(oid)) continue; const f = net.edges.get(oid); if (!f || f.lv || f.len < 30) continue;
+            const atA = f.a === end.id, sf = atA ? Math.min(f.len - 5, net.trimOf(end) + 14) : Math.max(5, f.len - net.trimOf(end) - 14), q = roadPt(f, sf, (halfW(f) + 1.3) * (atA ? -1 : 1)); L.detour.push([q[0], q[1], q[2] + (atA ? 0 : Math.PI) + Math.PI / 2]); }
+        }
+        if (ev.k === 'work') {   // the trench mid-way, cones round it
+          const m = e.len / 2, p = roadPt(e, m, 0); L.trench.push([p[0], p[1], p[2]]);
+          for (let k = -4; k <= 4; k++) for (const sd of [-1, 1]) { const c = roadPt(e, m + k * 1.2, sd * 1.6); L.cone.push([c[0], c[1], 0]); }
+          for (const sd of [-1, 1]) { const c = roadPt(e, m + sd * 6.5, 0); L.barrel.push([c[0], c[1], 0]); }
+        }
+      }
+    }
+    if (ev.k === 'cattle') {
+      const e = net.edges.get(ev.eid); if (e) { for (const k of [-34, -30, -26, 26, 30, 34]) for (const sd of [-1, 1]) { const c = roadPt(e, ev.s + k * sd, sd * (halfW(e) - .5 - Math.abs(Math.abs(k) - 34) * .3)); L.cone.push([c[0], c[1], 0]); } }
+    }
+    if (ev.k === 'game') {   // light towers at the four corners of the school grounds (lit from dusk)
+      const b = life.bmap.get(ev.bid), f = b && bFrame(b); if (f) for (const [a, c] of [[-f.hu - 7, f.hv + 2], [-f.hu - 7, -f.hv - 2], [0, f.hv + 6], [0, -f.hv - 6]]) { const x = b.x + f.ux * a + f.vx * c, z = b.z + f.uz * a + f.vz * c; L.tower.push([x, z, Math.atan2(-(b.z - z), b.x - x)]); }   // (behind it and at its sides: the street is in front)
+    }
+    if (ev.k === 'opening') {   // balloons either side of the door, a banner across the front
+      const b = life.bmap.get(ev.bid), f = b && bFrame(b); if (f) { const ux = f.ux, uz = f.uz, side = [f.vx, f.vz], r = 0;
+        const front = [b.x + ux * (f.hu + .6), b.z + uz * (f.hu + .6)];
+        for (const sd of [-1, 1]) for (let k = 0; k < 7; k++) { const a = k * 2.4, x = front[0] + side[0] * sd * 4 + Math.cos(a) * .5, z = front[1] + side[1] * sd * 4 + Math.sin(a) * .5, y = 2.6 + (k % 3) * .55; L.balloon.push([x, z, y, (k + (sd > 0 ? 2 : 0)) % BALLOON.length]); L.string.push([x, z, y]); }
+        L.banner.push([front[0] + ux * .05, front[1] + uz * .05, Math.atan2(ux, uz), Math.min(9, b.w * .6)]); void r; }
+    }
+  }
+  if (!Object.values(L).some(a => a.length)) return;
+  evG = new THREE.Group();
+  const inst = (geo, mat, list, y = .02, sc = null) => { if (!list.length) return null; const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((q, i) => { dummy.position.set(q[0], y, q[1]); dummy.rotation.set(0, q[2], 0); if (sc) dummy.scale.set(...sc(q)); else dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); dummy.scale.set(1, 1, 1); m.castShadow = Q.shadows > 1; evG.add(m); return m; };
+  inst(EVG.barricade, evMat, L.bar, .16);
+  inst(new THREE.PlaneGeometry(1.4, .7).translate(0, 1.55, .29), closedMat, L.closed, .16);
+  inst(new THREE.PlaneGeometry(1.2, .6).translate(0, 1.5, .04), detourMat, L.detour, .16); inst(WORKG.stand, workMat, L.detour, .16);
+  inst(EVG.trench, evMat, L.trench, .01); inst(WORKG.cone, workMat, L.cone, .03); inst(WORKG.barrel, workMat, L.barrel, .03);
+  const tw = inst(EVG.tower, evMat, L.tower, 0); if (tw) { const lm = inst(EVG.lampBank, towerLampMat, L.tower, 0); lm.castShadow = false; evG.userData.lamps = lm; }
+  if (L.balloon.length) { const m = new THREE.InstancedMesh(EVG.balloon, new THREE.MeshStandardMaterial({ roughness: .3, metalness: .1 }), L.balloon.length); L.balloon.forEach((q, i) => { dummy.position.set(q[0], q[2], q[1]); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); const c = BALLOON[q[3]]; m.setColorAt(i, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); }); evG.add(m); evG.userData.balloons = { m, L: L.balloon }; }
+  if (L.string.length) { const m = new THREE.InstancedMesh(EVG.string, new THREE.MeshBasicMaterial({ color: 0xdddddd }), L.string.length); L.string.forEach((q, i) => { dummy.position.set(q[0], .8, q[1]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, q[2] - 1.2, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); dummy.scale.set(1, 1, 1); evG.add(m); }
+  for (const q of L.banner) { const m = new THREE.Mesh(new THREE.PlaneGeometry(q[3], q[3] * 96 / 512), openMat); m.position.set(q[0], 4.2, q[1]); m.rotation.y = q[2]; evG.add(m); }
+  scene.add(evG);
+}
+// every frame: the parade moving, the cattle wandering, the crews and their trucks (cars and people for drawCars and updatePeds)
+const cows = new Map();   // event id -> the cattle
+function evFrame(dt, t) {
+  evCars.length = 0; evPeds.length = 0; let nc = 0;
+  const key = evOn().map(ev => ev.id + ev.state).join() + ':' + net.ver; if (key !== evKey) { evKey = key; buildEvents(); }
+  if (evG && evG.userData.lamps) evG.userData.lamps.visible = U.uNight.value > .15 || WX.rain > .3;
+  if (evG && evG.userData.balloons) { const { m, L } = evG.userData.balloons; L.forEach((q, i) => { dummy.position.set(q[0] + Math.sin(t * .9 + i) * .08, q[2] + Math.sin(t * 1.3 + i * 2) * .06, q[1]); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); m.instanceMatrix.needsUpdate = true; }
+  const person = (x, z, yaw, k, cl, ph = 0) => evPeds.push({ _q: [x, z, Math.cos(yaw), -Math.sin(yaw)], _y: 0, pid: -(800000 + k), ph, dodge: 0, cl });
+  const HIVIS = [1, .45, .05];
+  for (const ev of evOn()) {
+    if (ev.state !== 'on') continue;
+    if (ev.k === 'work') {
+      const e = net.edges.get(ev.eids && ev.eids[0]); if (!e) continue; const m = e.len / 2, hw = halfW(e);
+      const tr = roadPt(e, m + 10, hw - 1.6); evCars.push(['truck', 900001 + ev.id, .02, tr[0], tr[1], tr[2], 0]);
+      for (let k = 0; k < 3; k++) { const p = roadPt(e, m - 1.5 + k * 1.6, (k - 1) * 1.1 + (k === 1 ? 0 : 1.2)), dig = k === 1 && Math.sin(t * 2) > 0; person(p[0], p[1], p[2] + (k ? 1.6 : -1.6), ev.id * 10 + k, HIVIS, dig ? Math.PI / 2 : 0); }
+    }
+    if (ev.k === 'signal') {
+      const n = net.nodes.get(ev.nid); if (!n) continue; const e = net.edges.get([...n.edges][0]); if (!e) continue;
+      const atA = e.a === n.id, s = atA ? net.trimOf(n) + 8 : e.len - net.trimOf(n) - 8, p = roadPt(e, s, (halfW(e) + 1.2) * (atA ? 1 : -1)); evCars.push(['truck', 900101 + ev.id, .02, p[0], p[1], p[2] + (atA ? 0 : Math.PI), 0]);
+      const w = roadPt(e, s + (atA ? -3 : 3), (halfW(e) + 2.8) * (atA ? 1 : -1)); person(w[0], w[1], Math.atan2(-(n.z - w[1]), n.x - w[0]), ev.id * 10, HIVIS);
+    }
+    if (ev.k === 'cattle') {
+      const e = net.edges.get(ev.eid); if (!e) continue; const hw = halfW(e);
+      const tr = roadPt(e, ev.s + 6, hw + 2.2); evCars.push(['truck', 900201 + ev.id, .5, tr[0], tr[1], tr[2] + .12, 0]);
+      const pc = roadPt(e, ev.s - 24, hw + 1.6); evCars.push(['police', 900301 + ev.id, 0, pc[0], pc[1], pc[2], 8]);
+      let H = cows.get(ev.id); if (!H) cows.set(ev.id, H = Array.from({ length: 9 }, (_, i) => ({ s: ev.s + (hsh(ev.id, i) - .5) * 40, o: (hsh(ev.id, i + 20) - .4) * hw * 2.2, yaw: hsh(ev.id, i + 40) * 6.28, ts: 0, to: 0, t: 0, mode: 0, pitch: 1 })));
+      H.forEach((b, i) => {   // wandering about, grazing the verge, ambling across
+        b.t -= dt;
+        if (b.mode === 1) { const tp = roadPt(e, b.ts, b.to), cp = roadPt(e, b.s, b.o), dx = tp[0] - cp[0], dz = tp[1] - cp[1], d = Math.hypot(dx, dz);
+          if (d < .3) { b.mode = 0; b.t = 3 + hsh(i, Math.floor(t)) * 8; } else { const want = Math.atan2(-dz, dx); let dy = want - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); b.yaw += Math.max(-dt, Math.min(dt, dy)); const v = Math.min(d, .7 * dt), f = v / d; b.s += (b.ts - b.s) * f; b.o += (b.to - b.o) * f; } }
+        else if (b.t < 0) { b.ts = ev.s + (Math.random() - .5) * 44; b.to = (Math.random() - .35) * hw * 2.4; b.mode = 1; }
+        b.pitch += ((b.mode === 0 ? 1 : .15) - b.pitch) * Math.min(1, dt * 1.5);
+        const p = roadPt(e, b.s, b.o); if (nc >= 14 || !inView(p[0], 1, p[1], 3)) return;
+        dummy.position.set(p[0], 0, p[1]); dummy.rotation.set(0, b.yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); cowBody.setMatrixAt(nc, dummy.matrix);
+        evM1.makeTranslation(COW.neck[0], COW.neck[1], 0); evM2.makeRotationZ(-b.pitch * .9); evM3.copy(dummy.matrix).multiply(evM1).multiply(evM2); cowHead.setMatrixAt(nc, evM3); nc++;
+      });
+      for (let k = 0; k < 2; k++) { const s = ev.s + (k ? 14 : -12) + Math.sin(t * .3 + k) * 6, p = roadPt(e, s, (k ? -1 : 1) * (hw - 1)); person(p[0], p[1], p[2] + (Math.cos(t * .3 + k) > 0 ? 0 : Math.PI), ev.id * 10 + k, k ? [.55, .4, .25] : [.25, .3, .45], t * 5); }
+    }
+    if (ev.k === 'parade' && ev.route) parade(ev, t, person);
+  }
+  for (const id of cows.keys()) if (!evOn().some(ev => ev.id === id)) cows.delete(id);
+  cowBody.count = cowHead.count = nc; cowBody.instanceMatrix.needsUpdate = cowHead.instanceMatrix.needsUpdate = true;
+}
+const evM1 = new THREE.Matrix4(), evM2 = new THREE.Matrix4(), evM3 = new THREE.Matrix4();
+// the parade: a police car leading, the band, floats, old cars, the fire truck at the back, over and over down the street;
+// people watching from the curb both sides
+const PARADE = [['police', 0, 8], ['band'], ['truck', .1], ['car', .35], ['band'], ['truck', .62], ['car', .8], ['truck', .45], ['band'], ['fire', 0, 8]];
+const BAND = [[.6, .1, .12], [.95, .95, .95]];
+function parade(ev, t, person) {
+  const P = ev.route, cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  const L = cum[cum.length - 1], at = s => along(P, cum, Math.max(0, Math.min(L, s))), gap = 13, loop = PARADE.length * gap + 30;
+  const hw = Math.max(3.5, ...(ev.eids || []).map(id => net.edges.get(id)).filter(Boolean).map(e => halfW(e))) + 1.1;   // (where the curb crowd stands: on the sidewalk)
+  const head = (Math.max(0, S.time - ev.at) * Math.max(1.8, Math.min(4, L / 50))) % (L + loop);   // (a walking pace, a little brisker on a long street so it's seen all the way down while it lasts)
+  PARADE.forEach((u, i) => {
+    for (let r = 0; r < 4; r++) {
+      const s = head - i * gap - r * loop; if (s < 0 || s > L) continue; const q = at(s), yaw = Math.atan2(-q[3], q[2]);
+      if (u[0] === 'band') { for (let a = 0; a < 3; a++) for (let b = 0; b < 4; b++) { const qq = at(s - a * 1.4), o = (b - 1.5) * 1.3; person(qq[0] - qq[3] * o, qq[1] + qq[2] * o, yaw, ev.id * 1000 + i * 20 + a * 4 + b, BAND[(a + b) % 2], t * 6 + a); } }
+      else evCars.push([u[0], 900400 + ev.id * 40 + i, u[1], q[0], q[1], yaw, u[2] || 0]);
+    }
+  });
+  // the crowd: along both curbs, a few metres apart, turned to the street
+  for (let s = 8, k = 0; s < L - 8; s += 3.2, k++) {
+    const q = at(s); if (!inView(q[0], 1, q[1], 30)) continue;
+    for (const sd of [-1, 1]) { if (hsh(ev.id + k, sd + 3) < .35) continue; const o = (hw + hsh(k, sd + 7) * 1.4) * sd; person(q[0] - q[3] * o, q[1] + q[2] * o, Math.atan2(-q[3], q[2]) + (sd > 0 ? Math.PI / 2 : -Math.PI / 2), ev.id * 1000 + 500 + k * 2 + (sd > 0 ? 1 : 0), null, Math.sin(t * 2 + k) > .9 ? .3 : 0); }
+  }
+}
 const reflGeo = new THREE.BoxGeometry(.11, .025, .11), reflMatW = new THREE.MeshBasicMaterial({ color: 0xcfd3d6, toneMapped: false }), reflMatY = new THREE.MeshBasicMaterial({ color: 0xd8b23a, toneMapped: false });
 const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
 function rebuildRoads() {
@@ -561,7 +725,7 @@ function drawPedHeads(t) {
   if (!pedCell) return;
   pedHeads.forEach((h, i) => {
     const L = h.n.ins && h.n.ins.find(l => l.edge.id === h.eid); let c = 2;
-    if (L && h.n.sig) { const ph = net.pedPhase(h.n, L.sg); c = ph.st === 'walk' ? 0 : ph.st === 'flash' ? (t % 1 < .55 ? (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 1) : (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 2)) : 1; }
+    if (L && h.n.sig && !h.n.flash) { const ph = net.pedPhase(h.n, L.sg); c = ph.st === 'walk' ? 0 : ph.st === 'flash' ? (t % 1 < .55 ? (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 1) : (ph.left > 0 && ph.left < 30 ? 2 + ph.left : 2)) : 1; }
     if (c === 0 && h._c !== 0 && cam.dist < 150 && Math.abs(h.x - cam.x) < 60 && Math.abs(h.z - cam.z) < 60) sound.chirp(h.x, h.z); h._c = c;
     pedCell.setX(i, c);
   });
@@ -1534,6 +1698,11 @@ function hud() {
   $('jamPct').textContent = Math.round(S.meter * 100) + '%';
   $('jamBar').querySelector('i').style.width = (S.meter * 100) + '%';
   $('jamBar').className = S.meter > .7 ? 'bad' : S.meter > .4 ? 'warn' : '';
+  { const ev = events.current(), el = $('jamEv'), on = ev && ev.state !== 'soon', miss = on && ev.peak >= ev.jam;
+    el.classList.toggle('show', !!ev); el.classList.toggle('miss', !!miss);
+    $('jamMark').style.display = on ? 'block' : 'none';
+    if (ev) { $('jamMark').style.left = (ev.jam * 100) + '%'; const nm = EVENTS[ev.k].code, t = !on ? evClock(((ev.at / DAY) % 1) * 24) : 'under ' + Math.round(ev.jam * 100) + '%';
+      if ($('jamEvName').textContent !== nm) $('jamEvName').textContent = nm; if ($('jamEvTxt').textContent !== t) $('jamEvTxt').textContent = t; } }
 }
 
 // ---------------- first play: a small sign walks a new player through the first goals ----------------
@@ -1605,6 +1774,14 @@ function unlocked(r) {
   if (el) { el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); }
 }
 
+// the town's events (events.js): a short line when one starts and when it's judged (the scanner has the details)
+function evNews(m) {
+  if (titleUp) return; const ev = m.ev, nm = EVENTS[ev.k].name;
+  if (m.k === 'start') toast(ev.k === 'game' ? 'Football crowd on the way' : ev.k === 'opening' ? 'Grand opening: shoppers on the way' : ev.k === 'work' ? 'Road closed: ' + ev.where : ev.k === 'signal' ? 'Lights out: ' + ev.where : ev.k === 'cattle' ? 'Cattle on ' + ev.where : 'Parade: ' + ev.where + ' closed');
+  if (m.k === 'bonus') { toast(nm + ' bonus +' + money(ev.pay)); sound.coin(); }
+  if (m.k === 'miss') toast(nm + ': no bonus', true);
+}
+
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
@@ -1617,6 +1794,8 @@ function simStep(dt) {
   net.step(dt);
   life.step(dt);
   law.step(dt);
+  events.step(dt, S.meter);
+  for (const ev of events.events.splice(0)) evNews(ev);
   for (const ev of law.events.splice(0)) {
     if (ev.k === 'horn') sound.honk(ev.x, ev.z);
     if (ev.k === 'feed' && !titleUp) { scanPush(ev.f); if (['10-50', '10-80', '10-31', '10-52', '10-57'].includes(ev.f.code)) sound.siren(ev.f.x, ev.f.z); }
@@ -1671,7 +1850,7 @@ function daySummary(ev) {
   const s = ev.sum, row = (k, v, cls = '') => `<span class="${cls}">${k}</span><b class="${cls}">${v}</b>`;
   $('dsTitle').textContent = 'DAY ' + ev.day;
   $('dsRows').innerHTML = row('Businesses', '+' + money(s.biz)) + row('Taxes', '+' + money(s.tax)) + (s.fines ? row('Fines', '+' + money(s.fines)) : '') + (s.upkeep ? row('Services', '-' + money(s.upkeep)) : '') + (s.spent ? row('Spent', '-' + money(s.spent)) : '')
-    + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + wxLine() + (s.crashes ? row('Crashes', s.crashes) : '') + (s.skids ? row('Spun out in the rain', s.skids) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people));
+    + (s.bonus ? row('Event bonus', '+' + money(s.bonus)) : '') + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + wxLine() + (s.crashes ? row('Crashes', s.crashes) : '') + (s.skids ? row('Spun out in the rain', s.skids) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people));
   S.daySpeed = S.speed || S.lastSpeed || 1; setSpeed(0); show('daySum', true); sound.coin(); save();
 }
 $('hud').addEventListener('click', () => $('hud').classList.toggle('open'));
@@ -1936,6 +2115,7 @@ function drawCars() {
     if (u.state !== 'hide' || !u.spot || !inView(u.spot.x, 0, u.spot.z, 4)) continue; const tr = tierOf(u.spot.x, 0, u.spot.z), m = FLS[tr].police, i = CNS[tr].police++; if (i >= m.instanceMatrix.count) continue;
     dummy.position.set(u.spot.x, 0, u.spot.z); dummy.rotation.set(0, u.spot.yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, 1, 1)); m.geometry.attributes.aBrake.array[i] = 0;
   }
+  for (const v of evCars) putCar(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);   // (the town's events: work trucks, the parade)
   for (const [FL, CN] of [[fleet, cnt], [fleetMid, cntM], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 2); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
   carBlobs.count = nBlob; sendInst(carBlobs.instanceMatrix, nBlob, 16);
   flares.count = nFl; sendInst(flares.instanceMatrix, nFl, 16); if (flares.instanceColor) sendInst(flares.instanceColor, nFl, 3);
@@ -1972,7 +2152,7 @@ function updatePeds(dt) {
     }
     w.dodge = (w.dodge || 0) + (want - (w.dodge || 0)) * Math.min(1, dt * 3);
   }
-  for (const w of riders.length ? life.walkers.concat(riders) : life.walkers) {
+  for (const w of riders.length || evPeds.length ? life.walkers.concat(riders, evPeds) : life.walkers) {
     if (n >= PED_MAX) break;
     if (!inView(w._q[0], 1, w._q[1], 2)) continue;
     const [x0, z0, hx, hz] = w._q, p = life.person(w.pid), id = Math.abs(w.pid), dg = w.dodge || 0, x = x0 - hz * dg, z = z0 + hx * dg, y0 = w._y || 0;
@@ -1986,7 +2166,7 @@ function updatePeds(dt) {
     }
     const cp = camera.position, nr = nn < PED_NEAR_MAX && (x - cp.x) ** 2 + (y0 - cp.y) ** 2 + (z - cp.z) ** 2 < nearP * nearP;
     const PM = nr ? pedNear : pedMesh, LK = nr ? nearLook : pedLook, WK = nr ? nearWalk : pedWalk, j = nr ? nn++ : n++;
-    PM.setMatrixAt(j, dummy.matrix); const c = CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; PM.setColorAt(j, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
+    PM.setMatrixAt(j, dummy.matrix); const c = w.cl || CLOTH[Math.floor(hsh(id, 2) * CLOTH.length)]; PM.setColorAt(j, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
     LK.setXYZ(j, hsh(id, 3), hsh(id, 4), hsh(id, 5)); WK.setX(j, dt > 0 ? (bike ? Math.sin(w.ph * .5) * .6 : Math.sin(w.ph)) : WK.getX(j));
   }
   pedNear.count = nn; sendInst(pedNear.instanceMatrix, nn, 16); if (pedNear.instanceColor) sendInst(pedNear.instanceColor, nn, 3); sendInst(nearLook, nn, 3); sendInst(nearWalk, nn, 1);
@@ -1996,10 +2176,10 @@ function updatePeds(dt) {
 const CLOTH = [[.15, .17, .22], [.85, .85, .82], [.6, .12, .12], [.18, .3, .5], [.25, .25, .25], [.62, .5, .32], [.3, .42, .3], [.9, .65, .2], [.1, .1, .12], [.55, .3, .5], [.3, .55, .65], [.95, .95, .95]];
 function drawSignals() {
   if (!lampMesh) return;
-  const st = new Map();
+  const st = new Map(), blink = (performance.now() / 1000) % 1 < .5;
   sigLamps.forEach((q, i) => {
     let v = st.get(q.L); if (v === undefined) { v = net.sigState(q.n, q.L); st.set(q.L, v); }
-    const on = (q.k === 0 && v === 'r') || (q.k === 1 && v === 'y') || (q.k === 2 && v === 'g');
+    const on = (q.k === 0 && (v === 'r' || (v === 'f' && blink))) || (q.k === 1 && v === 'y') || (q.k === 2 && v === 'g');   // (a broken light: red flashing, once a second)
     if (q.k === 0) lampMesh.setColorAt(i, on ? col.setRGB(1, .12, .06) : col.setRGB(.14, .03, .03));
     else if (q.k === 1) lampMesh.setColorAt(i, on ? col.setRGB(1, .7, .08) : col.setRGB(.13, .1, .02));
     else lampMesh.setColorAt(i, on ? col.setRGB(.15, 1, .45) : col.setRGB(.02, .1, .05));
@@ -2661,7 +2841,7 @@ function frame(now) {
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
   if (railG) { railG.tick(0, S.time, now / 1000); const h = railG.hornDue(); if (h) sound.trainHorn(h.x, h.z); }
-  updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
+  evFrame(rdt * (spd ? Math.min(4, spd) : 0), now / 1000); updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); coachTick(rdt); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
@@ -2701,9 +2881,9 @@ window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
+  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },
