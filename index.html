@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=71","./city.js":"./city.js?v=71","./draw.js":"./draw.js?v=71","./sky.js":"./sky.js?v=71","./life.js":"./life.js?v=71","./police.js":"./police.js?v=71","./scenery.js":"./scenery.js?v=71","./parking.js":"./parking.js?v=71","./layout.js":"./layout.js?v=71","./sound.js":"./sound.js?v=71","./rail.js":"./rail.js?v=71","./country.js":"./country.js?v=71"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=72","./city.js":"./city.js?v=72","./draw.js":"./draw.js?v=72","./sky.js":"./sky.js?v=72","./life.js":"./life.js?v=72","./police.js":"./police.js?v=72","./scenery.js":"./scenery.js?v=72","./parking.js":"./parking.js?v=72","./layout.js":"./layout.js?v=72","./sound.js":"./sound.js?v=72","./rail.js":"./rail.js?v=72","./country.js":"./country.js?v=72","./events.js":"./events.js?v=72"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -49,6 +49,15 @@
   #jamBar i { display:block; height:100%; width:0; background:var(--ink); }
   #jamBar.warn i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, #e0700c 7px 14px); }
   #jamBar.bad i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, var(--red) 7px 14px); }
+  /* an event on: its line on the bar (stay left of it for the bonus), its name and the line or the time it starts */
+  #jamBar { position:relative; }
+  #jamMark { position:absolute; top:0; bottom:0; width:3px; margin-left:-1px; background:var(--red); display:none; }
+  #jamEv { display:none; margin-top:7px; align-items:center; gap:7px; font-size:12.5px; }
+  #jamEv.show { display:flex; }
+  #jamEv .gl { background:#e0700c; color:var(--ink); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; white-space:nowrap; }
+  #jamEv b { font-weight:900; white-space:nowrap; }
+  #jamEv.miss .gl { background:var(--ink); color:var(--yellow); }
+  #jamEv.miss b { text-decoration:line-through; }
   .tileBtn { width:50px; height:50px; border:0; border-radius:10px; background:var(--asphalt); color:var(--white); cursor:pointer; padding:13px; box-shadow:var(--drop); }
   .tileBtn svg { width:100%; height:100%; display:block; }
 
@@ -299,6 +308,7 @@
   #scanList .srow.c1050 b, #scanList .srow.c1080 b, #scanList .srow.c1031 b, #scanList .srow.c1052 b, #scanList .srow.c1057 b { background:var(--red); color:var(--white); }
   #scanList .srow.cTICKET b, #scanList .srow.cSTOP b { background:var(--yellow); }
   #scanList .srow.cCLEAR b { background:var(--green); color:var(--white); }
+  #scanList .srow.cGAME b, #scanList .srow.cOPENING b, #scanList .srow.cWORK b, #scanList .srow.cSIGNAL b, #scanList .srow.cCATTLE b, #scanList .srow.cPARADE b { background:#e0700c; color:var(--ink); }
   #scanList .srow:hover span { text-decoration:underline; }
   body.titleUp #scan { display:none; }
   /* undo: shows for a few seconds after a road edit */
@@ -375,6 +385,7 @@
     #hud:not(.open) #goalPay { display:none; }
     #topr { gap:6px; }
     #jam { width:96px; padding:6px 8px 7px; } #jamLbl { font-size:9.5px; gap:4px; } #jamLbl b { font-size:13px; } #jamBar { height:6px; margin-top:4px; }
+    #jamEv { margin-top:4px; gap:3px; font-size:9px; flex-wrap:wrap; } #jamEv .gl { font-size:8px; padding:2px 3px 0; }
     .tileBtn { width:44px; height:44px; padding:11px; }
     #card { padding:10px 11px; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 76px); max-height:calc(100vh - 210px); }
     #card .ch h4 { font-size:17px; } #card .rows { font-size:12px; gap:3px 10px; margin-top:8px; } #card .doing { font-size:12px; padding:5px 8px 3px; margin-top:7px; }
@@ -433,7 +444,8 @@
 <div id="topr">
   <div id="jam" class="sign">
     <div id="jamLbl"><span>GRIDLOCK</span><b id="jamPct" class="num">0%</b></div>
-    <div id="jamBar"><i></i></div>
+    <div id="jamBar"><i></i><s id="jamMark"></s></div>
+    <div id="jamEv"><span class="gl" id="jamEvName"></span><b id="jamEvTxt" class="num"></b></div>
   </div>
   <button id="scanBtn" class="tileBtn" aria-label="Open the scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M8 9 16 4M8 14h4M8 17h4"/><circle cx="16" cy="15.5" r="1.6"/></svg><i></i></button>
   <button id="menuBtn" class="tileBtn" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -570,6 +582,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=71"></script>
+<script type="module" src="game.js?v=72"></script>
 </body>
 </html>

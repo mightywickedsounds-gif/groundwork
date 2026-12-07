@@ -10,7 +10,7 @@ const V = new URL(self.location.href).searchParams.get('v') || '0';
 const CACHE = 'gridlock-v' + V;
 
 // the game's own modules: fetched as <name>?v=N (game.js too, from the script tag)
-const MODS = ['game.js', 'net.js', 'city.js', 'draw.js', 'sky.js', 'life.js', 'police.js', 'scenery.js', 'parking.js', 'layout.js', 'sound.js', 'rail.js', 'country.js'];
+const MODS = ['game.js', 'net.js', 'city.js', 'draw.js', 'sky.js', 'life.js', 'police.js', 'scenery.js', 'parking.js', 'layout.js', 'sound.js', 'rail.js', 'country.js', 'events.js'];
 // the Blender models: game.js fetches them with its own ?v=N
 const MODELS = ['vehicles', 'people', 'props', 'trees'].map(m => 'assets/models/' + m + '.glb');
 // everything else, fetched without a query

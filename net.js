@@ -650,7 +650,7 @@ export class Net {
       edges: [...this.edges.values()].map(e => [e.id, e.a, e.b, +e.cx.toFixed(2), +e.cz.toFixed(2), e.oneway, e.ring, e.kind, e.nl || 1, e.tl || 0, e.lv || 0, +(e.born ?? -99).toFixed(2), e.wid == null ? null : +e.wid.toFixed(2), +(e.oldHw || 0).toFixed(2)]), nid: this.nid, eid: this.eid, rid: this.rid };
   }
   load(d) {
-    this.nodes.clear(); this.edges.clear(); this.cars = []; this.blocks = new Set();
+    this.nodes.clear(); this.edges.clear(); this.cars = []; this.blocks = new Set(); this.nShut = 0;
     for (const [id, x, z, sig, ring, rc] of d.nodes) this.nodes.set(id, { id, x, z, sig: sig ? { phase: 0, t: 0, st: 'g' } : null, ring, rc: rc || null, edges: new Set() });
     for (const [id, a, b, cx, cz, oneway, ring, kind, nl, tl, lv, born, wid, oldHw] of d.edges) {
       if (!this.nodes.has(a) || !this.nodes.has(b)) continue;
@@ -853,7 +853,7 @@ export class Net {
   // ---------------- routing ----------------
   cost(l) {
     let c = l.len / Math.max(1.2, Math.min(l.spd, l.vmax));
-    if (l.conn) { const n = l.node; c += n.sig ? 7 : n.deg > 2 ? (l.prio ? .5 : 2.5) : 0; if (l.turn === 2) c += 2; }
+    if (l.conn) { const n = l.node; c += n.sig ? (n.flash ? 9 : 7) : n.deg > 2 ? (l.prio ? .5 : 2.5) : 0; if (l.turn === 2) c += 2; }
     return c;
   }
   // extra time for moving over to lane B (busier lane: costs more)
@@ -863,7 +863,10 @@ export class Net {
     if (start === dest && destS > s + 3) return [start];
     const best = new Map(), prev = new Map(), h = new Heap();
     const c0 = (start.len - s) / Math.max(1.2, start.spd);
-    const put = (nx, c, from) => { if (c < (best.get(nx) ?? 1e18)) { best.set(nx, c); prev.set(nx, from); h.push(c, nx); } };
+    // a road closed (events.js: road work, a parade): no way through, only in to an address on it or out from one
+    const sE = start.conn ? start.out.edge : start.edge, dE = dest.conn ? dest.out.edge : dest.edge;
+    const shut = this.nShut ? l => { const e = l.conn ? l.out.edge : l.edge; return !!(e && e.shut && e !== sE && e !== dE); } : null;
+    const put = (nx, c, from) => { if (c < (best.get(nx) ?? 1e18) && !(shut && shut(nx))) { best.set(nx, c); prev.set(nx, from); h.push(c, nx); } };
     for (const nx of start.next) put(nx, c0 + this.cost(nx), start);
     if (!noChg && start.chg) for (const B of start.chg) {      // move over first
       const sb = this.mapS(start, s, B); if (sb > B.len - 8) continue;
@@ -891,6 +894,25 @@ export class Net {
     if (r) { car.route = r; car.ri = 0; }
     else if (!car.route) car.route = null;
     return !!r;
+  }
+  // close roads to through traffic (on = true) or open them again (events.js): drivers whose way goes through a closed
+  // road find another (a car already on it drives on out)
+  shutRoads(ids, on) {
+    for (const id of ids) { const e = this.edges.get(id); if (e) e.shut = !!on; }
+    this.nShut = 0; for (const e of this.edges.values()) if (e.shut) this.nShut++;
+    if (on) this.detour();
+  }
+  detour() {
+    for (const car of this.cars) {
+      if (car.hide || car.blk || !car.route || !car.dest) continue;
+      const r = car.route, me = car.lane.conn ? car.lane.out.edge : car.lane.edge, dE = car.dest.edge;
+      for (let i = car.ri + 1; i < r.length; i++) { const l = r[i], e = l.conn ? l.out.edge : l.edge; if (e && e.shut && e !== me && e !== dE) { this.reroute(car); break; } }
+    }
+  }
+  // where a stretch of an edge (arc length a..b along the road) lies along lane l
+  laneSpan(l, a, b) {
+    const e = l.edge, m = x => { const F = l.dir > 0 ? x / e.len : 1 - x / e.len; return (F - l.Fa) / Math.max(1e-6, l.Fb - l.Fa) * l.len; };
+    const p = m(a), q = m(b); return p < q ? [p, q] : [q, p];
   }
   // a new end for a trip on the way: the kerb lane by (x, z) on edge e (the quickest way there from here)
   retarget(car, at) {
@@ -983,7 +1005,8 @@ export class Net {
   // does a road have a stop sign where it meets this junction? Every road at a plain junction, except
   // an avenue or wide road where it crosses smaller streets (those streets stop, the main road doesn't)
   stopAt(n, e) {
-    if (n.sig || n.ring || n.edges.size < 3) return false;
+    if (n.ring || n.edges.size < 3) return false;
+    if (n.sig) return !!n.flash;   // (a broken light flashing red: an all-way stop, like a stop sign on every road)
     const major = f => f.kind === 'avenue' || (f.nl || 1) >= 2;
     if (!major(e)) return true;
     for (const id of n.edges) { const f = this.edges.get(id); if (f && !major(f)) return false; }   // (a junction left over from an undone edit may list a road that's gone)
@@ -1002,8 +1025,9 @@ export class Net {
     return { st: 'flash', left: Math.max(0, Math.ceil((s.end ?? 32) - s.t)) };
   }
   leftWaiting(n, g) { return n.ins.some(L => L.sg === g && isLeftLane(L) && L.cars.some(c => L.len - c.s < 30)); }
-  sigState(n, L) {          // 'g' | 'y' | 'r' for approach lane L
+  sigState(n, L) {          // 'g' | 'y' | 'r' for approach lane L ('f': the light is broken, flashing red)
     const s = n.sig; if (!s) return 'g';
+    if (n.flash) return 'f';
     if (L.sg !== s.phase) return 'r';
     if (s.st === 'l') return isLeftLane(L) ? 'g' : 'r';   // the protected left arrow: only the left-turn lanes go
     return s.st === 'g' ? 'g' : s.st === 'y' ? 'y' : 'r';
@@ -1013,7 +1037,7 @@ export class Net {
   // the crossing road by the corner, or a sharp corner where that traffic comes up from over your shoulder
   blindAt(car, conn) {
     const n = conn.node, L = conn.in;
-    if (n.sig || L.prio || car.cyclist || car.siren || car.flee || !conn.conflicts.length) return false;
+    if ((n.sig && !n.flash) || L.prio || car.cyclist || car.siren || car.flee || !conn.conflicts.length) return false;
     const cross = conn.cross || (conn.cross = conn.conflicts.filter(c => c.in.edge !== L.edge && (c.in.prio || !this.stopAt(n, c.in.edge))));
     if (!cross.length) return false;
     if (conn.sharp === undefined) { const a = along(L.pts, L.cum, L.len); conn.sharp = cross.some(c => { const b = along(c.in.pts, c.in.cum, c.in.len); return a[2] * b[2] + a[3] * b[3] > .5; }); }
@@ -1023,7 +1047,7 @@ export class Net {
     return false;
   }
   canEnter(car, conn, distLeft) {
-    const n = conn.node, imp = car.imp || 0;
+    const n = conn.node, imp = car.imp || 0, lit = n.sig && !n.flash;   // (lit: lights that work; a broken one flashing red is an all-way stop)
     if (!this.room(car, conn)) { car.why = 'room'; return false; }
     if (car.siren || car.flee) {   // lights and sirens (or running from them): through, but an ambulance or fire truck slows right down crossing against a red
       // (and waits a moment for anyone already out in the junction across its way, or just let go into it, to clear it)
@@ -1043,12 +1067,12 @@ export class Net {
         if (jam) { car.jamW = (car.jamW || 0) + (this.dt || .1); car.why = 'jam'; return false; }
       }
       car.sirW = 0; car.jamW = 0;
-      if (car.siren && n.sig && this.sigState(n, conn.in) !== 'g' && car.v > 6 && distLeft < 25) { car.slowFor = this.time; }
-      if (car.siren && n.sig && this.sigState(n, conn.in) === 'r') car.yelpFor = conn;   // (against the light: a blip of yelp as it goes across)
+      if (car.siren && lit && this.sigState(n, conn.in) !== 'g' && car.v > 6 && distLeft < 25) { car.slowFor = this.time; }
+      if (car.siren && lit && this.sigState(n, conn.in) === 'r') car.yelpFor = conn;   // (against the light: a blip of yelp as it goes across)
       return true;
     }
-    if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll === undefined) car.runRoll = Math.random();
-    if (car.reckless && n.sig && this.sigState(n, conn.in) !== 'g' && car.runRoll < .35) { car.ranRed = this.time; return true; }
+    if (car.reckless && lit && this.sigState(n, conn.in) !== 'g' && car.runRoll === undefined) car.runRoll = Math.random();
+    if (car.reckless && lit && this.sigState(n, conn.in) !== 'g' && car.runRoll < .35) { car.ranRed = this.time; return true; }
     // the view is blocked: pull up a little short of the line (car.hb = how far short), then edge forward to see before going
     const blind = this.blindAt(car, conn);
     if (!blind) car.hb = 0; else if (car.creepOn !== conn) car.hb = CREEP;
@@ -1070,7 +1094,7 @@ export class Net {
       const r = this.ringOcc.get(conn.out.edge.ring);
       if (r && r.occ + car.len + 6 > r.cap * .55) { car.why = 'ringfull'; return false; }
     }
-    if (n.sig) {
+    if (lit) {
       const st = this.sigState(n, conn.in);
       if (st === 'r') { car.why = 'red'; return false; }
       // the first car at the line takes a moment to notice the green and get going
@@ -1089,7 +1113,7 @@ export class Net {
         continue;
       }
       let theyFirst;
-      if (n.sig) theyFirst = this.sigState(n, L) !== 'r' && c.turn < conn.turn;
+      if (lit) theyFirst = this.sigState(n, L) !== 'r' && c.turn < conn.turn;
       else if (L.prio !== conn.in.prio) theyFirst = L.prio;
       else theyFirst = null;   // same rank: first come first served
       const f = L.cars.length ? L.cars.reduce((m, o) => o.s > m.s ? o : m) : null;
@@ -1269,6 +1293,8 @@ export class Net {
       if (car.slowFor && this.time - car.slowFor < 4) v0 = Math.min(v0, 5.5);   // (lights and siren through a red: carefully)
       if (car.passing) v0 = Math.min(v0, 12);   // (threading past drivers pulled over: steadily)
       if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
+      // something on the road (events.js: cattle out on the highway): everyone through at a crawl (e.crawl = {s, r, v} along the edge)
+      if (!lane.conn && lane.edge.crawl) { const cw = lane.edge.crawl, [z0, z1] = this.laneSpan(lane, cw.s - cw.r, cw.s + cw.r); if (car.s - car.len < z1) v0 = Math.min(v0, Math.sqrt(cw.v * cw.v + 2 * 1.4 * Math.max(0, z0 - car.s))); }
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump
       // (a siren about to turn round at a dead end doesn't go past anyone in front of it: they go round first, it follows)
       const uAhead = car.siren && !lane.conn && lane.len - car.s < 60 && (c => !!(c && c.conn && c.in.edge === c.out.edge))(car.route[car.ri + 1]);
@@ -1365,6 +1391,7 @@ export class Net {
             if (tail) { const g = d + tail.s - tail.len; if (g < gap) { gap = g; lv = tail.v; car.gw = 'tail'; car.gwId = tail.id; lo = tail; } break; }
           }
           if (nx === car.dest) { const g = d + car.destS; if (g < gap) { gap = g + 3; lv = 0; car.gw = 'dest2'; } break; }
+          if (!nx.conn && nx.edge.crawl) { const cw = nx.edge.crawl, z0 = this.laneSpan(nx, cw.s - cw.r, cw.s + cw.r)[0]; v0 = Math.min(v0, Math.sqrt(cw.v * cw.v + 2 * 1.4 * Math.max(0, d + z0))); }   // (slow down for it in time)
           d += nx.len; k++;
         }
         void prevConnOk;

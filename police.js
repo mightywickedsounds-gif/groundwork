@@ -396,6 +396,7 @@ export function createLaw(net, city, life) {
     }
   }
   // test hooks
+  W.say = feed;   // (events.js announces the town's events on the scanner)
   W.crash = crash; W.skid = skid; W.flee = flee; W.pursue = pursue; W.robbery = robbery; W.carjack = carjack; W.syncUnits = syncUnits; W.findSpots = findSpots;
   return W;
 }
