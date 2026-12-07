@@ -560,9 +560,11 @@ export function createLife(net, city, seed = 1) {
   L.has = k => { const i = LADDER.findIndex(r => r.k === k); return i < 0 || i < L.rung; };
   L.next = () => LADDER[L.rung] || null;
   L.jamDay = () => { let m = 0; for (const v of L.jamH) if (v != null && v > m) m = v; return m; };
+  L.lowJam = r => r.jam && L.jamH.filter(v => v != null).length >= 24 && L.jamDay() <= r.jam;   // a whole day watched, all under the line
+  L.target = r => { const q = L.need(r); return L.lowJam(r) ? q.early : q.pop; };   // the people it takes right now
   L.ladderTick = function (meter) {
     const h = Math.floor(L.hour()); if (L.jamHr !== h) { L.jamHr = h; L.jamH[h] = meter; } else L.jamH[h] = Math.max(L.jamH[h] || 0, meter);
-    const r = L.next(), n = L.people.size, q = r && L.need(r); if (!r || !(n >= q.pop || (r.jam && n >= q.early && L.jamDay() <= r.jam && L.jamH.filter(v => v != null).length >= 24))) return null;   // (early: a whole day watched)
+    const r = L.next(), n = L.people.size, q = r && L.need(r); if (!r || !(n >= q.pop || (n >= q.early && L.lowJam(r)))) return null;   // (early: a whole day watched)
     L.rung++; L.events.push({ k: 'unlock', r }); return r;
   };
   // a town saved before the ladder: everything its people (or its roads) have already got to

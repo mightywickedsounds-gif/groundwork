@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=69","./city.js":"./city.js?v=69","./draw.js":"./draw.js?v=69","./sky.js":"./sky.js?v=69","./life.js":"./life.js?v=69","./police.js":"./police.js?v=69","./scenery.js":"./scenery.js?v=69","./parking.js":"./parking.js?v=69","./layout.js":"./layout.js?v=69","./sound.js":"./sound.js?v=69","./rail.js":"./rail.js?v=69","./country.js":"./country.js?v=69"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=70","./city.js":"./city.js?v=70","./draw.js":"./draw.js?v=70","./sky.js":"./sky.js?v=70","./life.js":"./life.js?v=70","./police.js":"./police.js?v=70","./scenery.js":"./scenery.js?v=70","./parking.js":"./parking.js?v=70","./layout.js":"./layout.js?v=70","./sound.js":"./sound.js?v=70","./rail.js":"./rail.js?v=70","./country.js":"./country.js?v=70"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -80,7 +80,7 @@
   #lvl button { border:0; border-radius:7px; background:var(--tile); color:var(--white); font:800 12px var(--font); padding:7px 11px 5px; cursor:pointer; }
   #lvl button.on { background:var(--yellow); color:var(--ink); }
   #hint.bad { background:var(--red); }
-  #toast { text-transform:uppercase; --bg:var(--white); --line:var(--ink); position:fixed; left:50%; top:18%; transform:translateX(-50%); color:var(--ink); font-size:18px; font-weight:900; padding:12px 18px 9px; display:none; pointer-events:none; white-space:nowrap; }
+  #toast { text-transform:uppercase; --bg:var(--white); --line:var(--ink); position:fixed; left:50%; top:18%; transform:translateX(-50%); color:var(--ink); font-size:18px; font-weight:900; padding:12px 18px 9px; display:none; pointer-events:none; width:max-content; max-width:calc(100vw - 24px); text-align:center; }
   #toast.show { display:block; }
   #toast.bad { --bg:var(--red); --line:var(--white); color:var(--white); }
 
@@ -570,6 +570,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=69"></script>
+<script type="module" src="game.js?v=70"></script>
 </body>
 </html>

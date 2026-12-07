@@ -915,8 +915,8 @@ const LV_NAME = { 0: 'Road', 1: 'Overpass', '-1': 'Underpass' };
 // the milestone ladder: tools (and road levels) that wait for a rung, and what the HUD and a tap on a locked one say
 const TOOL_RUNG = { signal: 'signal', oneway: 'oneway', lanes: 'turn', ring: 'ring' }, LV_RUNG = { 1: 'over', '-1': 'under' };
 const rungOf = k => LADDER.find(r => r.k === k);
-const needTxt = r => { const q = life.need(r); return `${q.pop} people` + (r.jam ? `, ${q.early} if gridlock under ${Math.round(r.jam * 100)}%` : ''); };   // (or sooner: a whole day under the gridlock line)
-const lockedTxt = k => { const r = rungOf(k); return r.name + ' unlock at ' + needTxt(r); };
+const needTxt = r => life.target(r) + ' people';   // (the lower count once the town has kept its gridlock down all day)
+const lockedTxt = k => { const r = rungOf(k); return r.name + ': ' + needTxt(r); };
 let lockSeen = -1;
 function lockUI() {
   if (lockSeen === life.rung) return; lockSeen = life.rung;

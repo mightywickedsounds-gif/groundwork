@@ -891,6 +891,10 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 42: unlock messages that fit on a phone
+
+On a phone, the red message for a locked tool ("Roundabouts unlock at 136 people, 116 if gridlock under 40%") ran off both sides of the screen, and the NEXT line on the green sign was cut off. Both now just say the tool and the number of people, for example "Roundabouts: 136 people". Once the town has kept its gridlock under 40% for a whole day, the lower number shows instead, so the bonus still shows up without a long sentence. Any message that's too wide for the screen now wraps onto a second line. The browser play test and the ladder test pass.
+
 ### Round 41: a gridlock sign that tells the truth
 
 Round 40 found that the gridlock sign sat at 100% in any town past about 100 people, even when traffic was moving. The cause was the sign's own rule, not the traffic. It counted every car that had waited 25 seconds, but an ordinary red light in a busy town holds cars for 30 to 45 seconds. So a town with lights was "gridlocked" all day just from cars waiting their turn. Once over the line, the sign could only climb, so it stuck at the top.
