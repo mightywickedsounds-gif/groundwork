@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=67","./city.js":"./city.js?v=67","./draw.js":"./draw.js?v=67","./sky.js":"./sky.js?v=67","./life.js":"./life.js?v=67","./police.js":"./police.js?v=67","./scenery.js":"./scenery.js?v=67","./parking.js":"./parking.js?v=67","./layout.js":"./layout.js?v=67","./sound.js":"./sound.js?v=67","./rail.js":"./rail.js?v=67","./country.js":"./country.js?v=67"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=68","./city.js":"./city.js?v=68","./draw.js":"./draw.js?v=68","./sky.js":"./sky.js?v=68","./life.js":"./life.js?v=68","./police.js":"./police.js?v=68","./scenery.js":"./scenery.js?v=68","./parking.js":"./parking.js?v=68","./layout.js":"./layout.js?v=68","./sound.js":"./sound.js?v=68","./rail.js":"./rail.js?v=68","./country.js":"./country.js?v=68"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -63,6 +63,9 @@
   #tools button:hover, #viewBtn:hover, #speed button:hover { background:var(--tile2); }
   #tools button svg, #viewBtn svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
   #tools button.on, #viewBtn.on, #speed button.on { background:var(--yellow); color:var(--ink); }
+  #tools button.lock, #lvl button.lock { color:#6f7378; }   /* (not unlocked yet: a tap says what unlocks it) */
+  #tools button.lock::after { content:''; position:absolute; right:6px; top:5px; width:11px; height:13px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 13'%3E%3Cpath d='M3 6V4a2.5 2.5 0 0 1 5 0v2' fill='none' stroke='%236f7378' stroke-width='1.8'/%3E%3Crect x='1' y='6' width='9' height='6.5' rx='1.2' fill='%236f7378'/%3E%3C/svg%3E") no-repeat; }
+  .fresh { animation:tut 1s steps(1) 8; }
   #tools button .sh { display:none; }
   #tools button, #viewBtn { white-space:nowrap; }
   #tools button kbd { position:absolute; left:7px; top:5px; font:800 10px var(--font); opacity:.45; }
@@ -226,6 +229,10 @@
   #goal { margin-top:10px; padding-top:9px; border-top:2px solid rgba(246,246,241,.85); font-size:12.5px; display:flex; align-items:center; gap:8px; }
   #goal .gl { background:var(--white); color:var(--green); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; }
   #goal #goalTxt { flex:1; font-weight:800; }
+  #next { margin-top:6px; font-size:12.5px; display:flex; align-items:center; gap:8px; }
+  #next .gl { background:var(--yellow); color:var(--ink); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; }
+  #nextTxt { flex:1; font-weight:800; }
+  #next.done { display:none; }
   #goalPay { font-weight:900; color:var(--yellow); }
   /* info card: a white sign */
   #card { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:max(14px, env(safe-area-inset-left)); bottom:calc(max(12px, env(safe-area-inset-bottom)) + 84px); width:330px; padding:14px 16px 14px; display:none; pointer-events:auto; }
@@ -339,7 +346,8 @@
   #clock { font-size:27px; } #coins b { font-size:24px; } #coins { margin-top:6px; }
   #stats b { font-size:16px; } #stats { margin-top:7px; font-size:10.5px; }
   #goal { margin-top:8px; padding-top:7px; font-size:11.5px; }
-  #goalTxt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  #goalTxt, #nextTxt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  #next { font-size:11.5px; }
   #jam { width:190px; padding:9px 13px 11px; } #jamLbl { font-size:13px; } #jamLbl b { font-size:18px; } #jamBar { height:9px; margin-top:6px; }
   #scan { top:calc(max(12px, env(safe-area-inset-top)) + 78px); }
   /* the card while following someone: just who and what, out of the way */
@@ -363,6 +371,7 @@
     #stats { display:none; } #hud.open #stats { display:grid; }
     #hud:not(.open) #town { display:none; } #town { font-size:13px; margin:0 0 4px; max-width:none; }
     #goal { margin-top:5px; padding-top:5px; font-size:10px; border-top-width:1px; gap:5px; } #goal .gl { font-size:8.5px; padding:2px 4px 0; }
+    #next { margin-top:4px; font-size:10px; gap:5px; } #next .gl { font-size:8.5px; padding:2px 4px 0; }
     #hud:not(.open) #goalPay { display:none; }
     #topr { gap:6px; }
     #jam { width:96px; padding:6px 8px 7px; } #jamLbl { font-size:9.5px; gap:4px; } #jamLbl b { font-size:13px; } #jamBar { height:6px; margin-top:4px; }
@@ -418,6 +427,7 @@
     <div><b id="sFlow" class="num">100%</b><span>Flow</span></div>
   </div>
   <div id="goal"><span class="gl">GOAL</span><span id="goalTxt"></span><span id="goalPay" class="num"></span></div>
+  <div id="next"><span class="gl">NEXT</span><span id="nextTxt"></span></div>
 </div>
 
 <div id="topr">
@@ -560,6 +570,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=67"></script>
+<script type="module" src="game.js?v=68"></script>
 </body>
 </html>

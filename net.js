@@ -179,6 +179,7 @@ export class Net {
     this.ver = 0;                 // bumps on any geometry change (drawing rebuilds)
     this.stats = { arrived: 0, gaveUp: 0, spawned: 0, tripSec: 0, stranded: 0, ema: 0, yields: 0, yelps: 0 };
     this.time = 0;
+    this.laneCap = MAX_LANES; this.turnCap = 1;   // the widest the Lanes tool may make a road (the game lowers these until the milestone ladder unlocks them)
   }
 
   // ---------------- topology ----------------
@@ -431,6 +432,7 @@ export class Net {
     let capped = false;
     for (let k = 1; k <= LANE_STEPS.length; k++) {
       const st = LANE_STEPS[(i + k) % LANE_STEPS.length], w = wOf(st);
+      if (!this.laneOK(st)) continue;   // (not unlocked yet)
       if (w <= cur + 1e-6 || w <= maxHW) { const out = st.slice(); out.capped = capped; out.max = this.maxStep(e, maxHW); return out; }
       capped = true;
     }
@@ -439,9 +441,84 @@ export class Net {
   // the widest step that fits
   maxStep(e, maxHW = Infinity) {
     const chain = this.roadChain(e); let best = LANE_STEPS[0];
-    for (const st of LANE_STEPS) if (Math.max(...chain.map(f => halfW({ ...f, nl: st[0], tl: st[1] }))) <= Math.max(maxHW, halfW(e) + 1e-6)) best = st;
+    for (const st of LANE_STEPS) if (this.laneOK(st) && Math.max(...chain.map(f => halfW({ ...f, nl: st[0], tl: st[1] }))) <= Math.max(maxHW, halfW(e) + 1e-6)) best = st;
     return best;
   }
+  laneOK(st) { return st[0] <= this.laneCap && st[1] <= this.turnCap; }
+  // ---------------- a highway interchange (a diamond) at a crossroads ----------------
+  // The bigger road goes up over the other on a bridge; four one-way ramps, one in each corner, join it to the other road at
+  // two junctions with lights, one each side of the bridge. Returns those two junction nodes, or a reason it can't be built
+  // (then nothing has changed). dry: only check (the network is put back as it was).
+  interchange(nid, dry = false) {
+    const N = this.nodes.get(nid); if (!N || N.ring || N.edges.size !== 4) return 'Tap a crossroads';
+    const legs = [...N.edges].map(id => { const e = this.edges.get(id); return { e, h: this.endHeading(e, nid, false) }; });
+    if (legs.some(l => l.e.ring || l.e.lv)) return 'Not next to a bridge or roundabout';
+    if (legs.some(l => l.e.oneway)) return 'Not on one-way roads';
+    // the two roads: legs paired with the one most nearly opposite
+    const dot = (a, b) => a.h[0] * b.h[0] + a.h[1] * b.h[1];
+    let best = null; for (let j = 1; j < 4; j++) { const o = [1, 2, 3].filter(k => k !== j); const s = dot(legs[0], legs[j]) + dot(legs[o[0]], legs[o[1]]); if (!best || s < best.s) best = { s, p: [[legs[0], legs[j]], [legs[o[0]], legs[o[1]]]] }; }
+    if (dot(...best.p[0]) > -.82 || dot(...best.p[1]) > -.82) return 'The roads must go straight across';
+    const rank = r => r.reduce((a, l) => a + (l.e.kind === 'avenue' ? 10 : 0) + (l.e.nl || 1) * 2 + (l.e.tl || 0), 0);
+    const pairs = rank(best.p[0]) >= rank(best.p[1]) ? best.p : [best.p[1], best.p[0]];
+    // the free length along a leg (through bends, up to the next junction): the point at arc d, or null
+    const walk = (leg, d) => {
+      let nid0 = nid, e = leg.e, acc = 0;
+      for (;;) {
+        if (acc + e.len > d + 4) { const near = e.a === nid0, s = near ? d - acc : e.len - (d - acc); return { e, s, near }; }
+        acc += e.len; const far = e.a === nid0 ? e.b : e.a, n = this.nodes.get(far);
+        if (!n || n.ring || n.edges.size !== 2) return null;
+        const id = [...n.edges].find(i => i !== e.id), f = this.edges.get(id); if (!f || f.ring || f.lv || f.oneway) return null;
+        nid0 = far; e = f;
+      }
+    };
+    let why = 'Needs longer roads here';
+    for (const [A, B] of [pairs, [pairs[1], pairs[0]]]) {
+      const hwA = halfW(A[0].e), hwB = Math.max(halfW(B[0].e), halfW(B[1].e));
+      const D = Math.round(100 + hwB + WALK_W + 8), E = Math.round(hwA + 40);   // bridge half length (to clear the other road), ramp junctions out from the middle
+      const at = [walk(A[0], D), walk(A[1], D), walk(B[0], E), walk(B[1], E)];
+      if (at.some(x => !x)) continue;
+      const snap = this.serialize(), eid0 = this.eid;
+      const r = this.diamond(N, A, B, at, D, E, eid0);
+      if (typeof r === 'string' || dry) { this.restore(snap); this.eid = Math.max(this.eid, eid0); if (typeof r === 'string') { why = r; continue; } return true; }
+      this.ver++; return r;
+    }
+    return why;
+  }
+  diamond(N, A, B, at, D, E, eid0) {
+    const o = { kind: A[0].e.kind, nl: A[0].e.nl || 1, tl: A[0].e.tl || 0 };
+    const splitAt = x => x.s < 3 ? this.nodes.get(x.e.a) : x.s > x.e.len - 3 ? this.nodes.get(x.e.b) : this.splitEdge(x.e, this.tAt(x.e, x.s));
+    const [P1, P2, Q1, Q2] = at.map(splitAt);
+    // take out the old road between the ramps and the middle
+    for (const P of [P1, P2]) {
+      let cur = N.id, guard = 0;
+      while (cur !== P.id && guard++ < 50) {
+        const n = this.nodes.get(cur), id = [...n.edges].find(i => { const f = this.edges.get(i); const far = f.a === cur ? f.b : f.a; return this.towards(far, P, cur); });
+        if (id == null) return 'Needs longer roads here';
+        const f = this.edges.get(id), far = f.a === cur ? f.b : f.a; this.delEdge(id); cur = far;
+      }
+    }
+    if (!this.nodes.has(N.id)) return 'Needs longer roads here';
+    const p1 = [P1.x, P1.z], p2 = [P2.x, P2.z], m = [N.x, N.z];
+    const br = this.addRoad(p1, p2, [2 * m[0] - (p1[0] + p2[0]) / 2, 2 * m[1] - (p1[1] + p2[1]) / 2], { ...o, lv: 1 }, 3);
+    if (br.reason) return br.reason; if (br.length !== 1) return 'Roads in the way';
+    // which junction is on the right of traffic heading from P1 to P2 (right of (dx, dz) is (-dz, dx))
+    const ux = p2[0] - p1[0], uz = p2[1] - p1[1], right = q => (q.x - N.x) * -uz + (q.z - N.z) * ux > 0;
+    const [Qr, Ql] = right(Q1) ? [Q1, Q2] : [Q2, Q1];
+    const T30 = Math.tan(Math.PI / 6);
+    const ramp = (P, Q, off) => {   // off: leaving the big road at P (else joining it)
+      const dx = P.x - N.x, dz = P.z - N.z, L = Math.hypot(dx, dz) || 1, k = Math.max(10, L - E / T30), c = [Q.x + dx / L * k, Q.z + dz / L * k];
+      const a = off ? [P.x, P.z] : [Q.x, Q.z], b = off ? [Q.x, Q.z] : [P.x, P.z];
+      const plan = this.planRoad(a, b, c, 3); if (plan.reason) return plan.reason;
+      if (plan.stops.length || !plan.qa.n || !plan.qb.n) return 'Roads in the way';
+      const made = this.addRoad(a, b, c, { oneway: 1, kind: 'street' }, 3); return made.reason || (made.length === 1 ? null : 'Roads in the way');
+    };
+    for (const [P, Q, off] of [[P1, Qr, true], [P2, Qr, false], [P2, Ql, true], [P1, Ql, false]]) { const bad = ramp(P, Q, off); if (bad) return bad; }
+    for (const Q of [Qr, Ql]) if (Q.edges.size >= 3 && !Q.sig) Q.sig = { phase: 0, t: 0, st: 'g' };
+    if (this.crossesOthers([...this.edges.values()].filter(e => e.id >= eid0))) return 'Roads in the way';
+    return [Qr.id, Ql.id];
+  }
+  // is node id one step closer to P than node from (walking a road through its bends)?
+  towards(id, P, from) { const a = this.nodes.get(id), b = this.nodes.get(from); return a && b && Math.hypot(a.x - P.x, a.z - P.z) < Math.hypot(b.x - P.x, b.z - P.z) - .5; }
   cycleLanes(eid, maxHW = Infinity) {
     const e = this.edges.get(eid); if (!e || e.ring) return null;
     const [nl, tl] = this.nextLanes(e, maxHW), chain = this.roadChain(e);
@@ -689,6 +766,7 @@ export class Net {
       }
     }
     // connectors through each node: which lane may go where (like the arrows painted on the road)
+    const rampy = e => e.oneway && !e.ring && [e.a, e.b].some(id => { const m = this.nodes.get(id); return m && [...m.edges].some(i => { const f = this.edges.get(i); return f && f.lv; }); });
     for (const n of this.nodes.values()) {
       const apps = new Map(), exits = new Map(), grpOf = (m, l) => { const k = l.edge.id + ':' + l.dir; if (!m.has(k)) m.set(k, { edge: l.edge, main: [], pk: null }); return m.get(k); };
       for (const L of n.ins) { const a = grpOf(apps, L); if (L.pk) a.pk = L; else a.main[L.li] = L; }
@@ -699,6 +777,7 @@ export class Net {
           const uturn = ex.edge === ap.edge; if (uturn && n.deg > 1) continue;
           const O0 = ex.main[0], h1 = along(O0.pts, O0.cum, 0);
           let ang = Math.atan2(h0[2] * h1[3] - h0[3] * h1[2], h0[2] * h1[2] + h0[3] * h1[3]);
+          if (Math.abs(ang) > 1.9 && (rampy(ap.edge) || rampy(ex.edge))) continue;   // (an interchange ramp: no hairpin turns on or off it)
           const u = uturn || Math.abs(ang) > 2.7; if (u) ang = -Math.PI;
           const t = ap.edge.ring && ex.edge.ring ? 0 : u ? 3 : Math.abs(ang) < .5 ? 0 : ang > 0 ? 1 : 2;     // straight, right, left, U-turn (round the ring = straight on)
           mvs.push({ ex, ang, t, w: t === 0 ? 3 : 1 });
