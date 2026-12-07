@@ -169,7 +169,7 @@ if (process.env.BALANCE) {
       if (nl * 2 + tl > (f.nl || 1) * 2 + (f.tl || 0)) { const c = Math.round(net.roadChain(f).reduce((a, g) => a + g.len, 0) * COST.lane * (nl + tl * .5) / 5) * 5; if (life.spend(c)) { net.cycleLanes(f.id, room); city.sync(); } }
     }
   };
-  let fixAt = 0, meter = 0, jamT = 0, lastGave = 0, peak = 0;
+  let fixAt = 0, meter = 0, jamT = 0, peak = 0;
   const at = [];
   while (real < mins * 60 && rung < LADDER.length) {
     real += .1; T += .1 * clockRate((T / DAY * 24) % 24); life.T = T;
@@ -177,7 +177,7 @@ if (process.env.BALANCE) {
     if (city.regrow(.1, life.wantHomes())) city.sync();
     if (city.ver !== ver) { life.sync(); ver = city.ver; const p = life.people.size; city.coreR = p < 160 ? 0 : Math.min(175, 50 + (p - 160) * .5); }
     life.checkGoal(); life.events.length = 0;
-    jamT += .1; if (jamT >= .5) { let st = 0; for (const c of net.cars) if (c.stuck > 25) st++; const g = net.stats.gaveUp - lastGave; lastGave = net.stats.gaveUp; meter = Math.max(0, Math.min(1, meter + (st / Math.max(40, net.cars.length) - .1) * jamT / 45 + g * .006)); jamT = 0; peak = Math.max(peak, meter); }
+    jamT += .1; if (jamT >= .5) { meter = net.gridlock(meter, jamT); jamT = 0; peak = Math.max(peak, meter); }
     fixAt += .1; if (fixAt > 40) { fixAt = 0; fixT(); }
     colT += .1; if (colT > 30) { colT = 0; for (const b of city.buildings) if (b.biz && b.biz.cash > 5) { life.collect(b); life.stat.collected++; } }
     act += .1; if (act > 20) { act = 0; bot(); }
