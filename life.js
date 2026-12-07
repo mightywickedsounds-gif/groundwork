@@ -92,6 +92,11 @@ export function createLife(net, city, seed = 1) {
   const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, skids: 0, stops: 0, arrests: 0, robberies: 0, fans: 0 });
   L.day = newDay();
   L.park = createParking(net, city);   // cars in the parking lots
+  net.lotWait = (car, x, z) => {   // (it couldn't drive straight in to a stall: wait on the street, back from the driveway)
+    if (car.lwT != null && net.time - car.lwT < .5) return car.lw;
+    const b = car.kerbAt && L.bmap.get(car.kerbAt.b); car.lwT = net.time;
+    return (car.lw = !!b && L.park.entryBusy(x, z));
+  };
   net.lotFull = car => { const b = car.kerbAt && L.bmap.get(car.kerbAt.b); return !b || !L.park.hasFree(b, null, car.type); };   // (heading for a lot: still a stall free?)
   const now = () => net.time;
   L.T = 0;   // the game clock (S.time); the game sets it every step

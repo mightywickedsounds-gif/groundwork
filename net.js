@@ -1237,6 +1237,7 @@ export class Net {
     // a siren coming: pull over (a wave of drivers, nearest first) and let it by
     this.sirenYield();
     const done = [];
+    this.lotQ = [];   // where drivers wait on the street to turn in to a lot (cars in the lot let them in first)
     const PB = this.rail && this.rail.length ? (this.peds || []).concat(this.rail) : this.peds;   // people out in the road (and a train at a railroad crossing)
     for (const car of this.cars) {
       if (car.hold) {   // stopped where it is: a wreck, a car pulled over, a unit on scene
@@ -1329,6 +1330,11 @@ export class Net {
         const g = mustBy - car.s; if (g < gap) { gap = Math.max(0, g); lv = 0; car.gw = 'merge'; }
         if (g < 45) v0 = Math.min(v0, 7);
       } else if (lane === car.dest) { const d = car.destS - car.s; if (d < gap) { gap = d + 3; lv = 0; car.gw = 'dest'; } }
+      // turning in to a parking lot while a car there is pulling out across the way in: wait back from the driveway
+      if (car.lotIn && lane === car.dest && this.lotWait && car.destS - car.s < 40 && car.destS - car.s > 9.5) {
+        const d = car.destS - car.s, q = along(lane.pts, lane.cum, car.destS), g = d - 9;   // (back from the driveway)
+        if (this.lotWait(car, q[0], q[1])) { this.lotQ.push(q); if (g < gap) { gap = g; lv = 0; car.gw = 'lot'; } }
+      }
       else if (idx === 0 || ahead < 80) {
         // look ahead along the route
         let d = ahead, k = car.ri + 1, prevConnOk = true, steps = 0, lead = idx === 0 || (car.siren && li < 0);   // (a siren: past the cars pulled over in front, it's first at the line)

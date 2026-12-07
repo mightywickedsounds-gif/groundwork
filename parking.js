@@ -152,6 +152,7 @@ export function createParking(net, city) {
     lay.rows.forEach((row, r) => row.stalls.forEach(st => {
       const k = key(L.l, r, st.i); if (P.parked.has(k)) return;
       if (row.flip && Math.abs(st.x - xin) < 2 * R_TURN + .6) return;   // (facing the street right by the driveway: no room to swing round)
+      if (!row.flip && lay.z1 - (row.z + ROW_GAP) < 3.5 && Math.abs(st.x - xin) > 1.3 && Math.abs(st.x - xin) < 2 * R_TURN + .6) return;   // (a shallow aisle: no room to ease across into one just beside the driveway)
       const d = (st.z - lay.z0) + Math.abs(st.x - L.l.x) * .6 + Math.abs(st.x - xin) * .15;
       if (d < bd) { bd = d; best = { r, st, k }; }
     }));
@@ -177,11 +178,12 @@ export function createParking(net, city) {
         if (ahead > 0 && side < 3 && ahead < 9 + c.v * 3.4) { if (mv) mv.why = c; return false; }
       }
     }
-    for (const m of P.movers) if (m.onRoad && m !== mv && (m.go || m.v > .3)) { const q = P.pose(m); for (const p of pts) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 5) return false; }   // (one already turning)
+    for (const m of P.movers) if (m.onRoad && m !== mv && (m.go || m.v > .3) && (m.way || m.v > .3)) { const q = P.pose(m); for (const p of pts) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 5) return false; }   // (one already turning; not one standing in the lane waiting for this one's way to clear)
     return true;
   }
   // a line to drive along an aisle, kept clear of the parked cars' tails (shallow lots have a narrow aisle) and inside the lot
-  const aisleZ = (row, lay, z) => { const tail = row.flip ? row.z : row.z + ROW_GAP, away = row.flip ? -1 : 1, near = tail + away * 1.55, far = away > 0 ? lay.z1 - 1.1 : lay.z0 + 1.1;
+  // (a shallow aisle by the street, as in a narrow lot in front of a shop: drive along its outer edge, clear of the tails)
+  const aisleZ = (row, lay, z) => { const tail = row.flip ? row.z : row.z + ROW_GAP, away = row.flip ? -1 : 1, near = tail + away * 1.55, far = away > 0 ? lay.z1 - (lay.z1 - tail < 3.5 ? .2 : 1.1) : lay.z0 + 1.1;
     return away > 0 ? Math.min(far, Math.max(near, z)) : Math.max(far, Math.min(near, z)); };
   // a car has arrived at a building with a lot: it turns in at the driveway, finds a stall and parks. done(x, z) once parked
   P.arrive = function (car, b, pid, done) {
@@ -229,8 +231,15 @@ export function createParking(net, city) {
     const dOut = Math.sign(xout - st.x) || 1, zl = aisleZ(row, lay, row.aisle + dOut * KEEP * .9);
     // backing out: the rear wheels lead, swinging away from the way out so it ends up facing it
     const room = dOut > 0 ? st.x - (lay.x0 + .4) : (lay.x1 - .4) - st.x, rb = Math.max(1.6, Math.min(R_TURN + 1, room)), str = Math.max(0, Math.min(wb * .8, room - rb));
-    const r0 = [st.x, st.z - nose * wb / 2], rEnd = [st.x - dOut * rb, aisleZ(row, lay, row.aisle - nose * .6)];   // (backs right out into the aisle before pulling away)
-    const bp = [[w.p(...r0), w.h(0, -nose)], [w.p(...rEnd), w.h(-dOut, 0)]];
+    // (backs right out into the aisle before pulling away; where the aisle is shallow, with the street side beyond it, on
+    // out over the edge of the sidewalk, as drivers there do: else its nose would swing into the car alongside)
+    const zb = aisleZ(row, lay, row.aisle - nose * .6), zDeep = st.z - nose * (2.6 + wb + 1.2);
+    const r0 = [st.x, st.z - nose * wb / 2], rEnd = [st.x - dOut * rb, nose < 0 && zb < zDeep ? Math.min(zDeep, lay.z1 + 1.6) : zb];
+    const bp = [[w.p(...r0), w.h(0, -nose)]];
+    // straight back first, until its nose is about out of the stall (it would swing into the car alongside), then round
+    const zs = st.z - nose * Math.min(2.6 + wb, Math.abs(rEnd[1] - st.z) - 1.2);
+    if ((zs - r0[1]) * -nose > .3) bp.push([w.p(st.x, zs), w.h(0, -nose)]);
+    bp.push([w.p(...rEnd), w.h(-dOut, 0)]);
     if (str > .5) { bp.push([w.p(rEnd[0] - dOut * str, rEnd[1]), w.h(-dOut, 0)]); rEnd[0] -= dOut * str; }   // ... and on, straight, until it's square to the aisle
     const back = leg(bp, wb, 1.6, 0, true);
     // then forward (planned once it has backed out, from where it really is): along the aisle, up the driveway to the stop bar, out into the lane
@@ -244,9 +253,15 @@ export function createParking(net, city) {
       sig: 0, turn: cr > 0 ? 2 : 1, e: ent.e, blk: [], rest, bar: w.p(xout, Pl[1] + (Kl[1] - Pl[1]) * .3), K: ent.K });
     return true;
   };
-  function drive(m) {   // backed out: the way on from here
+  function plan(m) {   // the forward way from the end of the leg it backs out on (worked out ahead, so it can be held)
+    if (m.fwd) return m.fwd;
+    const li = m.restAt || 0, lg = m.legs[li], keepLi = m.li, keepS = lg.s; m.li = li; lg.s = lg.len;
     const f = frontBack(m), L = Math.hypot(f.hx, f.hz) || 1, h = [f.hx / L, f.hz / L], g = [f.lead[0] + h[0] * m.wb, f.lead[1] + h[1] * m.wb];
-    const fwd = leg([[g, h], ...m.rest], m.wb, 4.6, 4.5);
+    m.li = keepLi; lg.s = keepS;
+    return (m.fwd = leg([[g, h], ...m.rest], m.wb, 4.6, 4.5));
+  }
+  function drive(m) {   // backed out: the way on from here
+    const fwd = plan(m);
     m.legs.push(fwd); m.sK = sNear(fwd, m.K); if (m.bar) { m.sBar = sNear(fwd, m.bar); m.cross = crossing(fwd, m.K, m.sK, fwd.len); }
   }
   // home: turn in off the street, up the driveway, nose in
@@ -278,6 +293,18 @@ export function createParking(net, city) {
     return true;
   }
   P.free = k => { P.parked.delete(k); };
+  P.wayOf = m => wayOf(m);   // (for tests/lots.mjs)
+  // a car on the street heading for a lot or a driveway: could it drive all the way in to a stall from here, right now?
+  // (worked out by planning it and taking it back; if not, it waits on the street, back from the driveway)
+  P.canArrive = function (car, b) {
+    const n0 = P.movers.length, k = P.arrive(car, b, 0, () => {});
+    const m = P.movers[n0]; if (!k || !m) return true;
+    const ok = holdWay(m, true);
+    P.movers.splice(n0, 1); unblock(m); P.parked.delete(k);
+    return ok;
+  };
+  // a car in a lot near this spot by the street holds its way, or stands, there: someone about to turn in waits
+  P.entryBusy = (x, z) => P.movers.some(m => m.legs && !(m.wait > 0) && !(!m.park && m.li === 0 && !m.way && m.legs[0].s <= m.wb + .05) && (m.way || (m.waitWay > 20 && m.want) || [m.box]).some(b => b && Math.abs(b[0] - x) < 9 && Math.abs(b[1] - z) < 9 && Math.hypot(b[0] - x, b[1] - z) < 9));
   // the driver's walk from their parked car to the shop door: out of the driver's door, along the line between
   // the stalls (clear of the parked cars), along the walkway in front of the shop, in at the door
   P.walkPath = function (k, door) {
@@ -318,11 +345,64 @@ export function createParking(net, city) {
   };
   const unblock = m => { for (const b of m.blk || []) net.unblock(b); m.blk = []; };
   // a mover's front (or rear, backing) wheels, heading and middle
+  // the ground a mover covers with its wheels at s along its leg: [x, z, hx, hz, half length, half width]
+  const WID = Object.fromEntries(TYPES.map(t => [t.k, t.w]));
+  function bodyAt(m, s) {
+    const lg = m.legs[m.li], a = at(lg, s), b = at(lg, s - m.wb), hx = lg.rev ? b[0] - a[0] : a[0] - b[0], hz = lg.rev ? b[1] - a[1] : a[1] - b[1], L = Math.hypot(hx, hz) || 1;
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, hx / L, hz / L, m.len / 2, (WID[m.type] || 1.9) / 2];
+  }
+  function overlap(A, B, pad) {   // two boxes closer than pad (separating axes)
+    const d = [B[0] - A[0], B[1] - A[1]];
+    if (Math.abs(d[0]) > 16 || Math.abs(d[1]) > 16) return false;
+    for (const n of [[A[2], A[3]], [-A[3], A[2]], [B[2], B[3]], [-B[3], B[2]]]) {
+      const ra = A[4] * Math.abs(A[2] * n[0] + A[3] * n[1]) + A[5] * Math.abs(-A[3] * n[0] + A[2] * n[1]);
+      const rb = B[4] * Math.abs(B[2] * n[0] + B[3] * n[1]) + B[5] * Math.abs(-B[3] * n[0] + B[2] * n[1]);
+      if (Math.abs(d[0] * n[0] + d[1] * n[1]) > ra + rb + pad) return false;
+    }
+    return true;
+  }
+  // A mover only drives once it holds its whole way (from where it is to its stall, or to the street): the ground its
+  // body will cover, as boxes every half metre. Nobody else may start on a way that crosses a held one or the place
+  // where a waiting car stands, so lot cars never run into each other, and never lock each other up
+  function sweep(m, li, s0, out) {   // boxes along leg li from s0 to its end
+    const lg = m.legs[li], keep = m.li, ks = lg.s; m.li = li;
+    for (let s = Math.max(s0, m.wb + .01); ; s += .5) { const e = Math.min(s, lg.len); out.push(bodyAt(m, e)); if (e >= lg.len) break; }
+    m.li = keep; lg.s = ks; return out;
+  }
+  function wayOf(m) {   // all the ground still ahead of it, the planned way out of the lot included
+    const out = []; sweep(m, m.li, m.legs[m.li].s, out);
+    for (let li = m.li + 1; li < m.legs.length; li++) sweep(m, li, m.legs[li].s, out);
+    if (m.rest) { const f = plan(m); if (f) { m.legs.push(f); sweep(m, m.legs.length - 1, f.s, out); m.legs.pop(); } }
+    return out;
+  }
+  function standing(m) {   // where a mover that holds no way may still be in a moment (it may be braking)
+    const lg = m.legs[m.li], out = [], d = m.v * m.v / 8 + .3;
+    for (let x = 0; x <= d + .01; x += .5) out.push(bodyAt(m, Math.min(lg.len, lg.s + x)));
+    return out;
+  }
+  const kept = o => o.way || standing(o);   // (the ground another mover keeps others off)
+  function clashes(A, B) { for (const a of A) for (const b of B) if (overlap(a, b, .2)) return true; return false; }
+  function holdWay(m, dry) {
+    const mine = wayOf(m);
+    // (on the way out: someone waiting on the street to turn in at this driveway goes first, they're holding up the road;
+    // after 20 s it's this one's turn)
+    if (!dry) m.want = mine;
+    // (driving in: one that has waited 20 s to get out of the lot goes first, if it could then go)
+    if (m.park && P.movers.some(o => !o.park && !o.way && o.want && o.waitWay > 20 && !(o.wait > 0) && clashes(mine, o.want) && !clashes(o.want, standing(m)))) return false;
+    if (!m.park && !(m.waitWay > 20) && (net.lotQ || []).some(q => mine.some(b => Math.abs(b[0] - q[0]) < 9 && Math.abs(b[1] - q[1]) < 9))) return false;
+    for (const o of P.movers) {
+      if (o === m || !o.legs) continue;
+      if (o.wait > 0 || (!o.park && o.li === 0 && !o.way && o.legs[0].s <= o.wb + .05)) continue;   // (still in its stall: a parked car, which every way already keeps clear of)
+      if (clashes(mine, kept(o))) return false;
+    }
+    if (!dry) m.way = mine; return true;
+  }
   function frontBack(m) {
     const lg = m.legs[m.li], a = at(lg, lg.s), b = at(lg, lg.s - m.wb);
     return lg.rev ? { lead: a, other: b, hx: b[0] - a[0], hz: b[1] - a[1] } : { lead: a, other: b, hx: a[0] - b[0], hz: a[1] - b[1] };
   }
   P.step = function (dt) {
+    for (const m of P.movers) if (m.legs) m.box = bodyAt(m, m.legs[m.li].s);
     for (let i = P.movers.length - 1; i >= 0; i--) {
       const m = P.movers[i];
       if (m.car && !net.cars.includes(m.car)) { unblock(m); P.movers.splice(i, 1); P.parked.delete(m.k); continue; }   // (its trip is gone)
@@ -354,19 +434,17 @@ export function createParking(net, city) {
       }
       {
         const me = P.pose(m), fx = Math.cos(me[2]) * (lg.rev ? -1 : 1), fz = -Math.sin(me[2]) * (lg.rev ? -1 : 1);
-        for (const o of P.movers) {   // another car moving in the lot, right in front: wait for it (unless it's waiting for this one)
-          if (o === m || o.wait > 0 || o.yieldTo === m) continue;
-          const q = P.pose(o), dx = q[0] - me[0], dz = q[1] - me[1], ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
-          if (ahead > 1 && ahead < 6.8 && side < 2.3) { vt = Math.min(vt, Math.max(0, (ahead - 4.8) * .8)); if (vt < .2) { m.stuck = (m.stuck || 0) + dt; m.yieldTo = o; } }
-        }
+        // its way through the lot not held yet: it waits where it is (in the lane, in its stall, ...) until it can be
+        if (!m.way && !((m.tryT = (m.tryT || 0) - dt) > 0)) { m.tryT = .3; holdWay(m); }
+        if (!m.way) { vt = 0; m.waitWay = (m.waitWay || 0) + dt; }
+        else if (m.way.length > 4) { const here = bodyAt(m, lg.s); let k = 0; while (k < m.way.length - 2 && Math.hypot(m.way[k + 1][0] - here[0], m.way[k + 1][1] - here[1]) < Math.hypot(m.way[k][0] - here[0], m.way[k][1] - here[1]) && k < 3) k++; if (k) m.way.splice(0, k); }   // (the ground behind it is free again)
         for (const q of P.peds || []) {   // someone walking across the lot in front: stop for them
           if (q[2] === m.pid) continue;
           const dx = q[0] - me[0], dz = q[1] - me[1]; if (Math.abs(dx) > 9 || Math.abs(dz) > 9) continue;
           const ahead = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
           if (ahead > 0 && ahead < m.len / 2 + 2.6 + m.v * 1.2 && side < 1.45) vt = Math.min(vt, Math.max(0, (ahead - m.len / 2 - .9) * .7));
         }
-        if (vt > .2) { m.stuck = 0; m.yieldTo = null; }
-        if ((m.stuck || 0) > 6) vt = Math.max(vt, .8);   // (never stuck for good)
+        if (vt > .2 || m.v > .2) m.stuck = 0; else m.stuck = (m.stuck || 0) + dt;
       }
       if (lg.len - lg.s < 1.5 && vt === vAt(lg, lg.s)) vt = Math.max(vt, .5);   // (the last bit into the stall or the stop)
       m.v = m.v < vt ? Math.min(vt, m.v + 1.8 * dt) : Math.max(vt, m.v - 4 * dt);
@@ -377,9 +455,10 @@ export function createParking(net, city) {
       // end of a leg
       if (m.rest && m.li === (m.restAt || 0)) { drive(m); m.rest = null; }
       if (m.li < m.legs.length - 1) {   // backed out: into drive, and on
-        m.li++; m.v = 0; m.pause = .5; m.sig = 0; P.parked.delete(m.k); continue;
+        m.li++; m.v = 0; m.pause = .5; m.sig = 0; continue;   // (its stall stays its own until it's out on the road: nobody pulls in on top of it)
       }
       P.movers.splice(i, 1); unblock(m);
+      if (!m.park) P.parked.delete(m.k);
       if (m.park) { const sp = P.parked.get(m.k); if (sp) sp.moving = false; if (m.done) m.done(sp ? sp.x : lg.pts[lg.pts.length - 1][0], sp ? sp.z : lg.pts[lg.pts.length - 1][1], m.k); }
       else if (m.car) {   // in the lane: the car on the road takes over, at this speed, with its wheels where these are
         const c = m.car, fb = frontBack(m);
