@@ -24,6 +24,10 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
   check('title screen shows after loading', await p.evaluate(() => document.getElementById('boot').classList.contains('gone')));
   await p.click('#playBtn'); if (await p.$('#nameTown.show')) await p.click('#nameGo');
   await p.evaluate(() => { FT.setSpeed(0); FT.life.coins = 1e6; });
+  // the milestone ladder: a new town has its next unlock on the HUD and the later tools locked (a tap says what unlocks them)
+  const lad = await p.evaluate(() => { FT.hud(); FT.setTool('ring'); const t = { next: document.getElementById('nextTxt').textContent, lock: document.querySelector('#tools [data-tool="ring"]').classList.contains('lock'), picked: FT.T.tool, toast: document.getElementById('toast').textContent }; FT.setTool(''); return t; });
+  check('a new town: next unlock on the HUD, roundabouts locked', /people/.test(lad.next) && lad.lock && lad.picked !== 'ring' && /Roundabouts unlock at/.test(lad.toast), JSON.stringify(lad));
+  await p.evaluate(() => { FT.life.rung = 10; FT.hud(); });   // (the rest of these checks use every tool)
   const st = () => p.evaluate(() => ({ cars: FT.net.cars.length, nodes: FT.net.nodes.size, edges: FT.net.edges.size, b: FT.city.buildings.length, arrived: FT.net.stats.arrived, gave: FT.net.stats.gaveUp, meter: FT.S.meter }));
   const inTown = await p.evaluate(() => [...FT.net.edges.values()].filter(e => FT.city.inCity(e.cx, e.cz)).length);
   check('the town starts small (5-24 roads in town, under 20 buildings)', inTown >= 5 && inTown <= 24 && (await st()).b < 20 && (await st()).b >= 10, inTown + ' in town ' + JSON.stringify(await st()));
@@ -110,7 +114,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
       r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: fs.readFileSync(fp) });
     });
     await q.goto('http://game.test/'); await q.waitForFunction(() => window.FT && FT.net, null, { timeout: 240000 });
-    await q.waitForSelector('#title.show'); await q.click('#playBtn'); if (await q.$('#nameTown.show')) await q.click('#nameGo'); await q.evaluate(() => { FT.life.coins = 1e6; FT.setSpeed(0); Object.assign(FT.cam, { x: 0, z: 0, dist: 160, yaw: 0, pitch: 1.3 }); FT.placeCamera(); FT.setTool('road'); });
+    await q.waitForSelector('#title.show'); await q.click('#playBtn'); if (await q.$('#nameTown.show')) await q.click('#nameGo'); await q.evaluate(() => { FT.life.coins = 1e6; FT.life.rung = 10; FT.setSpeed(0); Object.assign(FT.cam, { x: 0, z: 0, dist: 160, yaw: 0, pitch: 1.3 }); FT.placeCamera(); FT.setTool('road'); });
     const cdp = await ph.newCDPSession(q);
     // touches carry the time they happened (like a real phone), even when this slow test browser handles them late
     const touch = async (pts, holdMs = 0) => {

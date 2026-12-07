@@ -43,6 +43,9 @@ export const BIZ = {
     titles: ['Fire Chief', 'Captain', 'Lieutenant', 'Firefighter', 'Firefighter', 'Engineer', 'Paramedic'], names: ['Gridlock Fire Station'] },
   hospital: { name: 'Hospital', kind: 'office', svc: 1, fw: 40, fd: 30, h: 11, jobs: [10, 16, 24, 32, 44], rate: 0, spend: 30, hours: [0, 24], cost: 4500, up: 2500, upkeep: 160, pop: 120,
     titles: ['Chief of Medicine', 'Head Nurse', 'Doctor', 'Nurse', 'Nurse', 'EMT', 'Paramedic', 'Orderly', 'Receptionist'], names: ['Hill Country Medical Center'] },
+  // the stadium (the top of the milestone ladder): on game days the fans drive in, buy tickets, and all leave at once
+  stadium: { name: 'Stadium', kind: 'big', fw: 84, fd: 72, h: 15, jobs: [12, 18, 26, 36, 48], rate: 0, spend: 0, ticket: 14, cap: 900, hours: [10, 23], cost: 9000, up: 4800, upkeep: 60, rung: 'stadium',
+    titles: ['General Manager', 'Operations Manager', 'Usher', 'Ticket Seller', 'Concessions', 'Groundskeeper', 'Security'], names: ['Hill Country Stadium', 'Lone Star Field', 'Bluebonnet Park', 'Cedar Bowl'] },
   // civic buildings: the town pays their upkeep; nobody shops there
   post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 30, pop: 40,
     titles: ['Postmaster', 'Supervisor', 'Clerk', 'Mail Carrier', 'Mail Carrier', 'Mail Carrier'], names: ['Gridlock Post Office'] },
@@ -53,22 +56,40 @@ export const BIZ = {
   school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 120, pop: 45,
     titles: ['Principal', 'Assistant Principal', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Counselor', 'Nurse', 'Custodian', 'Cafeteria Cook', 'Bus Driver', 'Crossing Guard'], names: ['Bluebonnet Elementary', 'Pecan Creek Elementary', 'Live Oak Elementary', 'Cedar Hills Elementary'] },
 };
-export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital'];
+export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital', 'stadium'];
+// the milestone ladder: each rung unlocks a tool or a building once the town has grown by d people since it was founded
+// (towns start with 30-45), or a little sooner (80 % of that) if it has kept the gridlock sign under jam for the whole of
+// the last game day. Paced so a new town gets the first in about 5 minutes and the tenth in about 3 hours at normal speed
+// (BALANCE=1 node tests/ladder.mjs plays a town to check)
+const rung = (k, name, d, jam = .4) => ({ k, name, d, jam });
+export const LADDER = [
+  rung('signal', 'Traffic lights', 1, 0),
+  rung('oneway', 'One-way streets', 30),
+  rung('turn', 'Turn lanes', 55),
+  rung('lane2', '2-lane roads', 80),
+  rung('ring', 'Roundabouts', 100),
+  rung('over', 'Overpasses', 120),
+  rung('under', 'Underpasses', 140),
+  rung('lane3', '3-lane roads', 160),
+  rung('ichg', 'Interchange', 175),
+  rung('stadium', 'Stadium', 185),
+];
 export const schoolDay = d => ((d % 7) + 7) % 7 < 5;   // (day 0 is a Monday)
 export const MAX_LVL = 5;
 export const lvlMul = l => Math.pow(1.65, l - 1);
 export const upCost = (t, l) => Math.round(BIZ[t].up * Math.pow(2.05, l - 1) / 10) * 10;
 // player costs
-export const COST = { road: 1.6, lane: 1.1, light: 250, ring: 650, land: n => Math.round(3000 * Math.pow(1.75, n) / 100) * 100 };
+export const COST = { road: 1.6, lane: 1.1, light: 250, ring: 650, ichg: 6000, land: n => Math.round(3000 * Math.pow(1.75, n) / 100) * 100 };
 // fines go to the town
 export const FINE = { speeding: 160, redlight: 220, noins: 300, expired: 120, reckless: 400, hitrun: 900, robbery: 0 };
 
 const hrIn = (h, a, b) => { a = ((a % 24) + 24) % 24; b = ((b % 24) + 24) % 24; if (b - a === 0) return true; return a < b ? h >= a && h < b : h >= a || h < b; };
+const GAME_H = 2.5;   // how long a game at the stadium lasts (game hours)
 
 export function createLife(net, city, seed = 1) {
   const L = { coins: 1500, people: new Map(), walkers: [], bmap: new Map(), ver: 0, seed,
     day: null, dayN: 0, goalI: 0, feed: [], events: [], hireT: 0, sliceI: 0, earnT: 0, bought: 0 };
-  const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, skids: 0, stops: 0, arrests: 0, robberies: 0 });
+  const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, skids: 0, stops: 0, arrests: 0, robberies: 0, fans: 0 });
   L.day = newDay();
   L.park = createParking(net, city);   // cars in the parking lots
   net.lotFull = car => { const b = car.kerbAt && L.bmap.get(car.kerbAt.b); return !b || !L.park.hasFree(b, null, car.type); };   // (heading for a lot: still a stall free?)
@@ -395,17 +416,21 @@ export function createLife(net, city, seed = 1) {
       const B = BIZ[b.biz.t]; if (B.spend && hrIn(L.hour(), B.hours[0], B.hours[1])) { const c = B.spend * lvlMul(b.biz.lvl) * (.7 + hash(p.id, L.dayNum(), seed) * .6); addCash(b, c); }
       p.until = now() + (why === 'lunch' ? 30 : 25 + hash(p.id, 9, seed) * 40) * DAY / 24 / 60 * 1.6;
     }
+    if (why === 'game' && b && b.biz && b.biz.t === 'stadium') {   // a ticket, then the game (everyone leaves at the final whistle, give or take)
+      addCash(b, BIZ.stadium.ticket * lvlMul(b.biz.lvl) * (.8 + Math.random() * .4)); L.day.fans++;
+      const left = L.game && L.game.day === L.dayNum() ? L.game.start + GAME_H - L.hour() : 0; p.until = now() + (Math.max(.2, left) + Math.random() * .5) / 24 * DAY;   // (too late for the game: a drink and home)
+    }
     if (why === 'school') p.until = now() + Math.max(.5, 15.2 - L.hour()) / 24 * DAY;   // home time at a quarter past three
     if (why === 'church') p.until = now() + Math.max(.5, 11.8 - L.hour()) / 24 * DAY;
     if (why === 'work' && p.workDay !== L.dayNum()) { const sh = L.shift(p); if (sh) { const h = L.hour(), late = ((h - sh[0]) % 24 + 24) % 24; if (late > .25 && late < 8) { p.late = late; L.day.late++; } else p.late = 0; } }
   }
   function addCash(b, c) {
-    const B = BIZ[b.biz.t], cap = Math.max(60, B.rate * lvlMul(b.biz.lvl) * 7 + (B.spend || 0) * 20);
+    const cap = L.cashCap(b);
     if (b.biz.lvl >= 3) { L.coins += c; L.day.biz += c; b.biz.auto = (b.biz.auto || 0) + c; return; }   // a manager banks it
     b.biz.cash = Math.min(cap, (b.biz.cash || 0) + c);
   }
   L.collect = function (b) { if (!b || !b.biz || !b.biz.cash) return 0; const c = Math.floor(b.biz.cash); L.coins += c; L.day.biz += c; b.biz.cash -= c; return c; };
-  L.cashCap = b => { const B = BIZ[b.biz.t]; return Math.max(60, B.rate * lvlMul(b.biz.lvl) * 7 + (B.spend || 0) * 20); };
+  L.cashCap = b => { const B = BIZ[b.biz.t]; return Math.max(60, B.rate * lvlMul(b.biz.lvl) * 7 + (B.spend || 0) * 20, (B.cap || 0) * lvlMul(b.biz.lvl)); };
 
   // where the driver steps out: beside the car on the kerb side (not out of the middle of it)
   const outSide = car => {
@@ -426,6 +451,11 @@ export function createLife(net, city, seed = 1) {
   // a car got there (or gave up): the driver walks in
   L.carDone = function (car) {
     const g = car.pid < 0 && L.guests.get(car.pid);
+    if (g && g.fan) {   // a stadium fan: parked on a street near the ground (walks in unseen), or home again after the game
+      if (g.car !== car) return; g.car = null;
+      const b = g.why === 'game' && L.bmap.get(g.dest.id); if (!b) { L.guests.delete(g.id); return; }
+      g.spot = g.dest; doorAt(car); arrive(g, b.id, 'game'); return;
+    }
     if (g) {
       if (g.car !== car) return; g.car = null;
       const to = g.dest; if (!to || to.exit || car.gave) { L.guests.delete(g.id); return; }   // out of town
@@ -472,16 +502,76 @@ export function createLife(net, city, seed = 1) {
       const X = L.exits(); if (!X.length) return;
       const from = X[Math.floor(Math.random() * X.length)], R = Math.random;
       const g = { id: -(++guestN), guest: true, fn: FIRST[Math.floor(R() * FIRST.length)], ln: LAST[Math.floor(R() * LAST.length)], age: 18 + Math.floor(R() * 60),
-        ins: R() < .78, reg: R() < .86, temper: R(), carK: R(), carC: R(), state: 'out', why: 'through', from: from.id };
+        ins: R() < .78, reg: R() < .86, temper: R(), carK: R(), carC: R(), state: 'out', why: 'through', from: from.id };   // (a visitor)
       const shops = city.buildings.filter(b => b.biz && BIZ[b.biz.t].spend > 0 && !BIZ[b.biz.t].svc && hrIn(h, BIZ[b.biz.t].hours[0], BIZ[b.biz.t].hours[1] - .5));
       L.guests.set(g.id, g);
       if (shops.length && R() < .45) { const b = shops[Math.floor(R() * shops.length)]; g.why = 'shop'; guestTrip(g, from, b); }
       else { const others = X.filter(x => x !== from && Math.hypot(x.x - from.x, x.z - from.z) > 80); if (!others.length) { L.guests.delete(g.id); return; } g.why = 'through'; guestTrip(g, from, others[Math.floor(R() * others.length)]); }
     }
-    for (const g of L.guests.values()) if (g.state === 'in' && now() > g.until) {
+    for (const g of L.guests.values()) if (g.state === 'in' && !g.fan && now() > g.until) {
       const X = L.exits(), b = L.bmap.get(g.at); if (!X.length || !b) { L.guests.delete(g.id); continue; }
       g.why = 'leave'; guestTrip(g, b, X[Math.floor(Math.random() * X.length)]);
     }
+  }
+  // ---------- the stadium: a game on most days (afternoon or evening); fans drive in over the two hours before ----------
+  L.gameOf = d => hash(d, 31, seed) < .72 ? (hash(d, 32, seed) < .3 ? 13 : 19) : 0;   // start hour, 0 = no game that day
+  L.game = null;
+  function fans() {
+    const st = city.buildings.find(b => b.biz && b.biz.t === 'stadium' && b.e);
+    const X = L.exits(), R = Math.random;
+    // after the game: back to the car, then home (or out of town)
+    for (const f of L.guests.values()) if (f.fan && f.state === 'in' && now() > f.until) {
+      const hm = f.home && L.bmap.get(f.home), to = hm || X[Math.floor(R() * X.length)], from = f.spot || (st && { id: st.id, e: st.e, fx: st.fx, fz: st.fz });
+      if (!to || !from || !from.e || !net.edges.has(from.e.id)) { L.guests.delete(f.id); continue; }
+      f.why = 'home'; fanTrip(f, from, to);
+    }
+    if (!st) { L.game = null; return; }
+    const d = L.dayNum(), h = L.hour(), start = L.gameOf(d);
+    if (!L.game || L.game.day !== d) {
+      if (!start || h < start - 4 || h > start) return;
+      // where the fans park: kerbside on the streets round the ground
+      const spots = [];
+      for (const e of net.edges.values()) { if (e.ring || e.lv || e.len < 30 || !city.inCity(e.cx, e.cz)) continue; for (let s = 12; s < e.len - 12; s += 22) { const q = along(e.pts, e.cum, s); if (Math.hypot(q[0] - st.x, q[1] - st.z) < 160) spots.push({ id: st.id, e, fx: q[0], fz: q[1], x: q[0], z: q[1] }); } }
+      const n = Math.round(Math.min(170, 35 + L.people.size * .22) * (.8 + st.biz.lvl * .2)), nOut = X.length ? Math.round(n * .35) : 0;
+      L.game = { day: d, start, bid: st.id, spots, nOut, nLoc: n - nOut, sentOut: 0, sentLoc: 0 };
+      L.events.push({ k: 'game', start, x: st.x, z: st.z });
+    }
+    const g = L.game, frac = (a, b) => Math.max(0, Math.min(1, (h - (start - a)) / (a - b)));
+    if (!g.spots.length) return;
+    const homes = city.buildings.filter(b => b.res > 0 && b.e); if (!homes.length) g.nLoc = 0;
+    const wantOut = Math.floor(g.nOut * frac(4, 1.5)), wantLoc = Math.floor(g.nLoc * frac(3, .5));   // (from out of town they set off earlier: it's a long drive)
+    for (let k = 0; (g.sentOut < wantOut || g.sentLoc < wantLoc) && k < 3; k++) {   // (a few a step at most)
+      const local = g.sentLoc < wantLoc && (g.sentOut >= wantOut || R() < .6); if (local) g.sentLoc++; else g.sentOut++;
+      const from = local ? homes[Math.floor(R() * homes.length)] : X[Math.floor(R() * X.length)];
+      const f = { id: -(++guestN), guest: true, fan: true, fn: FIRST[Math.floor(R() * FIRST.length)], ln: LAST[Math.floor(R() * LAST.length)], age: 10 + Math.floor(R() * 65),
+        ins: R() < .85, reg: R() < .9, temper: R() * .97, carK: R(), carC: R(), state: 'out', why: 'game', home: local ? from.id : 0 };
+      L.guests.set(f.id, f); fanTrip(f, from, g.spots[Math.floor(R() * g.spots.length)]);
+    }
+  }
+  function fanTrip(f, from, to) {
+    f.state = 'wait'; f.dest = to;
+    city.queue.push({ from, to, t: 0, pid: f.id, kindRoll: f.carK, colorRoll: f.carC,
+      ok: car => { car.pid = f.id; f.car = car; f.state = 'drive'; drives(f, car); if (L.onCarOut) L.onCarOut(car); },
+      fail: () => { if (f.why === 'game' && L.bmap.get(to.id)) { f.spot = to; arrive(f, to.id, 'game'); } else L.guests.delete(f.id); } });   // (no room on the road: they got there some other way)
+  }
+  // ---------- the milestone ladder ----------
+  L.rung = 0; L.jamH = []; L.jamHr = -1; L.pop0 = 36;   // rungs reached; the worst gridlock in each game hour of the last day; people when founded
+  L.need = r => ({ pop: L.pop0 + r.d, early: r.jam ? L.pop0 + Math.round(r.d * .8) : L.pop0 + r.d });   // the people a rung needs (early: with the traffic kept moving)
+  L.has = k => { const i = LADDER.findIndex(r => r.k === k); return i < 0 || i < L.rung; };
+  L.next = () => LADDER[L.rung] || null;
+  L.jamDay = () => { let m = 0; for (const v of L.jamH) if (v != null && v > m) m = v; return m; };
+  L.ladderTick = function (meter) {
+    const h = Math.floor(L.hour()); if (L.jamHr !== h) { L.jamHr = h; L.jamH[h] = meter; } else L.jamH[h] = Math.max(L.jamH[h] || 0, meter);
+    const r = L.next(), n = L.people.size, q = r && L.need(r); if (!r || !(n >= q.pop || (r.jam && n >= q.early && L.jamDay() <= r.jam && L.jamH.filter(v => v != null).length >= 24))) return null;   // (early: a whole day watched)
+    L.rung++; L.events.push({ k: 'unlock', r }); return r;
+  };
+  // a town saved before the ladder: everything its people (or its roads) have already got to
+  function oldRung() {
+    let n = 0; while (n < LADDER.length && L.people.size >= L.need(LADDER[n]).pop) n++;
+    const E = [...net.edges.values()], N = [...net.nodes.values()], at = k => LADDER.findIndex(r => r.k === k) + 1;
+    const used = { signal: N.some(m => m.sig), oneway: E.some(e => e.oneway && !e.ring), turn: E.some(e => e.tl), lane2: E.some(e => e.nl > 1 && !e.ring), ring: N.some(m => m.ring), over: E.some(e => e.lv > 0), under: E.some(e => e.lv < 0), lane3: E.some(e => e.nl > 2) };
+    for (const k in used) if (used[k]) n = Math.max(n, at(k));
+    return n;
   }
   // how they drive: a few speed, a few drive like they stole it
   function drives(p, car) { if (p.temper > .955) car.reckless = true; if (p.temper > .7) car.slow *= 1.1 + (p.temper - .7) * .6; if (p.why === 'robbery') car.reckless = true; }
@@ -599,7 +689,7 @@ export function createLife(net, city, seed = 1) {
       if (x && x.go && w.s >= x.s0 && w.s <= x.s1) { const q = walkAt(w, w.s); peds.push({ x: q[0], z: q[1] }); }
       if (w.s >= w.len) { L.walkers.splice(i, 1); if (!w.ghost) { const p = L.person(w.pid); if (p && p.walk === w) arrive(p, L.bmap.has(w.to) ? w.to : p.home, w.why); } }
     }
-    guests(dt);
+    guests(dt); fans();
     L.park.peds = L.walkers.map(w => { const q = walkAt(w, Math.min(w.s, w.len)); return [q[0], q[1], w.pid]; });   // (cars in the lots stop for them)
     L.park.step(dt);
     L.hireT += dt; if (L.hireT > 3) { L.hireT = 0; hire(); }
@@ -680,7 +770,7 @@ export function createLife(net, city, seed = 1) {
   L.checkGoal = function () { const g = L.goal(); if (!g.open && g.test()) { L.coins += g.pay; L.goalI++; L.events.push({ k: 'goal', txt: g.txt, pay: g.pay }); return g; } return null; };
 
   // ---------- saving ----------
-  L.serialize = () => ({ coins: Math.round(L.coins), goalI: L.goalI, bought: L.bought, stat: L.stat, day: L.day, dayN: L.dayN,
+  L.serialize = () => ({ coins: Math.round(L.coins), goalI: L.goalI, bought: L.bought, stat: L.stat, day: L.day, dayN: L.dayN, rung: L.rung, jamH: L.jamH, pop0: L.pop0,
     jobs: city.buildings.filter(b => b.biz).map(b => [b.id, b.biz.staff]) });
   L.load = function (d) {
     L.coins = d.coins; L.goalI = d.goalI || 0; L.bought = d.bought || 0; L.stat = Object.assign(L.stat, d.stat || {}); if (d.day) L.day = Object.assign(newDay(), d.day);
@@ -688,6 +778,8 @@ export function createLife(net, city, seed = 1) {
     L.sync();
     for (const b of city.buildings) if (b.biz) for (const id of b.biz.staff) { const p = L.people.get(id); if (p) p.work = b.id; }
     L.placeAll();
+    L.jamH = Array.isArray(d.jamH) ? d.jamH.slice(0, 24) : []; L.jamHr = -1; L.pop0 = d.pop0 || 36;
+    L.rung = d.rung != null ? Math.max(0, Math.min(LADDER.length, d.rung | 0)) : oldRung();
   };
   // after loading: everyone where their day says they'd be
   L.placeAll = function () {
@@ -711,7 +803,7 @@ export function createLife(net, city, seed = 1) {
     city.coreR = 0;   // a village: no town centre yet
     const shop = t => (e, s, sg) => L.place(t, e, s, sg);
     city.startTown([[shop('diner'), 1, 1, .28], [shop('gas'), 0, -1, .55], [shop('salon'), 1, 1, .78], [shop('hardware'), 2, -1, .45], [shop('auto'), 1, -1, .55]]);
-    L.sync(); hire(); L.placeAll(); L.coins = 1500;
+    L.sync(); hire(); L.placeAll(); L.coins = 1500; L.pop0 = L.people.size;
   };
   L.newBiz = (t, R = Math.random) => ({ t, name: '', lvl: 1, cash: 0, staff: [], here: 0, auto: 0, r: R() });
   return L;

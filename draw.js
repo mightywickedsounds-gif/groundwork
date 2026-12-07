@@ -1054,6 +1054,36 @@ function treeShadowMaterial(leaf) {
   return leaf.userData.treeDepth = m;
 }
 
+// the stadium: an oval bowl (seats stepping up and out, a concrete back wall), a striped field with white lines, four light
+// towers. Drawn into the parapet geometry (vertex colours); at(x, z) = the building's own frame -> world
+function stadium(par, boxesC, b, at, ry) {
+  const A = b.w / 2 - 1, Bz = b.d / 2 - 1, H = b.h, K = 48, rim = (k, f) => { const t = k / K * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), p = 2.6, r = 1 / Math.pow(Math.pow(Math.abs(c), p) + Math.pow(Math.abs(s), p), 1 / p); return at(c * r * A * f, s * r * Bz * f); };
+  const IN = .62, ROWS = 6, conc = [.42, .41, .39], seatA = [.03, .09, .27], seatB = [.32, .03, .02], grass = [.07, .19, .035], grass2 = [.055, .15, .028], line = [.8, .8, .78];   // (linear colours)
+  for (let k = 0; k < K; k++) {   // the stands: rows of seats, each a step up and out
+    for (let r = 0; r < ROWS; r++) {
+      const f0 = IN + (1 - IN) * r / ROWS, f1 = IN + (1 - IN) * (r + 1) / ROWS, y0 = 1.2 + (H - 2.2) * r / ROWS, y1 = 1.2 + (H - 2.2) * (r + 1) / ROWS;
+      const a0 = rim(k, f0), a1 = rim(k + 1, f0), b0 = rim(k, f1), b1 = rim(k + 1, f1), col = (Math.floor(k / 4) + (r > 2 ? 1 : 0)) % 2 ? seatA : seatB;
+      par.flat(a0, a1, b1, b0, y1, col);   // tread
+      const i0 = par.v(a0[0], y0, a0[1], 0, 1, 0, 0, 0, conc), i1 = par.v(a1[0], y0, a1[1], 0, 1, 0, 0, 0, conc), i2 = par.v(a1[0], y1, a1[1], 0, 1, 0, 0, 0, conc), i3 = par.v(a0[0], y1, a0[1], 0, 1, 0, 0, 0, conc);
+      par.i.push(i0, i1, i2, i0, i2, i3, i0, i2, i1, i0, i3, i2);   // riser (both faces)
+    }
+    const o0 = rim(k, 1), o1 = rim(k + 1, 1), w0 = rim(k, IN), w1 = rim(k + 1, IN);
+    par.flat(o0, o1, rim(k + 1, 1.03), rim(k, 1.03), H, conc);   // the top of the back wall
+    wallC(par, o0, o1, 0, H, conc); wallC(par, rim(k, 1.03), rim(k + 1, 1.03), 0, H, conc); wallC(par, w0, w1, 0, 1.2, conc);   // back wall (both faces), the low wall round the field
+  }
+  // the field: mown stripes, a white boundary and halfway line
+  const fx = A * IN * .78, fz = Bz * IN * .74, P = (x, z) => at(x, z), N = 8;
+  par.fan(at(0, 0), Array.from({ length: K }, (_, k) => rim(k, IN)).reverse(), .52);
+  for (let j = 0; j < N; j++) { const x0 = -fx + 2 * fx * j / N, x1 = -fx + 2 * fx * (j + 1) / N; par.flat(P(x0, -fz), P(x1, -fz), P(x1, fz), P(x0, fz), .54, j % 2 ? grass : grass2); }
+  const ln = (x0, z0, x1, z1) => par.flat(P(x0, z0), P(x1, z0), P(x1, z1), P(x0, z1), .56, line);
+  ln(-fx, -fz, fx, -fz + .3); ln(-fx, fz - .3, fx, fz); ln(-fx, -fz, -fx + .3, fz); ln(fx - .3, -fz, fx, fz); ln(-.15, -fz, .15, fz);
+  // light towers at the four corners, each with a bank of lamps on top
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const p = at(sx * A * .86, sz * Bz * .86), th = H + 14;
+    boxesC.push([p[0], 0, p[1], .9, th, .9, ry, .5, .5, .5], [p[0], th, p[1], 4.2, 2.4, .7, ry + Math.atan2(sz, sx) + Math.PI / 2, .85, .86, .82]);
+  }
+}
+function wallC(g, a, b, y0, y1, col) { const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = dz / L, nz = -dx / L; const i = g.v(a[0], y0, a[1], nx, 0, nz, 0, 0, col), j = g.v(b[0], y0, b[1], nx, 0, nz, 0, 0, col), k = g.v(b[0], y1, b[1], nx, 0, nz, 0, 0, col), l = g.v(a[0], y1, a[1], nx, 0, nz, 0, 0, col); g.i.push(i, k, j, i, l, k, i, j, k, i, k, l); }
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
   g.userData.blist = B;
@@ -1099,6 +1129,10 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     const civic = b.biz && (b.biz.t === 'church' || b.biz.t === 'library' || b.biz.t === 'post' || b.biz.t === 'school');
     info.set([b.biz && b.biz.t === 'church' ? 2 : civic ? 1 : STYLE[b.kind] ?? 3, b.h, b.tone, core && !civic ? 1 : 0], i * 4);   // (civic buildings: ordinary windows, no shopfront)
     const F = frame(b), hr = (k) => ((b.tone * 9301 + b.id * 49297 + k * 233) % 1000) / 1000;
+    if (b.biz && b.biz.t === 'stadium') {   // a bowl of stands round a field instead of a box: the box is only its concrete footing
+      dummy.position.set(b.x, 0, b.z); dummy.scale.set(b.w, .5, b.d); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); info.set([3, .5, b.tone, 0], i * 4);
+      stadium(par, boxesC, b, at, ry); return;
+    }
     if (b.roof) {
       const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3;
       dummy.position.set(b.x, b.h, b.z); dummy.rotation.set(0, ry + (along ? 0 : Math.PI / 2), 0); dummy.scale.set((along ? b.w : b.d) + .9, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix();

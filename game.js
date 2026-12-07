@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
-import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay } from './life.js';
+import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay, LADDER } from './life.js';
 import { createLaw, aCar } from './police.js';
 import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, glbTrees, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
@@ -912,9 +912,24 @@ const HINT = touch
   : { build: 'Click a street to build there, or land outside town to buy it', road: 'Click to start, click to place. It keeps going from the end', curve: 'Click the start, click the end, then move to bend and click', signal: 'Click a junction for lights', ring: 'Click a junction or road for a roundabout', oneway: 'Click a road to switch its direction', lanes: 'Click a road for more lanes', erase: 'Click a road or roundabout to remove it' };
 const T = { tool: '', pts: [], pend: null, bend: null, draw: null, hover: null, mouse: null, plan: null, lv: 0 };   // lv: draw at street level (0), an overpass (1) or an underpass (-1)
 const LV_NAME = { 0: 'Road', 1: 'Overpass', '-1': 'Underpass' };
-function setLv(v) { T.lv = v; for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.lv === v); T.pts = []; T.pend = null; previewMesh.visible = false; hint(); }
+// the milestone ladder: tools (and road levels) that wait for a rung, and what the HUD and a tap on a locked one say
+const TOOL_RUNG = { signal: 'signal', oneway: 'oneway', lanes: 'turn', ring: 'ring' }, LV_RUNG = { 1: 'over', '-1': 'under' };
+const rungOf = k => LADDER.find(r => r.k === k);
+const needTxt = r => { const q = life.need(r); return `${q.pop} people` + (r.jam ? `, ${q.early} if gridlock under ${Math.round(r.jam * 100)}%` : ''); };   // (or sooner: a whole day under the gridlock line)
+const lockedTxt = k => { const r = rungOf(k); return r.name + ' unlock at ' + needTxt(r); };
+let lockSeen = -1;
+function lockUI() {
+  if (lockSeen === life.rung) return; lockSeen = life.rung;
+  for (const b of document.querySelectorAll('#tools button[data-tool]')) { const k = TOOL_RUNG[b.dataset.tool]; b.classList.toggle('lock', !!k && !life.has(k)); }
+  for (const b of document.querySelectorAll('#lvl button')) { const k = LV_RUNG[b.dataset.lv]; b.classList.toggle('lock', !!k && !life.has(k)); }
+  net.laneCap = life.has('lane3') ? 3 : life.has('lane2') ? 2 : 1;   // (turn lanes come with the Lanes tool itself)
+  if (TOOL_RUNG[T.tool] && !life.has(TOOL_RUNG[T.tool])) setTool('');   // (another town, further back on the ladder)
+  if (LV_RUNG[T.lv] && !life.has(LV_RUNG[T.lv])) setLv(0);
+}
+function setLv(v) { if (LV_RUNG[v] && !life.has(LV_RUNG[v])) { toast(lockedTxt(LV_RUNG[v]), true); return; } T.lv = v; for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.lv === v); T.pts = []; T.pend = null; previewMesh.visible = false; hint(); }
 for (const b of document.querySelectorAll('#lvl button')) b.onclick = () => setLv(+b.dataset.lv);
 function setTool(t) {
+  if (t && TOOL_RUNG[t] && !life.has(TOOL_RUNG[t]) && T.tool !== t) { toast(lockedTxt(TOOL_RUNG[t]), true); return; }
   T.tool = T.tool === t ? '' : t; T.pts = []; T.pend = null; T.bend = null; T.draw = null; previewMesh.visible = false; hoverMesh.visible = false; pin.visible = false;
   if (!T.tool) { cursor.visible = false; T.hover = null; }   // (the cursor ring used to stay on the map after dropping a tool)
   for (const b of document.querySelectorAll('#tools button[data-tool]')) b.classList.toggle('on', b.dataset.tool === T.tool);
@@ -959,7 +974,8 @@ function hoverUpdate() {
   }
   if (T.tool === 'build') {
     const site = buildSite(m[0], m[1], R);
-    if (site && site.e) { T.hover = site; ribbon(hoverMesh, site.e.pts, hwOf(site.e) + 3.5); hoverMesh.material.color.setRGB(.95, .8, .2); }
+    if (site && site.n) { T.hover = site; ringShape(hoverMesh, site.n.x, site.n.z, (site.n.trim || 10) + 1, (site.n.trim || 10) + 4); hoverMesh.material.color.setRGB(.5, .95, 1); }
+    else if (site && site.e) { T.hover = site; ribbon(hoverMesh, site.e.pts, hwOf(site.e) + 3.5); hoverMesh.material.color.setRGB(.95, .8, .2); }
     else if (site && site.land) { T.hover = site; const S0 = BLOCK * CHUNK, g0 = -S0 / 2, x0 = g0 + site.land[0] * S0, z0 = g0 + site.land[1] * S0; ribbon(hoverMesh, [[x0, z0], [x0 + S0, z0], [x0 + S0, z0 + S0], [x0, z0 + S0], [x0, z0]], 4); hoverMesh.material.color.setRGB(.4, 1, .5); }
     return;
   }
@@ -1093,7 +1109,8 @@ function buildSite(x, z, R) {
   }
   const h = net.nearestEdge(x, z, Math.max(R, 34)); if (!h || h.e.ring || h.e.lv) return null;
   const q = along(h.e.pts, h.e.cum, h.s), sg = Math.sign((x - q[0]) * -q[3] + (z - q[1]) * q[2]) || 1;
-  return { e: h.e, s: h.s, sg };
+  let n = net.nearestNode(x, z, Math.max(R, 20)); if (n && (n.edges.size !== 4 || n.ring || !life.has('ichg'))) n = null;   // (on a crossroads, once interchanges are unlocked)
+  return { e: h.e, s: h.s, sg, n };
 }
 const coinI = '<i class="coin"></i>';
 function openPicker(site) {
@@ -1105,9 +1122,13 @@ function openPicker(site) {
     add(`Buy this land, streets included<small>${coinI}${money(c)}</small>`, 'land', life.can(c), () => buyLand(site.land, c));
   } else {
     $('pick').querySelector('h3').textContent = 'Build on ' + life.streetName(site.e);
+    if (site.n) {   // a crossroads: an interchange
+      const ok = life.has('ichg'), why = ok && net.nodes.has(site.n.id) ? net.interchange(site.n.id, true) : null;
+      add(`Interchange<small>${!ok ? 'Needs ' + needTxt(rungOf('ichg')) : why !== true ? why : coinI + money(COST.ichg)}</small>`, 'land', ok && why === true && life.can(COST.ichg), () => doIchg(site.n));
+    }
     for (const t of BUILD_ORDER) {
-      const B = BIZ[t], locked = B.pop && life.people.size < B.pop;
-      add(`${B.name}<small>${locked ? 'Needs ' + B.pop + ' people' : coinI + money(B.cost)}</small>`, B.svc ? 'svc' : '', !locked && life.can(B.cost), () => doBuild(site, t));
+      const B = BIZ[t], one = t === 'stadium' && city.buildings.some(b => b.biz && b.biz.t === 'stadium'), locked = B.rung ? !life.has(B.rung) : B.pop && life.people.size < B.pop;
+      add(`${B.name}<small>${one ? 'Built' : locked ? 'Needs ' + (B.rung ? needTxt(rungOf(B.rung)) : B.pop + ' people') : coinI + money(B.cost)}</small>`, B.svc ? 'svc' : '', !one && !locked && life.can(B.cost), () => doBuild(site, t));
     }
   }
   show('pick', true);
@@ -1121,6 +1142,13 @@ function doBuild(site, t) {
   life.spend(B.cost); life.stat.built++; spentFx(B.cost);
   burst(b.x, b.z, 140, [1, .85, .3], Math.max(b.w, b.d) / 2); sound.magic(); toast(b.biz.name + ' opened');
   select({ k: 'b', id: b.id }); save();
+}
+function doIchg(n) {
+  if (!life.can(COST.ichg)) return toast('Need ' + money(COST.ichg) + ' coins', true);
+  preEdit = snapTown(); const e0 = net.eid;
+  const r = net.interchange(n.id); if (typeof r === 'string') { preEdit = null; return toast(r, true); }
+  life.spend(COST.ichg); life.stat.roads++; spentFx(COST.ichg);
+  afterEdit([...net.edges.values()].filter(e => e.id >= e0).flatMap(e => e.pts)); burst(n.x, n.z, 220, [.5, .95, 1], 60); toast('Interchange built');
 }
 function buyLand([i, j], c) {
   if (!life.spend(c)) return toast('Need ' + money(c) + ' coins', true);
@@ -1501,6 +1529,8 @@ function hud() {
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
   $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%';
   const g = life.goal(); $('goalTxt').textContent = g.txt; $('goalPay').textContent = g.pay ? '+' + money(g.pay) : '';
+  { const r = life.next(), t = r ? r.name + ': ' + needTxt(r) : ''; if ($('nextTxt').textContent !== t) $('nextTxt').textContent = t; $('next').classList.toggle('done', !r); }
+  lockUI();
   $('jamPct').textContent = Math.round(S.meter * 100) + '%';
   $('jamBar').querySelector('i').style.width = (S.meter * 100) + '%';
   $('jamBar').className = S.meter > .7 ? 'bad' : S.meter > .4 ? 'warn' : '';
@@ -1566,6 +1596,15 @@ function coachTick(dt) {
   coachHi(el); pt ? coachPoint(...pt) : coachPoint();
 }
 
+// a rung of the ladder reached: say what it is and make its button blink for a few seconds
+function unlocked(r) {
+  lockUI(); sound.coin(); sound.magic();
+  const tool = Object.keys(TOOL_RUNG).find(t => TOOL_RUNG[t] === r.k), lv = Object.keys(LV_RUNG).find(v => LV_RUNG[v] === r.k);
+  const el = tool ? document.querySelector(`#tools [data-tool="${tool}"]`) : lv ? document.querySelector('#tools [data-tool="road"]') : document.querySelector('#tools [data-tool="build"]');
+  toast('Unlocked: ' + r.name + (r.k === 'ichg' ? '. Build it on a crossroads' : r.k === 'stadium' ? '. Find it in Build' : lv ? '. Pick it under Road' : ''));
+  if (el) { el.classList.remove('fresh'); void el.offsetWidth; el.classList.add('fresh'); }
+}
+
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, lastGave = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
@@ -1585,9 +1624,11 @@ function simStep(dt) {
   // people move in when there's work: new homes go up along the streets (together every few seconds)
   if (city.regrow(dt, life.wantHomes())) save();
   if (city.ver !== lifeVer) { life.sync(); lifeVer = city.ver; coreGrow(); }
-  goalT += dt; if (goalT > 1) { goalT = 0; life.checkGoal(); }
+  goalT += dt; if (goalT > 1) { goalT = 0; life.checkGoal(); life.ladderTick(S.meter); }
   for (const ev of life.events.splice(0)) {
     if (ev.k === 'goal') { toast('Goal done +' + money(ev.pay)); sound.coin(); }
+    if (ev.k === 'unlock' && !titleUp) unlocked(ev.r);
+    if (ev.k === 'game' && !titleUp) toast(ev.start < 17 ? 'Game day at the stadium' : 'Game night at the stadium');
     if (ev.k === 'day') { if (!titleUp) daySummary(ev); else if (S.wx) S.wx.day = null; }
   }
   // gridlock meter: when it's high, workers and shoppers don't get through (the businesses earn less)
@@ -2661,7 +2702,7 @@ window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
-  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
