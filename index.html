@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=80","./city.js":"./city.js?v=80","./draw.js":"./draw.js?v=80","./sky.js":"./sky.js?v=80","./life.js":"./life.js?v=80","./police.js":"./police.js?v=80","./scenery.js":"./scenery.js?v=80","./parking.js":"./parking.js?v=80","./layout.js":"./layout.js?v=80","./sound.js":"./sound.js?v=80","./rail.js":"./rail.js?v=80","./country.js":"./country.js?v=80","./events.js":"./events.js?v=80","./challenges.js":"./challenges.js?v=80","./mood.js":"./mood.js?v=80"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=81","./city.js":"./city.js?v=81","./draw.js":"./draw.js?v=81","./sky.js":"./sky.js?v=81","./life.js":"./life.js?v=81","./police.js":"./police.js?v=81","./scenery.js":"./scenery.js?v=81","./parking.js":"./parking.js?v=81","./layout.js":"./layout.js?v=81","./sound.js":"./sound.js?v=81","./rail.js":"./rail.js?v=81","./country.js":"./country.js?v=81","./events.js":"./events.js?v=81","./challenges.js":"./challenges.js?v=81","./mood.js":"./mood.js?v=81"}}</script>
 <style>
   /* ============ STYLE SHEET: every panel is built from these. Change a value here, not in a panel. ============
      Everything on screen is a road sign: green guide sign (the town, good news), yellow warning sign (gridlock, the
@@ -28,7 +28,7 @@
     --green:#0b6a3c; --green-d:#07512d; --yellow:#f5c000; --yellow-h:#ffd02a; --white:#f6f6f1; --ink:#121314;
     --red:#c9221b; --orange:#e0700c; --blue:#1d4f8f;
     --asphalt:#1b1d20; --tile:#2b2e33; --tile2:#363a40; --tile3:#4a4f57;
-    --tile-e:#0b0c0e; --yellow-e:#a07c00; --press:2px;   /* (a dock tile's darker lower edge, and how far a pressed tile sinks) */
+    --tile-e:#0b0c0e; --yellow-e:#a07c00; --green-e:#043a20; --press:2px;   /* (a dock tile's darker lower edge, and how far a pressed tile sinks) */
     /* quieter text, solid (never see-through): on dark, on green, on white; and switched-off text */
     --mute:#a2a7ad; --mute-g:#b7d5c2; --mute-w:#5c6064; --off:#6f7378;
     /* type: three weights, each with one job. Regular = labels and captions, bold = names, buttons and headings,
@@ -227,15 +227,30 @@
   .titleCol { display:flex; flex-direction:column; gap:var(--s7); padding:max(32px, env(safe-area-inset-top)) 0 var(--s8) max(40px, env(safe-area-inset-left)); width:400px; transform:translateX(0); transition:transform .5s var(--ease); overflow-y:auto; touch-action:pan-y; scrollbar-width:none; }
   #title.leaving .titleCol { transform:translateX(-120%); }
   .tbtns { display:flex; flex-direction:column; gap:var(--s4); margin-top:auto; }
-  /* title buttons: a stack of black signs with white borders; the one to press is the yellow one */
-  .tb { --bg:var(--asphalt); --line:var(--white); height:56px; border:0; border-radius:var(--r-l); background:var(--bg); color:var(--white); font-size:var(--fs-4); font-weight:var(--w-num); cursor:pointer; display:flex; align-items:center; justify-content:space-between; padding:0 var(--s7); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), var(--drop); transition:transform .12s ease, background .12s ease; }
+  /* title buttons: solid sign plates standing on a darker edge (pressed, they sink onto it). Continue is the yellow one
+     (the thing to press), New Town a green guide sign, the rest black signs with white borders */
+  .tb { --bg:var(--asphalt); --line:var(--white); --edge:var(--tile-e); height:56px; border:0; border-radius:var(--r-l); background:var(--bg); color:var(--white); font-size:var(--fs-4); font-weight:var(--w-num); cursor:pointer; display:flex; align-items:center; justify-content:space-between; padding:0 var(--s7); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), 0 var(--s2) 0 var(--edge); transition:transform .12s ease, background .12s ease, box-shadow .08s ease; }
   .tb:hover { --bg:var(--tile); transform:translateX(6px); }
-  .tb:active { transform:translateX(6px) translateY(1px); }
-  .tb.main { --bg:var(--yellow); --line:var(--ink); color:var(--ink); height:64px; font-size:var(--fs-5); }
+  .tb:active { transform:translateX(6px) translateY(var(--s2)); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), 0 0 0 var(--edge); }
+  .tb.main { --bg:var(--yellow); --line:var(--ink); --edge:var(--yellow-e); color:var(--ink); height:64px; font-size:var(--fs-5); }
   .tb.main:hover { --bg:var(--yellow-h); }
-  .tb svg { width:24px; height:24px; }
-  .trow { display:flex; gap:var(--s4); } .trow .tb { flex:1; justify-content:center; padding:0 var(--s4); font-size:var(--fs-3); }
-  .trow .tb:hover, .trow .tb:active { transform:translateY(-2px); }
+  .tb.go { --bg:var(--green); --edge:var(--green-e); }
+  .tb.go:hover { --bg:var(--green-d); }
+  .tb.hide { display:none; }
+  .tb svg { width:24px; height:24px; flex:none; }
+  .trow { display:flex; gap:var(--s4); } .trow .tb { flex:1; justify-content:center; height:var(--h-m); padding:0 var(--s4); font-size:var(--fs-3); }
+  .trow .tb:hover { transform:translateY(-2px); } .trow .tb:active { transform:translateY(var(--s2)); }
+  /* the title comes up: the city limit sign drops onto its posts, the buttons slide in one after another */
+  #title.show .logo { animation:signIn .6s var(--ease) both; }
+  #title.show .tbtns > * { animation:tbIn .45s var(--ease) both; }
+  #title.show .tbtns > :nth-child(2) { animation-delay:.04s; } #title.show .tbtns > :nth-child(3) { animation-delay:.08s; } #title.show .tbtns > :nth-child(4) { animation-delay:.12s; }
+  #title.show .tbtns > :nth-child(5) { animation-delay:.16s; } #title.show .tbtns > :nth-child(6) { animation-delay:.2s; } #title.show .tbtns > :nth-child(n+7) { animation-delay:.24s; }
+  @keyframes signIn { from { transform:translateY(-40px); } }
+  @keyframes tbIn { from { transform:translateX(-24px); opacity:0; } }
+  @media (prefers-reduced-motion:reduce) { #title.show .logo, #title.show .tbtns > * { animation:none; } }
+  /* between the title's film shots the picture dips to black (game.js titleCam) */
+  #titleFade { position:absolute; inset:0; background:#000; opacity:0; pointer-events:none; }
+  .titleCol { position:relative; }
   #instBtn { display:none; } #instBtn.show { display:flex; }
   /* save slots: three towns, each a black sign with a picture of it; the chosen one has a yellow border */
   .slotHead { display:flex; align-items:center; justify-content:space-between; }
@@ -415,14 +430,14 @@
     .titleCol { gap:var(--s6); padding-top:max(16px, env(safe-area-inset-top)); padding-bottom:var(--s6); }
     .logo { margin-bottom:var(--s7); padding:var(--s4) var(--s7); } .logo .lg { font-size:40px; } .logo .lt, .logo .lp { font-size:var(--fs-2); }
     .slot { padding:var(--s3) var(--s4) var(--s3) var(--s3); } .slot .th { width:72px; height:40px; } .slot .si b { font-size:var(--fs-3); }
-    .tb { height:48px; } .tb.main { height:52px; font-size:var(--fs-4); }
+    .tb { height:48px; } .tb.main { height:52px; font-size:var(--fs-4); } .trow .tb { height:var(--h-s); }
   }
   @media (max-height:460px) {
     .titleCol { gap:var(--s4); padding-top:max(12px, env(safe-area-inset-top)); padding-bottom:var(--s5); }
     .logo { margin-bottom:var(--s6); padding:var(--s3) var(--s6); } .logo .lg { font-size:32px; } .logo .lt, .logo .lp { display:none; } .logo::before, .logo::after { height:var(--s6); }
     .tbtns { gap:var(--s3); } #slots { gap:var(--s3); margin-bottom:var(--s2); } .slotHead button { height:28px; }
     .slot { padding:var(--s2) var(--s4) var(--s2) var(--s2); gap:var(--s4); --gap:2px; } .slot .th { width:56px; height:32px; } .slot .si { gap:0; } .slot .si b { font-size:var(--fs-3); } .slot .si span { font-size:var(--fs-1); } .slot .sa button { width:30px; height:30px; padding:var(--s3); }
-    .tb { height:40px; font-size:var(--fs-3); } .tb.main { height:44px; font-size:var(--fs-4); }
+    .tb { height:40px; font-size:var(--fs-3); } .tb.main { height:44px; font-size:var(--fs-4); } .trow .tb { height:32px; }
   }
   @media (max-height:500px) and (min-width:761px) {
     #card { left:auto; right:var(--safe-r); top:calc(var(--safe-t) + 70px); bottom:auto; max-height:calc(100vh - 70px - 96px); width:300px; }
@@ -490,7 +505,7 @@
   @media (max-width:760px) and (max-height:500px) { #card, #card.mini { right:auto; width:330px; } }
   /* touch screens: no hover (a tapped button would stay lit or pushed aside) */
   @media (hover:none) {
-    .tb:hover, .slot:hover, .trow .tb:hover { transform:none; } .tb:hover { --bg:var(--asphalt); } .tb.main:hover { --bg:var(--yellow); } .slot:hover { --bg:var(--asphalt); }
+    .tb:hover, .slot:hover, .trow .tb:hover { transform:none; } .tb:active, .trow .tb:active { transform:translateY(var(--s2)); } .tb:hover { --bg:var(--asphalt); } .tb.main:hover { --bg:var(--yellow); } .tb.go:hover { --bg:var(--green); } .slot:hover { --bg:var(--asphalt); }
     .tileBtn:not(.on):hover, #tools button:not(.on):hover, #speed button:not(.on):hover, #lvl button:not(.on):hover, .seg button:not(.on):hover, .dark .btns button:hover, #pickList button:hover, #chalList .ch:hover, .slot .sa button:hover, .slotHead button:hover, #undoBtn:hover, #scanX:hover, .pickHead .x:hover { background:var(--tile); }
     .tileBtn:not(.on):hover, .slotHead button:hover, #undoBtn:hover { background:var(--asphalt); }
     #tools button kbd, #viewBtn kbd { display:none; }   /* (keyboard shortcuts: desktop only) */
@@ -569,14 +584,17 @@
 </div>
 
 <div id="title" class="screen">
+  <div id="titleFade"></div>
   <div class="titleCol">
     <div class="logo"><span class="lg">GRIDLOCK</span><span class="lt">CITY LIMIT</span><span class="lp" id="titlePop">POP 0</span></div>
     <div class="tbtns">
       <div class="slotHead"><span id="slotLbl">Towns</span><button id="importBtn">Import</button></div>
       <div id="slots"></div>
       <button id="playBtn" class="tb main"><span>Start</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+      <button id="newBtn" class="tb go">New Town<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="chalBtn" class="tb">Challenges<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.4l2.95 6.1 6.7.95-4.85 4.7 1.15 6.65L12 17.65 6.05 20.8 7.2 14.15 2.35 9.45l6.7-.95z"/></svg></button>
-      <div class="trow"><button id="setBtn" class="tb">Settings</button><button id="credBtn" class="tb">Credits</button><button id="instBtn" class="tb">Install</button></div>
+      <button id="setBtn" class="tb">Settings<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.85 1.85M16.65 16.65l1.85 1.85M5.5 18.5l1.85-1.85M16.65 7.35l1.85-1.85"/></svg></button>
+      <div class="trow"><button id="credBtn" class="tb">Credits</button><button id="instBtn" class="tb">Install</button></div>
     </div>
     <input type="file" id="importFile" accept=".json,.gridlock,application/json" hidden>
   </div>
@@ -677,6 +695,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=80"></script>
+<script type="module" src="game.js?v=81"></script>
 </body>
 </html>

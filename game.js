@@ -359,7 +359,7 @@ function pitchRange(d) { return [.34 + .4 * smooth01(160, 1300, d), Math.min(1.4
 let camBox = null;   // where the camera may go (the town plus a margin)
 function placeCamera() {
   cam.dist = clamp(cam.dist, 26, 1500);
-  const [p0, p1] = pitchRange(cam.dist); cam.pitch = clamp(cam.pitch, p0, p1);
+  const [p0, p1] = pitchRange(cam.dist); cam.pitch = clamp(cam.pitch, titleUp ? Math.min(p0, .26) : p0, p1);   // (the title's film shots may skim lower, to show the sky)
   if (camBox) { cam.x = clamp(cam.x, camBox.x0, camBox.x1); cam.z = clamp(cam.z, camBox.z0, camBox.z1); }
   for (let k = 0; k < 20; k++) {   // never inside a hill
     const cp = Math.cos(cam.pitch);
@@ -2322,8 +2322,14 @@ function drawJams(t) {
 let nightOn = localStorage.getItem('flowtown.night') !== '0';
 const MOON = new THREE.Color(.72, .8, 1), HEMI_NIGHT = new THREE.Color(.55, .64, .92);
 const sunDir = new THREE.Vector3(), moonDir = new THREE.Vector3(), lightDir = new THREE.Vector3();
+// the title screen is always at golden hour, on a fair evening: goldK 1 on the title, easing to 0 (the town's real time and
+// weather) as the game starts. Only the look: the town's clock and its weather in the simulation are its own.
+let GOLD_H = 17.65;
+const GOLD_C = new THREE.Color(1, .66, .38);
+let goldK = 1;
 function lighting(hour, t = performance.now() / 1000) {
   if (!nightOn) hour = 6.6 + ((hour - 6.6 + 24) % 24) * (11 / 24);
+  if (goldK > 0) { const d = ((hour - GOLD_H) % 24 + 36) % 24 - 12, k = goldK * goldK * (3 - 2 * goldK); hour = (GOLD_H + d * (1 - k) + 24) % 24; }
   const e0 = Math.sin((hour - 6) / 12 * Math.PI), az = (hour - 6) / 12 * Math.PI;
   const e = e0 > 0 ? Math.pow(e0, .6) : e0;   // the sun climbs quickly after dawn: full daylight from mid morning, not a long golden hour
   const night = Math.min(1, Math.max(0, (.12 - e0) / .3)), dark = night * .6;
@@ -2335,7 +2341,9 @@ function lighting(hour, t = performance.now() / 1000) {
   // the weather changes from day to day: clear, a few clouds, partly cloudy (it blends across the day)
   const dayF = S ? S.time / DAY : 0, wh = d => { const v = Math.sin(Math.floor(d) * 12.9898 + ((S && S.seed) || 0) * .0137) * 43758.5453; return v - Math.floor(v); };
   const f = dayF - Math.floor(dayF); let cover = .12 + .72 * (wh(dayF) * (1 - f) + wh(dayF + 1) * f);
-  const wx = weatherAt(S ? S.time : 0); WX.rain = wx.rain; WX.wet = wx.wet; WX.storm = wx.storm; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
+  const wx = weatherAt(S ? S.time : 0);
+  if (goldK > 0) { const k = 1 - goldK; wx.rain *= k; wx.wet *= k; wx.gloom *= k; wx.storm = wx.storm && goldK < .5; cover = cover * k + .3 * goldK; }   // (a fair evening: a few clouds to catch the light)
+  WX.rain = wx.rain; WX.wet = wx.wet; WX.storm = wx.storm; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
   // wind: calm to blustery from day to day (gusting), stronger in a storm; the trees sway with it, the rain slants
   { const dw = wh(dayF + 7.3) * (1 - f) + wh(dayF + 8.3) * f; WX.wind = Math.min(1, dw * dw * .8 + wx.rain * .35 + (wx.storm ? .4 : 0)); U.uWind.value = WX.wind; }
   // the season: grass dry in the late summer, dormant in winter
@@ -2346,6 +2354,7 @@ function lighting(hour, t = performance.now() / 1000) {
   sun.intensity = ((3.7 * Math.pow(sunUp, .3) * (1 - night)) * (1 - .3 * cover * cover) + .9 * night) * (1 - .72 * Math.max(WX.rain, WX.wet * .35));   // (overcast and raining: hardly any sun)
   const warm = 1 - Math.min(1, Math.max(0, e0) * 3.4);   // (warm light only around sunrise and sunset)
   sun.color.setRGB(1, .97 - warm * .3, .92 - warm * .55).lerp(MOON, night);
+  if (goldK > 0) sun.color.lerp(GOLD_C, .4 * goldK);   // (the title: a deeper evening gold)
   // shadows: never from a sun lower than ~10 degrees (endless shadows); the moon at night
   if (night > .5) lightDir.copy(moonDir); else lightDir.set(sunDir.x, Math.max(.18, sunDir.y), sunDir.z).normalize();
   if (csm) { csm.lightDirection.copy(lightDir).negate(); for (const l of csm.lights) { l.intensity = sun.intensity; l.color.copy(sun.color); } sun.visible = false; }
@@ -2357,10 +2366,10 @@ function lighting(hour, t = performance.now() / 1000) {
   if (flashT > 0) { const fl = flashT > .25 || (flashT > .12 && flashT < .18) ? 1 : 0; hemi.intensity += fl * 2.5; bolt.visible = fl > 0; if (bolt.visible) shapeBolt(); flashT -= .016; } else bolt.visible = false; hemi.color.setRGB(.9, .94, 1).lerp(HEMI_NIGHT, night);
   sky.update(sunDir, moonDir, night, t, camera.position, camera.far);
   sky.horizon(cam.x - camera.position.x, cam.z - camera.position.z, scene.fog.color);
-  sky.env(scene);
-  U.uTime.value = t; U.uCloudSh.value = Math.max(0, 1 - night * 1.6) * Math.min(1, sunUp * 4) * Math.min(1, .45 + .8 * cover);
+  if (goldK === 0 || goldK === 1) sky.env(scene);   // (not while the title's light eases back: one refresh once it's done, not one every few seconds through the fly-in)
+  U.uTime.value = t; U.uCloudSh.value = Math.max(0, 1 - night * 1.6) * Math.min(1, sunUp * 4) * Math.min(1, .45 + .8 * cover) * (1 - .75 * goldK);   // (the title: the town in the sun)
   renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
-  if (POST) { POST.grade.uniforms.uWarm.value = (1 - night) * Math.max(0, 1 - Math.max(0, e0) * 3.2) * (1 - cover * .6); POST.grade.uniforms.uNight.value = night; POST.bloom.strength = .3 + .35 * night; }
+  if (POST) { POST.grade.uniforms.uWarm.value = (1 - night) * Math.max(0, 1 - Math.max(0, e0) * 3.2) * (1 - cover * .6); POST.grade.uniforms.uNight.value = night; POST.bloom.strength = .3 + .35 * night; if (goldK > 0) POST.grade.uniforms.uWarm.value += (.9 - POST.grade.uniforms.uWarm.value) * goldK; }
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4; warmPoolMat.opacity = night * .45; tickLampLights(night);
   // haze: the fog closes in a little on misty mornings and in the rain
@@ -2754,9 +2763,9 @@ function showMenu(v) { show('menu', v); if (v) { S.menuSpeed = S.speed; setSpeed
 $('menuBtn').onclick = () => showMenu(true);
 $('closeBtn').onclick = () => showMenu(false);
 $('menuSetBtn').onclick = () => { show('menu', false); settingsFrom = 'menu'; optsShow(); $('resetBtn').style.display = S.chal ? 'none' : ''; show('settings', true); };
-$('setBtn').onclick = () => { settingsFrom = null; optsShow(); $('resetBtn').style.display = ''; show('settings', true); };
+$('setBtn').onclick = () => { sound.start(); sound.click(); settingsFrom = null; optsShow(); $('resetBtn').style.display = ''; show('settings', true); };
 $('setBack').onclick = () => { show('settings', false); if (settingsFrom) show(settingsFrom, true); };
-$('credBtn').onclick = () => show('credits', true);
+$('credBtn').onclick = () => { sound.start(); sound.click(); show('credits', true); };
 $('credBack').onclick = () => show('credits', false);
 $('quitBtn').onclick = () => { save(); show('menu', false); toTitle(); };
 // the two-way choices in Settings: each row is data-k (the setting) with buttons data-val (JSON, else plain text)
@@ -2799,6 +2808,7 @@ const ICON = {
   del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/></svg>',
 };
 let importing = null;   // a town read from a file, waiting for the player to pick its slot
+let replacing = false;  // New Town with all three slots full: the player picks the town to give up
 function slotInfo(n) {
   if (!localStorage.getItem(saveKey(n))) return null;
   const m = readMeta(n) || {};
@@ -2807,11 +2817,13 @@ function slotInfo(n) {
 }
 function titleButtons() {
   hadSave = !!localStorage.getItem(saveKey(slot));
-  $('playBtn').querySelector('span').textContent = hadSave ? 'Continue' : 'Start';
-  $('titlePop').textContent = 'POP ' + (life ? life.people.size.toLocaleString('en-US') : 0);
-  $('slotLbl').textContent = importing ? 'Pick a slot' : 'Towns';
-  $('importBtn').textContent = importing ? 'Cancel' : 'Import';
-  $('slots').classList.toggle('pick', !!importing);
+  // Continue (the town in the chosen slot) when there is one; with none, the yellow button starts a new town
+  $('playBtn').querySelector('span').textContent = hadSave ? 'Continue' : 'New Town';
+  $('newBtn').classList.toggle('hide', !hadSave);
+  popTo(hadSave ? (slotInfo(slot) || {}).pop || 0 : 0);
+  $('slotLbl').textContent = importing ? 'Pick a slot' : replacing ? 'Replace which?' : 'Towns';
+  $('importBtn').textContent = importing || replacing ? 'Cancel' : 'Import';
+  $('slots').classList.toggle('pick', !!importing || replacing);
   let h = '';
   for (let n = 1; n <= SLOTS; n++) {
     const i = slotInfo(n), th = i && i.thumb && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(i.thumb) ? ` style="background-image:url('${i.thumb}')"` : '';
@@ -2830,7 +2842,7 @@ function toSlot(n) {
   if (!has) fresh(); else if (!got) { slot = was; toast('This save can\'t be read', true); return false; }
   else if (got === 'bak') toast('Save damaged: loaded the backup', true);
   thumb = (d && (readMeta(n) || {}).thumb) || null;
-  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
+  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); restartShots();
   if (d) localStorage.setItem(SLOT_KEY, String(n));
   return true;
 }
@@ -2839,6 +2851,7 @@ $('slots').addEventListener('click', e => {
   const n = +card.dataset.n, a = e.target.closest('button[data-a]'), has = !!localStorage.getItem(saveKey(n));
   sound.start();
   if (importing) return importTo(n);
+  if (replacing) return replaceSlot(n);
   if (a && a.dataset.a === 'exp') return exportSlot(n);
   if (a && a.dataset.a === 'del') {
     const i = slotInfo(n); if (!confirm('Delete ' + i.name + '? This can\'t be undone.')) return;
@@ -2878,7 +2891,7 @@ function exportSlot(n) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
   toast('Exported ' + i.name);
 }
-$('importBtn').onclick = () => { sound.start(); if (importing) { importing = null; titleButtons(); return; } $('importFile').value = ''; $('importFile').click(); };
+$('importBtn').onclick = () => { sound.start(); if (importing || replacing) { importing = null; replacing = false; titleButtons(); return; } $('importFile').value = ''; $('importFile').click(); };
 $('importFile').addEventListener('change', async e => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
   try {
@@ -2897,7 +2910,7 @@ function importTo(n) {
   const was = slot; slot = n;
   if (!load(imp.save)) { slot = was; importing = null; titleButtons(); toast('That town file is damaged', true); return; }
   importing = null; S.name = imp.name; thumb = imp.thumb;
-  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
+  townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); restartShots();
   save(); titleButtons(); toast(imp.name + ' imported');
 }
 // ---------------- challenges (challenges.js): six fixed towns, one job each, a score and up to 3 stars ----------------
@@ -2971,37 +2984,119 @@ function openChal() {
   }
   $('chalList').innerHTML = h; show('chal', true);
 }
-$('chalBtn').onclick = () => { sound.start(); if (importing) { importing = null; titleButtons(); } openChal(); };
+$('chalBtn').onclick = () => { sound.start(); sound.click(); if (importing || replacing) { importing = null; replacing = false; titleButtons(); } openChal(); };
 $('chalBack').onclick = () => show('chal', false);
 $('chalList').addEventListener('click', e => { const b = e.target.closest('.ch'); if (b) { sound.start(); startChal(b.dataset.id); } });
 $('ceAgain').onclick = () => { sound.start(); startChal(S.chal.id, true); };
 $('ceList').onclick = () => { show('chalEnd', false); toTitle(); openChal(); };
 $('menuRestart').onclick = () => { show('menu', false); startChal(S.chal.id, true); };
 
-// the title: the camera circles the town; leaving it flies down to where you were
-let orbit = 0;
+// the title: film shots over the town (titleCam below); leaving it flies down to where you were
 function toTitle() {
   if (S.chal) chalLeave();
-  titleUp = true; importing = null; titleButtons(); setTool('');
+  titleUp = true; importing = null; replacing = false; titleButtons(); popTo(POP.to, true); setTool('');
   S.titleSpeed = S.speed || S.lastSpeed || 1; setSpeed(0);
   document.body.classList.add('titleUp'); $('title').classList.remove('leaving'); show('title', true);
-  fly = zoomTo = coast = null; orbit = 0;
+  fly = zoomTo = coast = null; restartShots();
 }
 function play() {
   if (!titleUp) return;
-  titleUp = false; sound.start();
-  $('title').classList.add('leaving');
+  titleUp = false; sound.start(); sound.sting(); replacing = false;
+  $('title').classList.add('leaving'); $('titleFade').style.opacity = 0;
   const goal = S.cam ? { x: S.cam[0], z: S.cam[1], dist: S.cam[2], yaw: S.cam[3], pitch: S.cam[4] } : HOME_CAM;
   flyTo(goal, 1.6);
   setTimeout(() => { show('title', false); document.body.classList.remove('titleUp'); }, 650);
   setSpeed(S.titleSpeed || S.speed || 1); setView(SET.view);
 }
-$('playBtn').onclick = () => { if (importing) { importing = null; titleButtons(); } if (S.name && hadSave) play(); else askName(play); };
-function titleCam(dt) {   // a slow circle round the middle of town, low enough to see the streets
+$('playBtn').onclick = () => { sound.start(); if (importing || replacing) { importing = null; replacing = false; titleButtons(); } if (S.name && hadSave) play(); else askName(play); };
+// New Town: into an empty slot (the chosen one if it's empty, else the first free one); with all three full, pick one to replace
+$('newBtn').onclick = () => {
+  sound.start(); sound.click(); importing = null;
+  if (replacing) { replacing = false; titleButtons(); return; }
+  if (!hadSave) return askName(play);
+  for (let n = 1; n <= SLOTS; n++) if (!localStorage.getItem(saveKey(n))) { if (!toSlot(n)) return; titleButtons(); return askName(play); }
+  replacing = true; titleButtons();
+};
+function replaceSlot(n) {
+  const i = slotInfo(n);
+  if (i && !confirm('Replace ' + i.name + ' with a new town? ' + i.name + ' will be lost.')) return;
+  replacing = false;
+  localStorage.removeItem(saveKey(n)); localStorage.removeItem(bakKey(n)); localStorage.removeItem(metaKey(n));
+  if (n === slot) { fresh(); thumb = null; townSwapped(); setSpeed(0); restartShots(); } else if (!toSlot(n)) return;
+  titleButtons(); askName(play);
+}
+// the population on the city limit sign: the saved town's, counting up like an odometer when the title comes up
+const POP = { from: 0, to: 0, t0: 0, shown: -1 };
+function popTo(v, again = false) { const now = performance.now(), cur = popNow(now); if (!again && v === POP.to) return; POP.from = again ? 0 : cur; POP.to = v; POP.t0 = now; }
+function popNow(now) { const t = calm ? 1 : clamp((now - POP.t0) / (POP.to - POP.from > 0 ? 1800 : 400), 0, 1), k = 1 - Math.pow(1 - t, 3); return Math.round(POP.from + (POP.to - POP.from) * k); }
+function popTick() { const v = popNow(performance.now()); if (v !== POP.shown) { POP.shown = v; $('titlePop').textContent = 'POP ' + v.toLocaleString('en-US'); } }
+// ---------------- the title: slow film shots over the town at golden hour ----------------
+// Each shot is one slow, eased move (a wide sweep, a push in on downtown, a track along the main road, a crane up off a
+// street of houses, a low pass into the sunset) of SHOT_S seconds, with a dip to black between shots. The subject sits
+// right of the middle on wide screens, clear of the title column. Reduced motion: still shots, cut the same way.
+const SHOT_S = 14, FADE_S = .9, SHOTS = ['wide', 'core', 'road', 'crane', 'sunset'];
+let orbit = 0, shot = null, shotN = 0;
+const restartShots = () => { shot = null; orbit = 0; };
+const ang = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+// the places worth filming: the middle of town, its tallest building, a long main road, a house
+function townSpots() {
+  const bs = city.buildings; let sx = 0, sz = 0;
+  for (const b of bs) { sx += b.x; sz += b.z; }
+  const bb = city.bounds(), cx = bs.length ? sx / bs.length : (bb.x0 + bb.x1) / 2, cz = bs.length ? sz / bs.length : (bb.z0 + bb.z1) / 2;
+  let R = 0; for (const b of bs) R = Math.max(R, Math.hypot(b.x - cx, b.z - cz)); R = clamp(R * .8, 120, 700);
+  let tall = null, homes = [];
+  for (const b of bs) {
+    if (!tall || b.h - Math.hypot(b.x - cx, b.z - cz) * .01 > tall.h - Math.hypot(tall.x - cx, tall.z - cz) * .01) tall = b;
+    if (b.kind === 'house') homes.push(b);
+  }
+  // the houses worth a crane shot: a few with the most houses round them (a proper street of homes), best first
+  const step = Math.max(1, Math.floor(homes.length / 40));
+  homes = homes.filter((_, i) => i % step === 0).map(b => [b, homes.reduce((n, o) => n + (Math.abs(o.x - b.x) < 70 && Math.abs(o.z - b.z) < 70 ? 1 : 0), 0)]).sort((a, b) => b[1] - a[1]).slice(0, 5).map(a => a[0]);
+  let road = null, best = -1;
+  for (const e of net.edges.values()) {
+    if (e.lv || e.ring || !e.pts || e.len < 60) continue;
+    const m = along(e.pts, e.cum, e.len / 2), far = Math.hypot(m[0] - cx, m[1] - cz);
+    const v = Math.min(e.len, 260) * (1 + (e.nl || 1) + (e.tl || 0) + (e.kind === 'avenue' ? 1 : 0)) / (1 + far / 400);
+    if (v > best) { best = v; road = e; }
+  }
+  return { cx, cz, R, tall, homes, road };
+}
+// a shot: where the camera starts (a) and ends (b); the look point is the subject
+function makeShot(kind, n) {
+  const T = townSpots(), h = (k) => hsh(n * 7919 + (S.seed | 0), k), side = h(1) < .5 ? -1 : 1, west = -Math.PI / 2, east = Math.PI / 2;
+  const C = { x: T.cx, z: T.cz };
+  if (kind === 'core') {   // push in on downtown (the middle of a town too small for one), the low sun across it
+    const y = west + side * (.75 + h(2) * .4), D = T.tall && T.tall.h > 9 ? { x: T.tall.x, z: T.tall.z } : C;   // (from the south-west or north-west: long shadows)
+    return { kind, a: { ...D, dist: 300, yaw: y, pitch: .5 }, b: { ...D, dist: 175, yaw: y + side * .32, pitch: .4 } };
+  }
+  if (kind === 'road' && T.road) {   // track along the busiest long road, a little behind and to one side
+    const e = T.road, p0 = along(e.pts, e.cum, e.len * .12), p1 = along(e.pts, e.cum, e.len * .88), hd = Math.atan2(p1[0] - p0[0], p1[1] - p0[1]);
+    const y = hd + Math.PI + side * .75;
+    return { kind, a: { x: p0[0], z: p0[1], dist: 150, yaw: y, pitch: .36 }, b: { x: p1[0], z: p1[1], dist: 135, yaw: y + side * .2, pitch: .33 } };
+  }
+  if (kind === 'crane' && T.homes.length) {   // rise up off a street of houses
+    const b = T.homes[Math.floor(h(3) * T.homes.length)], y = west - side * (.7 + h(4) * .5);
+    return { kind, a: { x: b.x, z: b.z, dist: 75, yaw: y, pitch: .4 }, b: { x: b.x, z: b.z, dist: 250, yaw: y - side * .35, pitch: .78 } };
+  }
+  if (kind === 'sunset') {   // low, looking into the evening sky over the rooftops
+    const y = east + (h(5) - .5) * .5;
+    return { kind, a: { ...C, dist: T.R * .7 + 230, yaw: y - side * .22, pitch: .27 }, b: { ...C, dist: T.R * .7 + 180, yaw: y + side * .22, pitch: .28 } };
+  }
+  const y = h(6) * Math.PI * 2;   // wide: a slow sweep round the whole town
+  return { kind: 'wide', a: { ...C, dist: T.R * 1.5 + 220, yaw: y, pitch: .55 }, b: { ...C, dist: T.R * 1.25 + 180, yaw: y + side * .45, pitch: .47 } };
+}
+function titleCam(dt) {
   orbit += dt;
-  const b = city.bounds(), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
-  cam.x = cx + Math.sin(orbit * .05) * 40; cam.z = cz + Math.cos(orbit * .05) * 40; cam.yaw += dt * .045;
-  cam.dist = 260 + Math.sin(orbit * .07) * 40; cam.pitch = .5 + Math.sin(orbit * .09) * .06; placeCamera();
+  if (!shot || orbit >= SHOT_S) { if (shot) shotN++; orbit = shot ? 0 : orbit; shot = makeShot(SHOTS[shotN % SHOTS.length], shotN); }
+  const t = calm ? .5 : orbit / SHOT_S, k = .5 - .5 * Math.cos(Math.PI * t), A = shot.a, B = shot.b;
+  cam.dist = Math.exp(Math.log(A.dist) + (Math.log(B.dist) - Math.log(A.dist)) * k);
+  cam.yaw = ang(A.yaw, B.yaw, k); cam.pitch = A.pitch + (B.pitch - A.pitch) * k;
+  // the subject right of the middle (wide screens): look at a point to its left, by the width of the title column
+  const off = innerWidth > 760 ? (Math.min(440, innerWidth * .32)) / 2 : 0, wpp = 2 * cam.dist * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  cam.x = A.x + (B.x - A.x) * k - Math.cos(cam.yaw) * off * wpp; cam.z = A.z + (B.z - A.z) * k + Math.sin(cam.yaw) * off * wpp;
+  placeCamera();
+  const f = clamp(Math.min(orbit / FADE_S, (SHOT_S - orbit) / FADE_S), 0, 1);
+  $('titleFade').style.opacity = (1 - f * f * (3 - 2 * f)).toFixed(3);
 }
 
 // ---------------- boot ----------------
@@ -3024,14 +3119,15 @@ setInterval(() => { if (!titleUp) save(); }, 10000);
   THREE.DefaultLoadingManager.onProgress = (u, l, t) => { done = l; total = Math.max(total, t); upd(); };
   const fontsOk = document.fonts ? document.fonts.ready : Promise.resolve();
   const texOk = new Promise(r => { THREE.DefaultLoadingManager.onLoad = r; setTimeout(r, 12000); });
-  Promise.all([fontsOk, texOk]).then(() => { ready = true; upd(); const wait = () => { if (++frames > 3) { show('title', true); $('boot').classList.add('gone'); setTimeout(() => show('boot', false), 700); } else requestAnimationFrame(wait); }; requestAnimationFrame(wait); });
+  Promise.all([fontsOk, texOk]).then(() => { ready = true; upd(); const wait = () => { if (++frames > 3) { show('title', true); popTo(POP.to, true); $('boot').classList.add('gone'); setTimeout(() => show('boot', false), 700); } else requestAnimationFrame(wait); }; requestAnimationFrame(wait); });
 }
 
 let last = performance.now(), hudT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(.1, (now - last) / 1000); last = now;
-  if (titleUp) titleCam(rdt); else { keyMove(rdt); camTick(rdt); }
+  if (titleUp) { titleCam(rdt); popTick(); } else { keyMove(rdt); camTick(rdt); }
+  goldK = titleUp ? Math.min(1, goldK + rdt / 1.2) : Math.max(0, goldK - rdt / 2.6);   // (golden hour on the title, easing to the town's own time as play starts)
   if (net.ver !== seenNet) rebuildRoads();
   if (city.ver !== seenCity) rebuildCity();
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
@@ -3083,7 +3179,7 @@ window.FT = {
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
+  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },
