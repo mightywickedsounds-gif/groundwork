@@ -76,6 +76,25 @@ const U = { uWind: { value: 0 }, uDry: { value: 0 }, uLeaf: { value: 0 }, uBloom
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
+// ---- photo mode's tilt-shift: a band across the picture stays sharp and it blurs more and more above and below it
+// (the "model town" look). Two passes, across then down. The blur is a share of the picture's height, so the 2x picture
+// looks the same as the screen. TILT.amt 0 = off; TILT.focus = where the sharp band is (0 bottom, 1 top) ----
+const TILT = { amt: 0, focus: .5 };
+const tiltPass = () => new ShaderPass({ uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() }, uAmt: { value: 0 }, uFocus: { value: .5 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uDir; uniform float uAmt; uniform float uFocus; varying vec2 vUv;
+    void main() { float r = uAmt * smoothstep(.07, .45, abs(vUv.y - uFocus));
+      if (r < .0004) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
+      vec4 s = vec4(0.); float ws = 0.;
+      for (int i = -8; i <= 8; i++) { float t = float(i) / 8.; float w = exp(-t * t * 2.5); s += texture2D(tDiffuse, vUv + uDir * t * r) * w; ws += w; }
+      gl_FragColor = s / ws; }` });
+const tiltA = tiltPass(), tiltB = tiltPass();
+// blur what's in a into a (b is a spare of the same size)
+function tiltRun(a, b) {
+  for (const P of [tiltA, tiltB]) { P.uniforms.uAmt.value = TILT.amt * .026; P.uniforms.uFocus.value = TILT.focus; }
+  tiltA.uniforms.uDir.value.set(a.height / a.width, 0); tiltB.uniforms.uDir.value.set(0, 1);
+  tiltA.render(renderer, b, a); tiltB.render(renderer, a, b);
+}
 // ---- the picture on the high setting: the scene into an HDR target, ambient occlusion from its depth (soft shade in
 // corners, under eaves, round the feet of walls and parked cars), then out to the screen with the tone mapping ----
 const POST = Q.post ? (() => {
@@ -106,6 +125,7 @@ const POST = Q.post ? (() => {
       ao.render(renderer, out, rt);
       bloom.render(renderer, null, out);
       grade.render(renderer, rt, out);
+      if (TILT.amt > 0) tiltRun(rt, out);
       renderer.setRenderTarget(null); outPass.render(renderer, null, rt);
     } };
 })() : null;
@@ -118,7 +138,21 @@ function draw() {
   for (const G of [roadsG, cityG, sceneryG, countryG, lampsG]) freeze(G);
   if (csm) { csmSetup(); csm.update(); csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i < 2 || (i === 2 ? shFrame % 2 === 0 : shFrame % 4 === 1); }); }
   else if (sun.castShadow) { sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = cam.dist < 260 || shFrame % 2 === 0; }
-  if (POST) POST.render(); else renderer.render(scene, camera);
+  // photo mode: the game's own marks (jam rings, coins, the selection ring, tool previews, the traffic view) are left out
+  const off = PH.on ? photoHidden() : null; if (off) for (const o of off) o.visible = false;
+  if (POST) POST.render(); else if (TILT.amt > 0) tiltDirect(); else renderer.render(scene, camera);
+  if (off) for (const o of off) o.visible = true;
+}
+// tilt-shift without the high setting's picture pipeline: the scene into a target of its own, blurred, then to the screen
+// (made the first time it's needed)
+let TD = null; const tdV = new THREE.Vector2();
+function tiltDirect() {
+  const v = renderer.getDrawingBufferSize(tdV), w = v.x, h = v.y;
+  if (!TD) TD = { a: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true }), b: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType }), out: new OutputPass() };
+  if (TD.a.width !== w || TD.a.height !== h) { TD.a.setSize(w, h); TD.b.setSize(w, h); }
+  renderer.setRenderTarget(TD.a); renderer.clear(); renderer.render(scene, camera);
+  tiltRun(TD.a, TD.b);
+  renderer.setRenderTarget(null); TD.out.render(renderer, null, TD.a);
 }
 // ---- cascaded shadows on the high setting: several shadow maps, a fine one close to the camera and coarser ones further
 // out, so shadows stay sharp up close without losing them in the distance (the one sun light stands in on lower settings) ----
@@ -318,7 +352,7 @@ function townData() { return { v: 2, net: net.serialize(), city: city.serialize(
 let fullT = 0;
 function save() {
   if (!net || S.over || !S.name) return;   // (a town nobody has named yet hasn't been played: nothing to keep)
-  if (!titleUp) { S.cam = [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch]; thumbWant = true; }
+  if (!titleUp) { const c = PH.on && PH.cam0 ? PH.cam0 : cam; S.cam = [c.x, c.z, c.dist, c.yaw, c.pitch]; thumbWant = !PH.on; }   // (photo mode: the camera where it was before, and no picture for the slot card)
   try {
     if (S.chal) { if (!S.chal.over) localStorage.setItem(CHAL_RUN, JSON.stringify(townData())); return; }   // (a challenge keeps its own save, apart from the three towns)
     localStorage.setItem(saveKey(slot), JSON.stringify(townData()));
@@ -352,25 +386,32 @@ function coreGrow() { const p = life.people.size; city.coreR = p < 160 ? 0 : Mat
 
 // ---------------- camera ----------------
 const cam = { x: 0, z: 40, dist: 420, yaw: .35, pitch: .82 };
+// photo mode (round 54): PH.on = the UI is hidden, the town is paused, the camera may go right down to the street, and the
+// time of day (PH.hour), the weather (PH.wx 0 clear .. 1 overcast .. 2 rain .. 3 storm) and tilt-shift (TILT) are the
+// player's (looks only: the town's own clock and weather are untouched). PH.cam0 = where the camera was, to go back to.
+const PH = { on: false, hide: false, hour: 12, wx: 0, cam0: null, busy: false };
+const freeCam = () => PH.on || !!(fly && fly.photo);   // (also while flying back after photo mode)
+const minDist = () => freeCam() ? 4 : 26;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), smooth01 = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // how far the view may tilt at this zoom: close in it leans over to show the street fronts (never flat on the map),
 // far out it looks down more so the whole town reads
 function pitchRange(d) { return [.34 + .4 * smooth01(160, 1300, d), Math.min(1.45, .95 + .5 * smooth01(90, 800, d))]; }
 let camBox = null;   // where the camera may go (the town plus a margin)
 function placeCamera() {
-  cam.dist = clamp(cam.dist, 26, 1500);
-  const [p0, p1] = pitchRange(cam.dist); cam.pitch = clamp(cam.pitch, titleUp ? Math.min(p0, .26) : p0, p1);   // (the title's film shots may skim lower, to show the sky)
+  const free = freeCam();
+  cam.dist = clamp(cam.dist, free ? 4 : 26, 1500);
+  const [p0, p1] = pitchRange(cam.dist); cam.pitch = free ? clamp(cam.pitch, .02, 1.5) : clamp(cam.pitch, titleUp ? Math.min(p0, .26) : p0, p1);   // (the title's film shots may skim lower, to show the sky; photo mode goes anywhere from street level to straight down)
   if (camBox) { cam.x = clamp(cam.x, camBox.x0, camBox.x1); cam.z = clamp(cam.z, camBox.z0, camBox.z1); }
   for (let k = 0; k < 20; k++) {   // never inside a hill
     const cp = Math.cos(cam.pitch);
     camera.position.set(cam.x + Math.sin(cam.yaw) * cp * cam.dist, Math.sin(cam.pitch) * cam.dist, cam.z + Math.cos(cam.yaw) * cp * cam.dist);
-    if (camera.position.y > hillH(camera.position.x, camera.position.z) + 25 || cam.pitch >= 1.5) break;
+    if (camera.position.y > hillH(camera.position.x, camera.position.z) + (free ? 1.5 : 25) || cam.pitch >= 1.5) break;
     cam.pitch += .03;
   }
   camera.lookAt(cam.x, 0, cam.z);
   scene.fog.near = 700 + cam.dist * .9; scene.fog.far = 3000 + cam.dist * 2.4;
   // depth precision: the near limit follows the camera's height, so far out the roads never flicker with the grass under them
-  const near = clamp((camera.position.y - Math.max(0, hillH(camera.position.x, camera.position.z))) * .35, 1, 90);
+  const near = clamp((camera.position.y - Math.max(0, hillH(camera.position.x, camera.position.z))) * .35, free ? .3 : 1, 90);
   if (Math.abs(camera.near - near) > .05) { camera.near = near; camera.updateProjectionMatrix(); if (csm) csm.updateFrustums(); }
 }
 // smooth camera moves (flying to a spot, wheel zoom); finger drags move it directly
@@ -388,7 +429,7 @@ function camTick(dt) {
     const f = 1 - Math.exp(-dt * 14), g0 = groundAt(zoomTo.cx, zoomTo.cy);
     cam.dist = Math.exp(Math.log(cam.dist) + (Math.log(zoomTo.dist) - Math.log(cam.dist)) * f); placeCamera();
     const g1 = groundAt(zoomTo.cx, zoomTo.cy); if (g0 && g1) { cam.x += g0[0] - g1[0]; cam.z += g0[1] - g1[1]; placeCamera(); }
-    if (Math.abs(Math.log(cam.dist / zoomTo.dist)) < .004 || cam.dist <= 26.01 || cam.dist >= 1499.9) zoomTo = null;
+    if (Math.abs(Math.log(cam.dist / zoomTo.dist)) < .004 || cam.dist <= minDist() + .01 || cam.dist >= 1499.9) zoomTo = null;
   }
   if (coast) {   // a flicked map keeps gliding a moment
     cam.x += coast.vx * dt; cam.z += coast.vz * dt; const k = Math.exp(-dt * 4.2); coast.vx *= k; coast.vz *= k; placeCamera();
@@ -1667,8 +1708,8 @@ function up(e) {
   }
   if (drag.btn === 2 && drag.moved < 6) { T.pts = []; T.pend = null; previewMesh.visible = false; hint(); hoverUpdate(); drag = null; return; }
   if (drag.draw && drag.moved < 10) { hint(); drag = null; return; }   // held but didn't drag: nothing
-  if (drag.btn === 0 && drag.moved < 10 && g) {
-    if (T.tool) click(g[0], g[1]); else tap(g[0], g[1], e.clientX, e.clientY);
+  if (drag.btn === 0 && drag.moved < 10 && (g || PH.on)) {
+    if (T.tool) { if (g) click(g[0], g[1]); } else tap(g ? g[0] : 0, g ? g[1] : 0, e.clientX, e.clientY);
     if (e.pointerType === 'mouse') { T.mouse = g; hoverUpdate(); }
   }
   // let go while moving: the map glides on (not after a slow, careful drag)
@@ -1682,8 +1723,9 @@ function up(e) {
 let lastTap = null;
 function tap(x, z, sx, sy) {
   const now = performance.now();
-  if (lastTap && now - lastTap.t < 320 && Math.hypot(sx - lastTap.sx, sy - lastTap.sy) < 30) { zoomTo = { dist: Math.max(26, cam.dist * .45), cx: sx, cy: sy }; lastTap = null; return; }
+  if (lastTap && now - lastTap.t < 320 && Math.hypot(sx - lastTap.sx, sy - lastTap.sy) < 30) { zoomTo = { dist: Math.max(minDist(), cam.dist * .45), cx: sx, cy: sy }; lastTap = null; return; }
   lastTap = { t: now, sx, sy };
+  if (PH.on) { if (PH.hide) photoHide(false); return; }   // (photo mode: a tap brings the hidden panel back; nothing is picked)
   onTapWorld(x, z, sx, sy);
 }
 
@@ -1692,7 +1734,7 @@ canvas.addEventListener('pointerleave', () => { if (!ptrs.size) { T.mouse = null
 canvas.addEventListener('wheel', e => {
   e.preventDefault(); fly = coast = null;
   const f = Math.exp(Math.max(-1, Math.min(1, e.deltaY * (e.deltaMode ? .05 : .0016))));
-  zoomTo = { dist: clamp((zoomTo ? zoomTo.dist : cam.dist) * f, 26, 1500), cx: e.clientX, cy: e.clientY };
+  zoomTo = { dist: clamp((zoomTo ? zoomTo.dist : cam.dist) * f, minDist(), 1500), cx: e.clientX, cy: e.clientY };
 }, { passive: false });
 const keys = new Set();
 addEventListener('keydown', e => {
@@ -1700,6 +1742,10 @@ addEventListener('keydown', e => {
   // while the start screen, the menu or the game-over sign is up, keys don't reach the game behind it
   if (document.querySelector('.screen.show') || titleUp) {
     if (e.code === 'Escape') { if ($('settings').classList.contains('show')) $('setBack').click(); else if ($('credits').classList.contains('show')) show('credits', false); else if ($('menu').classList.contains('show')) showMenu(false); }
+    if (e.code === 'Space') e.preventDefault(); return;
+  }
+  if (PH.on) {   // photo mode: Esc leaves, H hides or shows the panel, P saves the picture; the camera keys still move
+    if (e.code === 'Escape') photoOff(); else if (e.code === 'KeyH') photoHide(!PH.hide); else if (e.code === 'KeyP') photoSave(); else keys.add(e.code);
     if (e.code === 'Space') e.preventDefault(); return;
   }
   if (e.code === 'Escape' && !T.tool && !T.pts.length) { showMenu(true); return; }
@@ -2328,7 +2374,7 @@ let GOLD_H = 17.65;
 const GOLD_C = new THREE.Color(1, .66, .38);
 let goldK = 1;
 function lighting(hour, t = performance.now() / 1000) {
-  if (!nightOn) hour = 6.6 + ((hour - 6.6 + 24) % 24) * (11 / 24);
+  if (!nightOn && !PH.on) hour = 6.6 + ((hour - 6.6 + 24) % 24) * (11 / 24);   // (photo mode: the hour picked, night or not)
   if (goldK > 0) { const d = ((hour - GOLD_H) % 24 + 36) % 24 - 12, k = goldK * goldK * (3 - 2 * goldK); hour = (GOLD_H + d * (1 - k) + 24) % 24; }
   const e0 = Math.sin((hour - 6) / 12 * Math.PI), az = (hour - 6) / 12 * Math.PI;
   const e = e0 > 0 ? Math.pow(e0, .6) : e0;   // the sun climbs quickly after dawn: full daylight from mid morning, not a long golden hour
@@ -2341,7 +2387,7 @@ function lighting(hour, t = performance.now() / 1000) {
   // the weather changes from day to day: clear, a few clouds, partly cloudy (it blends across the day)
   const dayF = S ? S.time / DAY : 0, wh = d => { const v = Math.sin(Math.floor(d) * 12.9898 + ((S && S.seed) || 0) * .0137) * 43758.5453; return v - Math.floor(v); };
   const f = dayF - Math.floor(dayF); let cover = .12 + .72 * (wh(dayF) * (1 - f) + wh(dayF + 1) * f);
-  const wx = weatherAt(S ? S.time : 0);
+  const wx = PH.on ? photoWx(PH.wx) : weatherAt(S ? S.time : 0); if (PH.on) cover = wx.cover;
   if (goldK > 0) { const k = 1 - goldK; wx.rain *= k; wx.wet *= k; wx.gloom *= k; wx.storm = wx.storm && goldK < .5; cover = cover * k + .3 * goldK; }   // (a fair evening: a few clouds to catch the light)
   WX.rain = wx.rain; WX.wet = wx.wet; WX.storm = wx.storm; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
   // wind: calm to blustery from day to day (gusting), stronger in a storm; the trees sway with it, the rain slants
@@ -2768,6 +2814,88 @@ $('setBack').onclick = () => { show('settings', false); if (settingsFrom) show(s
 $('credBtn').onclick = () => { sound.start(); sound.click(); show('credits', true); };
 $('credBack').onclick = () => show('credits', false);
 $('quitBtn').onclick = () => { save(); show('menu', false); toTitle(); };
+$('menuPhoto').onclick = () => photoOn();
+
+// ---------------- photo mode (round 54) ----------------
+// From the pause menu: every sign and button goes, the town stays paused, and a small black panel at the bottom sets the
+// time of day, the weather and tilt-shift (all looks only), saves the picture as a PNG at twice the window's size, hides
+// itself (a tap on the picture or H brings it back) or leaves (Esc). The camera may go down to the street, close in,
+// and tilt anywhere from flat to straight down; on the way out it flies back to where it was.
+// the weather slider: 0 clear, 1 overcast, 2 raining, 3 a thunderstorm (lightning, wind)
+function photoWx(w) { const rain = clamp(w - 1, 0, 1); return { rain, wet: Math.min(1, rain * 1.6), gloom: 0, storm: w > 2.4, cover: Math.min(1, .05 + .9 * Math.min(1, w)) }; }
+const wxWord = w => w < .4 ? 'Clear' : w < 1.15 ? 'Cloudy' : w < 2.4 ? 'Rain' : 'Storm';
+// the game's own marks in the 3D picture, left out of every photo-mode frame (draw() puts them back after)
+function photoHidden() { const L = [cursor, pin, hoverMesh, previewMesh, snapRing, selRing, coinMesh, rageMesh, sparks, ...jamMarks]; if (overlay) L.push(overlay); return L.filter(o => o.visible); }
+const PHI = { time: $('phTime'), wx: $('phWx'), tilt: $('phTilt'), focus: $('phFocus') };
+function photoLabels() {
+  $('phTimeV').textContent = evClock(PH.hour); $('phWxV').textContent = wxWord(PH.wx);
+  $('phTiltV').textContent = TILT.amt > 0 ? Math.round(TILT.amt * 100) + '%' : 'Off';
+  $('phFocusV').textContent = TILT.focus > .6 ? 'High' : TILT.focus < .4 ? 'Low' : 'Middle';
+  $('photo').classList.toggle('noTilt', TILT.amt <= 0);
+}
+function photoOn() {
+  if (PH.on || titleUp) return;
+  show('menu', false);   // (the town stays paused: S.menuSpeed is the speed to go back to)
+  select(null); setTool(''); fly = zoomTo = coast = null; keys.clear();
+  PH.cam0 = { x: cam.x, z: cam.z, dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch };
+  // start from the picture as it is: the hour on screen (with night switched off the sun never sets) and the weather now
+  const h = (S.time / DAY * 24) % 24; PH.hour = nightOn ? h : 6.6 + ((h - 6.6 + 24) % 24) * (11 / 24);
+  PH.wx = WX.storm && WX.rain > .3 ? 3 : WX.rain > .03 ? 1 + WX.rain : clamp((U.uCover.value - .05) / .9, 0, 1);
+  PH.on = true; PH.hide = false;
+  PHI.time.value = PH.hour; PHI.wx.value = PH.wx; PHI.tilt.value = TILT.amt * 100; PHI.focus.value = TILT.focus * 100; photoLabels();
+  document.body.classList.add('photo'); document.body.classList.remove('photoHide');
+  sound.click();
+}
+function photoOff() {
+  if (!PH.on) return;
+  PH.on = false; TILT.amt = 0; document.body.classList.remove('photo', 'photoHide'); keys.clear();
+  if (PH.cam0) { flyTo(PH.cam0, .9); fly.photo = true; }
+  setSpeed(S.menuSpeed ?? 1);
+}
+function photoHide(v) { PH.hide = v; document.body.classList.toggle('photoHide', v); }
+PHI.time.addEventListener('input', () => { PH.hour = +PHI.time.value % 24; photoLabels(); });
+PHI.wx.addEventListener('input', () => { PH.wx = +PHI.wx.value; photoLabels(); });
+PHI.tilt.addEventListener('input', () => { TILT.amt = +PHI.tilt.value / 100; photoLabels(); });
+PHI.focus.addEventListener('input', () => { TILT.focus = .1 + .8 * (+PHI.focus.value / 100); photoLabels(); });
+$('phHide').onclick = () => photoHide(true);
+$('phExit').onclick = () => photoOff();
+$('phSave').onclick = () => photoSave();
+// the picture: drawn once more at twice the window's size (less if the graphics card can't hold it), copied off the
+// canvas, then the screen goes back to its own size. Phones get the share sheet (straight to a post or a message);
+// elsewhere it downloads as "<Town>-<date>-<time>.png".
+const PHOTO_PX = 3840 * 2160 * 2;   // (the most pixels in one picture: a 4K window's 2x would be too much for many cards)
+function photoSave() {
+  if (!PH.on || PH.busy) return;
+  const W = innerWidth, H = innerHeight, pr0 = renderer.getPixelRatio(), max = Math.min(renderer.capabilities.maxTextureSize, 16384);
+  const pr = Math.min(2, max / W, max / H, Math.sqrt(PHOTO_PX / (W * H)));
+  const cv = document.createElement('canvas');
+  // over 4K's worth of pixels: no multisampling in the picture pipeline while it's drawn (at that size the edges are fine without, and it saves a lot of memory)
+  const big = POST && W * H * pr * pr > 3840 * 2160 * 1.05, rs = POST && POST.rt.samples;
+  PH.busy = true;
+  try {
+    if (big) { POST.rt.dispose(); POST.rt.samples = 0; }
+    renderer.setPixelRatio(pr); renderer.setSize(W, H, false); if (POST) POST.resize();
+    draw();
+    cv.width = canvas.width; cv.height = canvas.height; cv.getContext('2d').drawImage(canvas, 0, 0);
+  } catch (e) { console.warn('photo: ' + e.message); }
+  finally {
+    if (big) { POST.rt.dispose(); POST.rt.samples = rs; }
+    renderer.setPixelRatio(pr0); renderer.setSize(W, H, false); if (POST) POST.resize(); draw();
+  }
+  const d = new Date(), two = n => String(n).padStart(2, '0');
+  const name = ((S.name || 'Gridlock').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') || 'Gridlock') + '-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '-' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.png';
+  const btn = $('phSave'), done = ok => { PH.busy = false; btn.textContent = ok ? 'Saved' : 'Not saved'; clearTimeout(photoSave.t); photoSave.t = setTimeout(() => { btn.textContent = 'Save PNG'; }, 1800); };
+  sound.click();
+  if (!cv.width) { done(false); return; }
+  cv.toBlob(b => {
+    if (!b) { done(false); return; }
+    window.FT.lastPhoto = { w: cv.width, h: cv.height, bytes: b.size, name };
+    const file = typeof File === 'function' ? new File([b], name, { type: 'image/png' }) : null;
+    const down = () => { const a = document.createElement('a'), u = URL.createObjectURL(b); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); done(true); };
+    if (touch && file && navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: S.name || 'Gridlock' }).then(() => done(true), err => { if (err && err.name === 'AbortError') done(false); else down(); });
+    else down();
+  }, 'image/png');
+}
 // the two-way choices in Settings: each row is data-k (the setting) with buttons data-val (JSON, else plain text)
 const optGet = k => k === 'sound' ? sound.on : k === 'night' ? nightOn : SET[k];
 function optSet(k, v) {
@@ -3132,7 +3260,7 @@ function frame(now) {
   if (city.ver !== seenCity) rebuildCity();
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
-  const hour = (S.time / DAY * 24) % 24, night = lighting(hour);
+  const hour = (S.time / DAY * 24) % 24, night = lighting(PH.on ? PH.hour : hour);
   if (countryG) countryG.userData.tick(rdt * (spd ? Math.min(4, spd) : .15), WX.wind, now / 1000);
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
@@ -3179,7 +3307,7 @@ window.FT = {
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
+  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting(PH.on ? PH.hour : (S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },
@@ -3190,4 +3318,5 @@ window.FT = {
   pedPos(i) { const w = life.walkers[i]; if (!w) return null; const q = walkPos(w); return [q[0], q[1]]; }, get life() { return life; }, get law() { return law; }, select, onTapWorld, buyLand, doBuild, openPicker, money,
   carPos(i) { const c = net.cars[i]; return c ? [c.x, c.z, c.type] : null; },
   startChal, openChal, chalDone, get chal() { return S.chal; },
+  photoOn, photoOff, photoSave, photoHide, get PH() { return PH; }, TILT, lastPhoto: null,
 };

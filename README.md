@@ -51,6 +51,7 @@ Any road you build through buildings or trees clears them (the hint says how man
 | Use a tool | Click | Tap |
 | Drop the tool | Esc, or right-click | Tap the tool again |
 | Pause / speed | Space, the speed buttons | Speed buttons |
+| Photo mode | Menu → Photo mode; H hides the panel, P saves, Esc leaves | Menu → Photo mode; tap the picture to bring the panel back |
 
 The game saves in your browser every 10 seconds and when you leave. Menu → Graphics switches High / Medium / Low (phones start on Medium). Menu → Night on/off: with night off the sun never sets.
 
@@ -85,6 +86,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `node tests/rain.mjs` runs the same morning rush dry and in a thunderstorm and checks the storm slows traffic, lengthens the gaps and trips, makes more queues, and that cars can spin out on wet bends (but never on a dry day). `RAIN=1 node tests/cars.mjs` watches the cars through a storm all day.
 - `node tests/play.cjs [folder]` opens the game in a hidden browser, checks the tools work and saves screenshots.
 - `node tests/title.cjs [folder]` checks the title screen: the film shots move and dip to black between shots, golden hour on the title and back to the town's own time after Play, the sign shows the saved town's people and counts up, the buttons are solid and on screen, New Town picks an empty slot or asks which town to replace, and Play sounds the sting.
+- `node tests/photo.cjs [folder]` checks photo mode: everything else is hidden, the town stays paused, the time and weather sliders change the light, tilt-shift blurs the top and bottom, the camera goes down to the street, Save PNG makes a picture twice the window's size (the share sheet on phones), Hide and a tap, and leaving puts it all back.
 - `node tests/ui-shots.cjs [folder] [older copy of the game]` opens every screen and panel at desktop and phone size and saves a picture of each (checks nothing runs off the screen and numbers don't jitter).
 
 ## History
@@ -892,6 +894,26 @@ When a police car, ambulance or fire truck comes through with lights and siren, 
 New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
+
+### Round 54: photo mode
+
+Players sharing good-looking pictures of their towns is free advertising, so there's now a photo mode. Open the menu and press **Photo mode**:
+
+- **Everything else goes:** the town sign, the gridlock sign, the tool dock, the buttons, and the marks drawn on the map (jam rings, coins, the ring round a picked car or building, the traffic view colours, tool previews) all disappear. The town pauses so you can line the shot up; nothing in the town changes while you're in photo mode.
+- **A free camera:** the usual controls (drag, turn, tilt, zoom, W A S D, Q E R F), but it can go right down to eye level on the street, close in on a single house, and tilt anywhere from flat (looking along the street, sky and all) to straight down.
+- **A small black panel at the bottom** with four sliders:
+  - **Time:** any hour of the day or night, with the sun, shadows, street lights and lit windows to match (even if Night is switched off in Settings).
+  - **Weather:** Clear, Cloudy, Rain or Storm (lightning and wind included).
+  - **Tilt-shift:** blurs the top and bottom of the picture and keeps a band across it sharp, which makes the town look like a tiny model.
+  - **Focus:** moves that sharp band up or down.
+  These only change the picture: your town's own clock and weather carry on exactly where they were.
+- **Save PNG:** saves the picture at twice the size of the window (a 1920 x 1080 window gives a 3840 x 2160 picture; very big screens are capped at about 16 million pixels so the graphics card can cope). The file is named after your town and the date. On a computer it downloads; on a phone the share sheet opens so it can go straight into a post or a message. None of the panel is in the picture.
+- **Hide** tucks the panel away for a clean screen (H on a keyboard). Tap the picture, or press H, to bring it back.
+- **Exit** (or Esc) leaves photo mode: the camera flies back to where it was before, the signs come back and the town carries on at the speed it had.
+
+New test `node tests/photo.cjs` (desktop on the High setting, phone on Low), and the screen-by-screen UI test now includes the photo panel.
+
+Tests after round 54: the new `photo` test (66 checks), the screen-by-screen UI test, the `title` test, the settings test, the `tactile` test, the `hudfx` test, the offline test, the browser play test and the challenges browser test pass. (`hudfx` failed one timing check once while four browser tests were running at the same time on this slow test machine, and passed when run on its own.) The soak test (300 actions at desktop and phone size) finds no errors, no broken cars or walkers and no crossings without a junction, and the town saves and reloads; its leak check fails because the number of textures on the graphics card goes from 46 to about 105. The game from before this round does exactly the same in the same 300-action run (46 to 108), so photo mode didn't cause it; it's worth looking into in a later round.
 
 ### Round 53: a title screen that feels like a product
 

@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=81","./city.js":"./city.js?v=81","./draw.js":"./draw.js?v=81","./sky.js":"./sky.js?v=81","./life.js":"./life.js?v=81","./police.js":"./police.js?v=81","./scenery.js":"./scenery.js?v=81","./parking.js":"./parking.js?v=81","./layout.js":"./layout.js?v=81","./sound.js":"./sound.js?v=81","./rail.js":"./rail.js?v=81","./country.js":"./country.js?v=81","./events.js":"./events.js?v=81","./challenges.js":"./challenges.js?v=81","./mood.js":"./mood.js?v=81"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=82","./city.js":"./city.js?v=82","./draw.js":"./draw.js?v=82","./sky.js":"./sky.js?v=82","./life.js":"./life.js?v=82","./police.js":"./police.js?v=82","./scenery.js":"./scenery.js?v=82","./parking.js":"./parking.js?v=82","./layout.js":"./layout.js?v=82","./sound.js":"./sound.js?v=82","./rail.js":"./rail.js?v=82","./country.js":"./country.js?v=82","./events.js":"./events.js?v=82","./challenges.js":"./challenges.js?v=82","./mood.js":"./mood.js?v=82"}}</script>
 <style>
   /* ============ STYLE SHEET: every panel is built from these. Change a value here, not in a panel. ============
      Everything on screen is a road sign: green guide sign (the town, good news), yellow warning sign (gridlock, the
@@ -63,8 +63,8 @@
   /* a chip: a small plate with a word on it (DAY 4, GOAL, scanner codes) */
   .gl, #day { display:inline-block; font-size:var(--fs-1); font-weight:var(--w-num); line-height:1.25; padding:var(--s1) var(--s3); border-radius:var(--r-s); white-space:nowrap; }
   /* buttons: solid plates; pressing pushes them down a little */
-  .tileBtn, .btns button, .seg button, .tb, #tools button, #viewBtn, #speed button, #lvl button, #card .cb button, #pickList button, #chalList .ch, .slot .sa button, .slotHead button, #coachSkip, #scanX, #card .x, .pickHead .x, #nameDice, #undoBtn { transition:transform .08s ease, background .12s ease; }
-  .tileBtn:active, .btns button:active, .seg button:active, #tools button:active, #speed button:active, #lvl button:active, #card .cb button:active, #pickList button:active, #chalList .ch:active, .slot .sa button:active, .slotHead button:active, #coachSkip:active, #undoBtn:active { transform:translateY(1px); }
+  .tileBtn, .btns button, .seg button, .tb, #tools button, #viewBtn, #speed button, #lvl button, #card .cb button, #pickList button, #chalList .ch, .slot .sa button, .slotHead button, #coachSkip, #scanX, #card .x, .pickHead .x, #nameDice, #undoBtn, #photo .phBtns button { transition:transform .08s ease, background .12s ease; }
+  .tileBtn:active, .btns button:active, .seg button:active, #tools button:active, #speed button:active, #lvl button:active, #card .cb button:active, #pickList button:active, #chalList .ch:active, .slot .sa button:active, .slotHead button:active, #coachSkip:active, #undoBtn:active, #photo .phBtns button:active { transform:translateY(1px); }
 
   /* ============ HUD: green guide sign (time, money, town) ============ */
   #hud { --bg:var(--green); --line:var(--white); position:fixed; left:var(--safe-l); top:var(--safe-t); padding:var(--s5) var(--s6); pointer-events:none; min-width:232px; }
@@ -300,9 +300,24 @@
   .sw i.gr { background:linear-gradient(90deg, #33d940 0 33%, #ffd919 33% 66%, #ff1f0d 66%); }
   .sw i.bo { background:linear-gradient(90deg, #45a6f2 0 33%, #f2e042 33% 66%, #f26b0d 66%); }
   .vols { display:grid; gap:var(--s4); margin-top:var(--s4); }
-  .vols input { -webkit-appearance:none; appearance:none; height:var(--s5); border-radius:var(--r-s); background:var(--tile); margin:0; }
-  .vols input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
-  .vols input::-moz-range-thumb { width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
+  .vols input, #photo input { -webkit-appearance:none; appearance:none; height:var(--s5); border-radius:var(--r-s); background:var(--tile); margin:0; width:100%; }
+  .vols input::-webkit-slider-thumb, #photo input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
+  .vols input::-moz-range-thumb, #photo input::-moz-range-thumb { width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
+
+  /* ============ photo mode: every other sign and button goes; a black sign at the bottom holds the sliders
+     (time, weather, tilt-shift, focus) and the buttons. Hidden too (Hide, or H): a tap on the picture brings it back ============ */
+  body.photo > :not(#view):not(#photo):not(.screen.show) { display:none !important; }
+  #photo { --bg:var(--asphalt); --line:var(--white); position:fixed; left:50%; bottom:var(--safe-b); transform:translateX(-50%); width:min(720px, calc(100vw - var(--safe-l) - var(--safe-r))); padding:var(--s6) var(--s7); display:none; }
+  body.photo #photo { display:block; }
+  body.photo.photoHide #photo { display:none; }
+  .phRows { display:grid; grid-template-columns:1fr 1fr; gap:var(--s5) var(--s7); }
+  .phR { display:grid; grid-template-columns:5.5em 1fr 4.2em; align-items:center; gap:var(--s4); font-size:var(--fs-2); }
+  .phR b { font-weight:var(--w-num); text-align:right; white-space:nowrap; }
+  #photo.noTilt .phR.focus { color:var(--off); }
+  .phBtns { display:flex; gap:var(--s4); margin-top:var(--s6); }
+  .phBtns button { height:var(--h-m); padding:0 var(--s6); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); font-size:var(--fs-3); cursor:pointer; white-space:nowrap; }
+  .phBtns button.main { flex:1; background:var(--yellow); color:var(--ink); font-weight:var(--w-num); box-shadow:inset 0 0 0 var(--gap) var(--yellow), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  @media (hover:hover) and (pointer:fine) { .phBtns button:hover { background:var(--tile2); } .phBtns button.main:hover { background:var(--yellow-h); box-shadow:inset 0 0 0 var(--gap) var(--yellow-h), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); } }
 
   /* ============ info card: a white sign ============ */
   #card { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:var(--safe-l); bottom:calc(var(--safe-b) + 84px); width:340px; max-height:calc(100vh - 200px); overflow-y:auto; padding:var(--s6); display:none; pointer-events:auto; }
@@ -486,6 +501,8 @@
     #card.mini { left:var(--safe-l); right:var(--safe-r); width:auto; }
     #card.show ~ #scan, body.carded #scan, body:has(#lvl.show) #scan { display:none; }   /* (drawing a road: the scanner waits) */
     #undoBtn { bottom:calc(var(--safe-b) + 76px); }
+    #photo { padding:var(--s5) var(--s6); } .phRows { grid-template-columns:1fr; gap:var(--s4); } .phR { grid-template-columns:5.2em 1fr 4.2em; }
+    .phBtns { margin-top:var(--s5); } .phBtns button { height:var(--h-s); padding:0 var(--s5); font-size:var(--fs-2); }
     /* the scanner folds down to its header in the bottom corner */
     #scan { top:auto; bottom:calc(var(--safe-b) + 76px); width:min(300px, 62vw); padding:var(--s3) var(--s4); max-height:40vh; overflow:hidden; --gap:2px; }
     #scanList .srow:nth-child(n+3) { display:none; }
@@ -573,6 +590,15 @@
 </div>
 
 <button id="undoBtn" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 4 11l5 5"/><path d="M4 11h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
+<div id="photo" class="sign">
+  <div class="phRows">
+    <label class="phR"><span>Time</span><input type="range" id="phTime" min="0" max="24" step="0.05"><b id="phTimeV" class="num"></b></label>
+    <label class="phR"><span>Weather</span><input type="range" id="phWx" min="0" max="3" step="0.01"><b id="phWxV"></b></label>
+    <label class="phR"><span>Tilt-shift</span><input type="range" id="phTilt" min="0" max="100" step="1"><b id="phTiltV" class="num"></b></label>
+    <label class="phR focus"><span>Focus</span><input type="range" id="phFocus" min="0" max="100" step="1"><b id="phFocusV"></b></label>
+  </div>
+  <div class="phBtns"><button id="phSave" class="main">Save PNG</button><button id="phHide" aria-label="Hide the panel (tap the picture to bring it back)">Hide</button><button id="phExit">Exit</button></div>
+</div>
 <div id="pick" class="screen"><div class="panel sign dark pickP"><div class="pickHead"><h3>Build here</h3><button id="pickX" class="x" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="pickList"></div></div></div>
 <div id="daySum" class="screen"><div class="panel guide sign"><h1 id="dsTitle">DAY 1</h1><h2>Closing time</h2><div id="dsRows" class="rows"></div><div class="btns"><button id="dsGo" class="main">Start the next day</button></div></div></div>
 
@@ -614,6 +640,7 @@
     <h3>Paused</h3>
     <div class="btns">
       <button id="closeBtn" class="main">Resume</button>
+      <button id="menuPhoto">Photo mode</button>
       <button id="menuRestart">Restart challenge</button>
       <button id="menuSetBtn">Settings</button>
       <button id="quitBtn">Save and quit to title</button>
@@ -695,6 +722,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=81"></script>
+<script type="module" src="game.js?v=82"></script>
 </body>
 </html>
