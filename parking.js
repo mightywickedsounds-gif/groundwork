@@ -216,6 +216,12 @@ export function createParking(net, city) {
     const blk = [net.block(car.lane, car.s, car.len)];   // traffic behind waits while it turns in
     P.movers.push({ legs: [lg], li: 0, v: Math.min(car.v, lg.vp[1] + 2), wb, len: car.len, type: car.type, color: car.color, id: car.id, pid, k: f.k, done, park: true,
       sig: cr > 0 ? 2 : 1, onRoad: true, sK, blk, at: [g0[0], g0[1], h[0], h[1]], e: ent.e, cross: far ? crossing(lg, ent.K, lg.s + 3, sK) : null, go: !far });
+    // one on its way out holds the driveway (or stands in it): don't nose in and stand in the street, both waiting on the
+    // other; stop at the kerb instead
+    const m = P.movers[P.movers.length - 1];
+    if (!holdWay(m) && P.movers.some(o => o !== m && !o.park && o.legs && !(o.wait > 0) && !(o.li === 0 && !o.way && o.legs[0].s <= o.wb + .05) && clashes(m.want, kept(o)))) {
+      P.movers.pop(); unblock(m); P.parked.delete(f.k); return false;
+    }
     return f.k;
   };
   // they're leaving: the driver walks out to it, it backs out, drives to the driveway, stops, waits for a gap, pulls out

@@ -891,6 +891,20 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 49: cars stuck pulling out of shop lots
+
+The last test that failed now and then ("no car left waiting unseen in the road") had found a real bug. At a busy shop lot, three cars could end up waiting on each other forever:
+
+- a car pulling out of the lot was waiting at the exit for a gap in the street,
+- a car on the street had stopped right where it wanted to pull out, because the car in front of it was turning into the lot,
+- and that car was stuck half in the street, because the car pulling out had already reserved the driveway.
+
+Nobody could ever move, and the car pulling out sat there for minutes. Now a car that reaches a lot whose driveway is held by a car on its way out doesn't nose in. It stops at the kerb instead and the driver walks in, which is what the game already did when a lot was full. The car leaving gets its gap, and the street keeps moving.
+
+After the fix, the longest wait to get out of a lot was 50-89 seconds across 16 test runs of two game days each. That's busy lots at rush hour, with cars taking turns, and nothing stuck. The check passed in all of them.
+
+Tests after round 49: `life` (16 of 16 runs, against about 1 in 3 failing before), `lots` (every way in and out of every stall), `cars` (with and without buying land), `sim`, `law`, `events`, `ladder`, `mood`, `challenges`, the browser play test, the offline test and the soak test pass. The money test (`econ`) replays one fixed game per town, so any change to how cars drive sends it down a different path. Its checks fail in some towns and not others, about equally often before this change (5 failed checks in 9 towns) and after it (6 in 10), and in different towns each time. That makes those failures noise in the test, not a change in the game's money.
+
 ### Round 48: two old test failures fixed
 
 Two checks had been failing now and then since before round 47. Neither one was a jam that wrecks the town.
