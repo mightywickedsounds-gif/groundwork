@@ -11,6 +11,7 @@ import { createCity, DAY, CHUNK, BLOCK, dateOf } from './city.js';
 import { createLife, BIZ, BUILD_ORDER, MAX_LVL, COST, lvlMul, upCost, schoolDay, LADDER } from './life.js';
 import { createLaw, aCar } from './police.js';
 import { createEvents, EVENTS } from './events.js';
+import { CHALLENGES, chalDef, setupChallenge, rulesOf, chalStep, chalHud, chalRows, starsFor, fmtScore, chalLoaded, clockK, mainSet, schoolZone } from './challenges.js';
 import { seatedGeo, makeMaterials, CLOUD, cloudUniforms, buildRoads, buildCity, vehicleGeos, vehicleMaterial, makeFleet, farVehicleGeos, glbVehicles, glbPeople, glbProps, glbTrees, swapGeo, refit, staticCarGeo, carColor, personGeo, personMaterial, lampGeo, buildSignals, hwOf, beamMaterial } from './draw.js';
 import { makeSky } from './sky.js';
 import { buildScenery, driveRects, inRects, setPropModels, propModel } from './scenery.js';
@@ -283,7 +284,16 @@ function fresh(seed = (Math.random() * 1e6) | 0) {
   city.sync(); life.sync(); lifeVer = city.ver;
   if (typeof document !== 'undefined' && $('viewBtn')) $('viewBtn').classList.remove('on');
 }
-function readSave(n) { try { const d = JSON.parse(localStorage.getItem(saveKey(n))); return d && d.v === 2 ? d : null; } catch (e) { return null; } }
+const bakKey = n => saveKey(n) + '.bak';   // (a copy of the slot's save as it was the last time it loaded fine)
+function readSave(n, bak) { try { const d = JSON.parse(localStorage.getItem(bak ? bakKey(n) : saveKey(n))); return d && d.v === 2 ? d : null; } catch (e) { return null; } }
+// a slot's town: its save, kept as the backup once it loads; if the save can't be read, the backup ('bak'); else null
+function loadSlot(n) {
+  const raw = localStorage.getItem(saveKey(n)), d = readSave(n);
+  if (d && load(d)) { try { localStorage.setItem(bakKey(n), raw); } catch (e) { /* storage full */ } return 'ok'; }
+  const b = readSave(n, true);
+  try { if (raw) localStorage.setItem(saveKey(n) + '.bad', raw); } catch (e) { /* storage full */ }   // (the damaged one is kept aside, not overwritten)
+  return b && load(b) ? 'bak' : null;
+}
 function readMeta(n) { try { return JSON.parse(localStorage.getItem(metaKey(n))) || null; } catch (e) { return null; } }
 // loads a saved town (a slot's, or one read from a file); all or nothing: if it can't be read, the town on screen stays as it was
 function load(d = readSave(slot)) {
@@ -299,15 +309,18 @@ function load(d = readSave(slot)) {
     net = n; city = c; S = s; life = l; law = w; events = ev; lifeVer = city.ver;
     net.onDone = car => life.carDone(car); life.onCarOut = car => law.carOut(car);
     if (!S.name) S.name = (readMeta(slot) || {}).name || townName(S.seed);   // (towns from before names get one)
-    coreGrow(); return true;
+    if (S.chal && !chalDef(S.chal.id)) S.chal = null;
+    if (S.chal) { rulesOf(chalDef(S.chal.id), life); chalLoaded(S.chal); }
+    chalRules(); coreGrow(); return true;
   } catch (e) { console.warn('save unreadable', e); return false; }
 }
-function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), ev: events.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name, wx: S.wx } }; }
+function townData() { return { v: 2, net: net.serialize(), city: city.serialize(), life: life.serialize(), ev: events.serialize(), s: { time: S.time, meter: S.meter, seed: S.seed, speed: S.speed, cam: S.cam, name: S.name, wx: S.wx, chal: S.chal || undefined } }; }
 let fullT = 0;
 function save() {
   if (!net || S.over || !S.name) return;   // (a town nobody has named yet hasn't been played: nothing to keep)
   if (!titleUp) { S.cam = [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch]; thumbWant = true; }
   try {
+    if (S.chal) { if (!S.chal.over) localStorage.setItem(CHAL_RUN, JSON.stringify(townData())); return; }   // (a challenge keeps its own save, apart from the three towns)
     localStorage.setItem(saveKey(slot), JSON.stringify(townData()));
     localStorage.setItem(SLOT_KEY, String(slot)); writeMeta();
   } catch (e) { if (Date.now() - fullT > 60000 && typeof toast === 'function') { fullT = Date.now(); toast('Storage full: not saved', true); } }
@@ -324,6 +337,7 @@ function grabThumb() {
   try {
     const W = canvas.width, H = canvas.height; let sw = W, sh = W * 9 / 16; if (sh > H) { sh = H; sw = H * 16 / 9; }
     thumbCv.getContext('2d').drawImage(canvas, (W - sw) / 2, (H - sh) / 2, sw, sh, 0, 0, 192, 108);
+    if (S.chal) return;
     thumb = thumbCv.toDataURL('image/jpeg', .72); if (S.name && localStorage.getItem(saveKey(slot))) writeMeta();
   } catch (e) { /* no picture this time */ }
 }
@@ -809,8 +823,7 @@ function rebuildCity() {
       if (s0 > 8) for (const l of e.lanes || []) if (!l.pk && l.key.startsWith(key)) { if (!bs.has(l.key)) bs.set(l.key, []); bs.get(l.key).push(s0 + 2); } }   // (a bus in an inner lane stops there too)
     net.busStops = bs; }
   // school zones: the roads within 150 m of a school
-  { const sc = city.buildings.filter(b => b.biz && b.biz.t === 'school'), ids = new Set();
-    for (const e of net.edges.values()) if (!e.lv && !e.ring && sc.some(b => { const c = along(e.pts, e.cum, e.len / 2); return Math.hypot(c[0] - b.x, c[1] - b.z) < 150 || Math.hypot(e.pts[0][0] - b.x, e.pts[0][1] - b.z) < 90 || Math.hypot(e.pts.at(-1)[0] - b.x, e.pts.at(-1)[1] - b.z) < 90; })) ids.add(e.id);
+  { const sc = city.buildings.filter(b => b.biz && b.biz.t === 'school'), ids = schoolZone(net, city);
     const k = [...ids].sort().join(); if (k !== schoolKey) { schoolKey = k; net.schoolEdges = ids; seenNet = -1; } schools = sc; }
   // people sitting on the benches and at the bus stops, and standing chatting outside the shops
   idleSpots = { seats: sceneryG.userData.seats || [], shops: city.buildings.filter(b => b.biz && b.e && BIZ[b.biz.t] && BIZ[b.biz.t].spend && !BIZ[b.biz.t].svc) };
@@ -1083,17 +1096,17 @@ const needTxt = r => life.target(r) + ' people';   // (the lower count once the 
 const lockedTxt = k => { const r = rungOf(k); return r.name + ': ' + needTxt(r); };
 let lockSeen = -1;
 function lockUI() {
-  if (lockSeen === life.rung) return; lockSeen = life.rung;
+  const key = life.rung + ':' + [...life.ban].join(); if (lockSeen === key) return; lockSeen = key;   // (a challenge bans some tools whatever the rung)
   for (const b of document.querySelectorAll('#tools button[data-tool]')) { const k = TOOL_RUNG[b.dataset.tool]; b.classList.toggle('lock', !!k && !life.has(k)); }
   for (const b of document.querySelectorAll('#lvl button')) { const k = LV_RUNG[b.dataset.lv]; b.classList.toggle('lock', !!k && !life.has(k)); }
   net.laneCap = life.has('lane3') ? 3 : life.has('lane2') ? 2 : 1;   // (turn lanes come with the Lanes tool itself)
   if (TOOL_RUNG[T.tool] && !life.has(TOOL_RUNG[T.tool])) setTool('');   // (another town, further back on the ladder)
   if (LV_RUNG[T.lv] && !life.has(LV_RUNG[T.lv])) setLv(0);
 }
-function setLv(v) { if (LV_RUNG[v] && !life.has(LV_RUNG[v])) { toast(lockedTxt(LV_RUNG[v]), true); return; } T.lv = v; for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.lv === v); T.pts = []; T.pend = null; previewMesh.visible = false; hint(); }
+function setLv(v) { if (LV_RUNG[v] && !life.has(LV_RUNG[v])) { toast(life.ban.has(LV_RUNG[v]) ? 'Not in this challenge' : lockedTxt(LV_RUNG[v]), true); return; } T.lv = v; for (const b of document.querySelectorAll('#lvl button')) b.classList.toggle('on', +b.dataset.lv === v); T.pts = []; T.pend = null; previewMesh.visible = false; hint(); }
 for (const b of document.querySelectorAll('#lvl button')) b.onclick = () => setLv(+b.dataset.lv);
 function setTool(t) {
-  if (t && TOOL_RUNG[t] && !life.has(TOOL_RUNG[t]) && T.tool !== t) { toast(lockedTxt(TOOL_RUNG[t]), true); return; }
+  if (t && TOOL_RUNG[t] && !life.has(TOOL_RUNG[t]) && T.tool !== t) { toast(life.ban.has(TOOL_RUNG[t]) ? 'Not in this challenge' : lockedTxt(TOOL_RUNG[t]), true); return; }
   T.tool = T.tool === t ? '' : t; T.pts = []; T.pend = null; T.bend = null; T.draw = null; previewMesh.visible = false; hoverMesh.visible = false; pin.visible = false;
   if (!T.tool) { cursor.visible = false; T.hover = null; }   // (the cursor ring used to stay on the map after dropping a tool)
   for (const b of document.querySelectorAll('#tools button[data-tool]')) b.classList.toggle('on', b.dataset.tool === T.tool);
@@ -1195,6 +1208,7 @@ function undo() {
   sound.magic(); toast('Undone'); save(); undoT = undoStack.length ? 8 : 0;
 }
 function afterEdit(pts, rgb = [.4, .9, 1]) {
+  chalRules();
   if (preEdit) { undoStack.push(preEdit); if (undoStack.length > 12) undoStack.shift(); preEdit = null; undoT = 8; }
   if (pts) burstAlong(pts, rgb);
   const gone = city.sync();
@@ -1236,6 +1250,7 @@ function click(x, z) {
   if (t === 'build') { if (h) openPicker(h); else toast('Pick a street', true); return; }
   if (t === 'erase') {
     if (!h) return toast('Tap a road', true);
+    if (S.chal && h.e && chalDef(S.chal.id).kind === 'thru' && mainSet(S.chal, net).has(h.e.id)) { preEdit = null; return toast('Main St has to stay', true); }
     if (h.ring) { const c = net.ringCenter(h.ring); net.removeRoundabout(h.ring); afterEdit(null); burst(c[0], c[1], 120, [1, .45, .3], 14); toast('Roundabout removed'); }
     else if (h.e) { const pts = h.e.pts; net.removeEdge(h.e.id); afterEdit(pts, [1, .45, .3]); }
     T.hover = null; return;
@@ -1316,7 +1331,7 @@ function doIchg(n) {
 }
 function buyLand([i, j], c) {
   if (!life.spend(c)) return toast('Need ' + money(c) + ' coins', true);
-  city.unlock(i, j, true); city.sync(); life.bought++; spentFx(c);
+  city.unlock(i, j, true); city.sync(); chalRules(); life.bought++; spentFx(c);
   const S0 = BLOCK * CHUNK, x = i * S0, z = j * S0;
   burst(x, z, 260, [.5, 1, .6], 130); sound.magic(); toast('New land: streets are in'); save();
 }
@@ -1689,11 +1704,13 @@ function hud() {
     const t = SET.clock === 24 ? String(H).padStart(2, '0') + ':' + mm : (H % 12 || 12) + ':' + mm + '<small>' + (H < 12 ? 'am' : 'pm') + '</small>';
     if (el._t !== t) { el._t = t; el.innerHTML = t; } }
   $('day').textContent = 'DAY ' + day; if ($('town').textContent !== S.name) $('town').textContent = S.name;
-  $('sCoins').textContent = money(life.coins);
+  $('sCoins').textContent = money(life.budget ?? life.coins);
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
   $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%';
   const g = life.goal(); $('goalTxt').textContent = g.txt; $('goalPay').textContent = g.pay ? '+' + money(g.pay) : '';
-  { const r = life.next(), t = r ? r.name + ': ' + needTxt(r) : ''; if ($('nextTxt').textContent !== t) $('nextTxt').textContent = t; $('next').classList.toggle('done', !r); }
+  if (S.chal) { const c = chalHud(S.chal, { net, city, life }); $('goalTxt').textContent = c.goal; $('goalPay').textContent = c.val; if ($('nextTxt').textContent !== c.time) $('nextTxt').textContent = c.time; $('next').classList.toggle('done', !c.time); }
+  else { const r = life.next(), t = r ? r.name + ': ' + needTxt(r) : ''; if ($('nextTxt').textContent !== t) $('nextTxt').textContent = t; $('next').classList.toggle('done', !r); }
+  { const gl = S.chal ? 'TIME' : 'NEXT', el = $('next').querySelector('.gl'); if (el.textContent !== gl) el.textContent = gl; }
   lockUI();
   $('jamPct').textContent = Math.round(S.meter * 100) + '%';
   $('jamBar').querySelector('i').style.width = (S.meter * 100) + '%';
@@ -1731,7 +1748,7 @@ function coachShop() {   // a shop to point at: the one used last, else the one 
 function coachTick(dt) {
   if (!coach.on) return;
   const box = $('coach');
-  if (titleUp || fly) { box.classList.remove('show'); coachPoint(); return; }
+  if (titleUp || fly || S.chal) { box.classList.remove('show'); coachPoint(); return; }
   const g = life.goalI;
   if (coach.step === null) { if (g >= 4) return coachEnd(); coach.step = g === 0 ? 'move' : 'goal'; coach.cam0 = { ...cam }; coach.t = 0; }   // (a town already past the first goals: nothing to teach)
   coach.t += dt;
@@ -1785,7 +1802,7 @@ function evNews(m) {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
-  S.time += dt * clockRate((S.time / DAY * 24) % 24); life.T = S.time; net.day = S.time / DAY; { const w = weatherAt(S.time); net.wet = w.wet; net.rain = w.rain; net.storm = w.storm; } net.schoolOn = schools.length ? schoolTime() : false;
+  S.time += dt * clockRate((S.time / DAY * 24) % 24) * clockK(S.chal, S.time); life.T = S.time; net.day = S.time / DAY; { const w = weatherAt(S.time); net.wet = w.wet; net.rain = w.rain; net.storm = w.storm; } net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)
   if (builtMonth >= 0 && dateOf(S.time).month !== builtMonth) city.ver++;   // (a new month: the trees change with the season)   // (new roads weather a little each day: redraw them)
@@ -1801,14 +1818,14 @@ function simStep(dt) {
     if (ev.k === 'feed' && !titleUp) { scanPush(ev.f); if (['10-50', '10-80', '10-31', '10-52', '10-57'].includes(ev.f.code)) sound.siren(ev.f.x, ev.f.z); }
   }
   // people move in when there's work: new homes go up along the streets (together every few seconds)
-  if (city.regrow(dt, life.wantHomes())) save();
+  if (!(S.chal && chalDef(S.chal.id).rules.still) && city.regrow(dt, life.wantHomes())) save();   // (a challenge's town stays as it is: the same every try)
   if (city.ver !== lifeVer) { life.sync(); lifeVer = city.ver; coreGrow(); }
   goalT += dt; if (goalT > 1) { goalT = 0; life.checkGoal(); life.ladderTick(S.meter); }
   for (const ev of life.events.splice(0)) {
     if (ev.k === 'goal') { toast('Goal done +' + money(ev.pay)); sound.coin(); }
     if (ev.k === 'unlock' && !titleUp) unlocked(ev.r);
     if (ev.k === 'game' && !titleUp) toast(ev.start < 17 ? 'Game day at the stadium' : 'Game night at the stadium');
-    if (ev.k === 'day') { if (!titleUp) daySummary(ev); else if (S.wx) S.wx.day = null; }
+    if (ev.k === 'day') { if (!titleUp && !S.chal) daySummary(ev); else if (S.wx) S.wx.day = null; }
   }
   // gridlock meter: when it's high, workers and shoppers don't get through (the businesses earn less)
   jamT += dt;
@@ -1821,6 +1838,7 @@ function simStep(dt) {
     jamT = 0;
     jamWarnT -= .5; if (S.meter > .85 && jamWarnT <= 0 && !titleUp) { jamWarnT = 60; toast('Gridlock: people can\'t get to work', true); }
   }
+  if (S.chal && !S.chal.over && chalStep(S.chal, { net, city, life }, dt) === 'done' && !titleUp) chalDone();
 }
 // how much the rain slowed traffic: the town's cars' speed against the speed the roads allow, in the rain, set against the
 // same hour of a dry day (S.wx.base, learned as the days go by and saved with the town)
@@ -2291,6 +2309,7 @@ function shapeBolt() {   // a jagged bolt from the cloud base to the ground, wit
   bolt.geometry.dispose(); bolt.geometry = new THREE.BufferGeometry(); bolt.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
 }
 function weatherAt(time) {
+  if (S && S.chal) return { rain: 0, wet: 0, gloom: 0, storm: false };   // (a challenge is the same every try: no rain)
   const seed = (S && S.seed) || 0, H = time / DAY * 24, rnd = (d, k) => { const v = Math.sin(d * 91.7 + k * 17.3 + seed * .0131) * 43758.5453; return v - Math.floor(v); };
   let rain = 0, wet = 0, gloom = 0, storm = false;
   for (const d of [Math.floor(time / DAY) - 1, Math.floor(time / DAY)]) {
@@ -2633,11 +2652,11 @@ function soundWorld() {
 // screens: the title (the city slowly circling behind it), pause, settings, credits
 let settingsFrom = null;
 const show = (id, v) => $(id).classList.toggle('show', v);
-function showMenu(v) { show('menu', v); if (v) { S.menuSpeed = S.speed; setSpeed(0); } else setSpeed(S.menuSpeed ?? 1); }   // (paused before the menu: still paused after)
+function showMenu(v) { show('menu', v); if (v) { S.menuSpeed = S.speed; setSpeed(0); $('menuRestart').classList.toggle('on', !!S.chal); } else setSpeed(S.menuSpeed ?? 1); }   // (paused before the menu: still paused after)
 $('menuBtn').onclick = () => showMenu(true);
 $('closeBtn').onclick = () => showMenu(false);
-$('menuSetBtn').onclick = () => { show('menu', false); settingsFrom = 'menu'; optsShow(); show('settings', true); };
-$('setBtn').onclick = () => { settingsFrom = null; optsShow(); show('settings', true); };
+$('menuSetBtn').onclick = () => { show('menu', false); settingsFrom = 'menu'; optsShow(); $('resetBtn').style.display = S.chal ? 'none' : ''; show('settings', true); };
+$('setBtn').onclick = () => { settingsFrom = null; optsShow(); $('resetBtn').style.display = ''; show('settings', true); };
 $('setBack').onclick = () => { show('settings', false); if (settingsFrom) show(settingsFrom, true); };
 $('credBtn').onclick = () => show('credits', true);
 $('credBack').onclick = () => show('credits', false);
@@ -2671,7 +2690,7 @@ function townSwapped() {
   placeCamera();
 }
 function newCity(seed) {
-  localStorage.removeItem(saveKey(slot)); localStorage.removeItem(metaKey(slot)); thumb = null;
+  localStorage.removeItem(saveKey(slot)); localStorage.removeItem(bakKey(slot)); localStorage.removeItem(metaKey(slot)); thumb = null;
   fresh(seed); townSwapped(); Object.assign(cam, HOME_CAM); placeCamera(); setSpeed(titleUp ? 0 : 1);
 }
 let hadSave = !!localStorage.getItem(saveKey(slot));
@@ -2708,8 +2727,10 @@ function titleButtons() {
 function toSlot(n) {
   if (n === slot) return true;
   save();
-  const d = readSave(n), was = slot; slot = n;
-  if (!d) fresh(); else if (!load(d)) { slot = was; toast('This save can\'t be read', true); return false; }
+  const has = !!localStorage.getItem(saveKey(n)), was = slot; slot = n;
+  const got = has ? loadSlot(n) : null, d = got;
+  if (!has) fresh(); else if (!got) { slot = was; toast('This save can\'t be read', true); return false; }
+  else if (got === 'bak') toast('Save damaged: loaded the backup', true);
   thumb = (d && (readMeta(n) || {}).thumb) || null;
   townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
   if (d) localStorage.setItem(SLOT_KEY, String(n));
@@ -2723,7 +2744,7 @@ $('slots').addEventListener('click', e => {
   if (a && a.dataset.a === 'exp') return exportSlot(n);
   if (a && a.dataset.a === 'del') {
     const i = slotInfo(n); if (!confirm('Delete ' + i.name + '? This can\'t be undone.')) return;
-    localStorage.removeItem(saveKey(n)); localStorage.removeItem(metaKey(n));
+    localStorage.removeItem(saveKey(n)); localStorage.removeItem(bakKey(n)); localStorage.removeItem(metaKey(n));
     if (n === slot) { fresh(); thumb = null; townSwapped(); setSpeed(0); }
     titleButtons(); return;
   }
@@ -2781,9 +2802,88 @@ function importTo(n) {
   townSwapped(); S.titleSpeed = S.speed || 1; setSpeed(0); orbit = 0;
   save(); titleButtons(); toast(imp.name + ' imported');
 }
+// ---------------- challenges (challenges.js): six fixed towns, one job each, a score and up to 3 stars ----------------
+// a run has its own save (flowtown.chal.run, one at a time, apart from the three towns); the best score of each is kept
+// in flowtown.chal {id: {best, stars}}
+const CHAL_RUN = 'flowtown.chal.run', CHAL_BEST = 'flowtown.chal';
+const chalBest = () => { try { return JSON.parse(localStorage.getItem(CHAL_BEST)) || {}; } catch (e) { return {}; } };
+function chalSaved() { try { const d = JSON.parse(localStorage.getItem(CHAL_RUN)); return d && d.v === 2 && d.s && d.s.chal && !d.s.chal.over ? d : null; } catch (e) { return null; } }
+// what a challenge keeps to all the time: no town events; no lights where they're banned (new land and wider roads can bring some)
+function chalRules() {
+  if (!S || !S.chal) return;
+  events.ready = () => false;
+  if (life.ban.has('signal')) { let n = 0; for (const m of net.nodes.values()) if (m.sig) { m.sig = null; n++; } if (n) net.ver++; }
+}
+const STAR = '<svg viewBox="0 0 24 24"><path d="M12 2.4l2.95 6.1 6.7.95-4.85 4.7 1.15 6.65L12 17.65 6.05 20.8 7.2 14.15 2.35 9.45l6.7-.95z"/></svg>';
+const starsHtml = n => [0, 1, 2].map(i => `<i class="${i < n ? 'on' : ''}">${STAR}</i>`).join('');
+// where the camera starts: over the school, the whole town for the bypass, else downtown
+function chalCam(def) {
+  if (def.id === 'school') { const b = city.buildings.find(o => o.biz && o.biz.t === 'school'); if (b) return [b.x, b.z, 330, .55, .8]; }
+  if (def.id === 'bypass') return [0, 0, 1250, .2, 1.05];
+  if (def.id === 'grow') return [150, 0, 520, .55, .78];
+  return [0, -30, 560, .55, .8];
+}
+// start a challenge (or carry on with the one saved, unless restart)
+function startChal(id, restart = false) {
+  const def = chalDef(id); if (!def) return;
+  const fromTitle = titleUp;
+  if (!S.chal) save();   // (the town on screen is kept first)
+  if (restart) localStorage.removeItem(CHAL_RUN);
+  const sv = chalSaved(), resume = sv && sv.s.chal.id === id ? sv : null;
+  if (!(resume && load(resume))) {
+    fresh(def.seed);
+    S.chal = setupChallenge(def, { net, city, life });
+    S.time = life.T; net.day = S.time / DAY; S.name = def.name; S.cam = chalCam(def);
+    city.sync(); life.sync(); lifeVer = city.ver; coreGrow(); chalRules();
+  }
+  thumb = null; townSwapped(); show('chal', false); show('chalEnd', false);
+  if (fromTitle) { S.titleSpeed = 1; play(); } else { fly = zoomTo = coast = null; placeCamera(); }
+  setSpeed(0); S.lastSpeed = 1; save();
+  toast(resume ? 'Paused. Press play to carry on' : def.line);
+}
+// back from a challenge to the town in the chosen slot (the run is saved to carry on later)
+function chalLeave() {
+  if (!S.chal) return;
+  save();
+  const d = localStorage.getItem(saveKey(slot)) ? loadSlot(slot) : null;
+  if (!d) fresh();
+  thumb = (d && (readMeta(slot) || {}).thumb) || null;
+  townSwapped();
+}
+// the run is over: the stars, the score, the best
+function chalDone() {
+  const run = S.chal, def = chalDef(run.id), st = starsFor(def, run.score), B = chalBest(), was = B[def.id];
+  const better = !was || (def.lo ? run.score < was.best : run.score > was.best);
+  if (better) B[def.id] = { best: run.score, stars: Math.max(st, was ? was.stars : 0) };
+  try { localStorage.setItem(CHAL_BEST, JSON.stringify(B)); localStorage.removeItem(CHAL_RUN); } catch (e) { /* storage full */ }
+  setTool(''); setSpeed(0); sound.coin(); if (st) sound.magic();
+  const row = (k, v, cls = '') => `<span class="${cls}">${k}</span><b class="${cls}">${v}</b>`, next = def.stars[st];
+  $('ceName').textContent = def.name; $('ceStars').innerHTML = starsHtml(st);
+  $('ceRows').innerHTML = row('Score', fmtScore(def, run.score), 'tot') + row(better && was ? 'New best' : 'Best', fmtScore(def, B[def.id].best))
+    + chalRows(run, def).map(([k, v]) => row(k, v)).join('') + (next != null ? row('Next star', fmtScore(def, next)) : '');
+  show('chalEnd', true);
+}
+// the list on the title screen
+function openChal() {
+  const B = chalBest(), sv = chalSaved(), on = sv ? sv.s.chal.id : null;
+  let h = '';
+  for (const d of CHALLENGES) {
+    const b = B[d.id];
+    h += `<button class="ch" data-id="${d.id}"><span class="ci"><b>${esc(d.name)}</b><span>${esc(d.line)}</span></span><span class="cs"><span class="stars">${starsHtml(b ? b.stars : 0)}</span><em>${on === d.id ? 'Carry on' : b ? fmtScore(d, b.best) : 'New'}</em></span></button>`;
+  }
+  $('chalList').innerHTML = h; show('chal', true);
+}
+$('chalBtn').onclick = () => { sound.start(); if (importing) { importing = null; titleButtons(); } openChal(); };
+$('chalBack').onclick = () => show('chal', false);
+$('chalList').addEventListener('click', e => { const b = e.target.closest('.ch'); if (b) { sound.start(); startChal(b.dataset.id); } });
+$('ceAgain').onclick = () => { sound.start(); startChal(S.chal.id, true); };
+$('ceList').onclick = () => { show('chalEnd', false); toTitle(); openChal(); };
+$('menuRestart').onclick = () => { show('menu', false); startChal(S.chal.id, true); };
+
 // the title: the camera circles the town; leaving it flies down to where you were
 let orbit = 0;
 function toTitle() {
+  if (S.chal) chalLeave();
   titleUp = true; importing = null; titleButtons(); setTool('');
   S.titleSpeed = S.speed || S.lastSpeed || 1; setSpeed(0);
   document.body.classList.add('titleUp'); $('title').classList.remove('leaving'); show('title', true);
@@ -2807,7 +2907,9 @@ function titleCam(dt) {   // a slow circle round the middle of town, low enough 
 }
 
 // ---------------- boot ----------------
-if (!(hadSave && load())) fresh();
+const booted = hadSave ? loadSlot(slot) : null;
+if (!booted) fresh();
+if (booted === 'bak') setTimeout(() => toast('Save damaged: loaded the backup', true), 1500);
 if (hadSave && S.name && !readMeta(slot)) writeMeta();   // (a town from before slots: its card)
 if (S.cam) [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch] = S.cam;
 placeCamera(); setTool(''); S.view = false;
@@ -2893,4 +2995,5 @@ window.FT = {
   newCity(seed) { newCity(seed); setSpeed(0); },
   pedPos(i) { const w = life.walkers[i]; if (!w) return null; const q = walkPos(w); return [q[0], q[1]]; }, get life() { return life; }, get law() { return law; }, select, onTapWorld, buyLand, doBuild, openPicker, money,
   carPos(i) { const c = net.cars[i]; return c ? [c.x, c.z, c.type] : null; },
+  startChal, openChal, chalDone, get chal() { return S.chal; },
 };

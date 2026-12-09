@@ -594,10 +594,11 @@ export function createCity(net, seed = 7, plan = 2) {
   }
   // call every sim step: a few tries a second; new buildings show up together every so often (fewer redraws).
   // want(): how many more homes the town wants right now (game: people move in when there are jobs); null = grow freely (tests)
-  C.regrow = function (dt, want = null) {
+  // (R: a seeded random, for a town that must come out the same every time: the challenges)
+  C.regrow = function (dt, want = null, R = Math.random) {
     regrowT += dt; commitT += dt; let made = 0;
     const every = want == null ? 1.5 : want > 0 ? .5 : 1e9;
-    while (regrowT >= every) { regrowT -= every; tries++; if (want != null && made >= want) break; if (tryGrow(want != null)) { fresh++; made++; } }
+    while (regrowT >= every) { regrowT -= every; tries++; if (want != null && made >= want) break; if (tryGrow(want != null, R)) { fresh++; made++; } }
     if (regrowT > 5) regrowT = 0;
     if (fresh && commitT >= (want == null ? 12 : 4)) { commitT = 0; const n = fresh; fresh = 0; C.ver++; C.changed = true; return n; }
     if (commitT >= 12) commitT = 0;

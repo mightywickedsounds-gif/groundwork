@@ -590,7 +590,9 @@ export function createLife(net, city, seed = 1) {
   // ---------- the milestone ladder ----------
   L.rung = 0; L.jamH = []; L.jamHr = -1; L.pop0 = 36;   // rungs reached; the worst gridlock in each game hour of the last day; people when founded
   L.need = r => ({ pop: L.pop0 + r.d, early: r.jam ? L.pop0 + Math.round(r.d * .8) : L.pop0 + r.d });   // the people a rung needs (early: with the traffic kept moving)
-  L.has = k => { const i = LADDER.findIndex(r => r.k === k); return i < 0 || i < L.rung; };
+  // L.ban: what a challenge doesn't allow (rung keys), whatever the rung
+  L.ban = new Set();
+  L.has = k => { if (L.ban.has(k)) return false; const i = LADDER.findIndex(r => r.k === k); return i < 0 || i < L.rung; };
   L.next = () => LADDER[L.rung] || null;
   L.jamDay = () => { let m = 0; for (const v of L.jamH) if (v != null && v > m) m = v; return m; };
   L.lowJam = r => r.jam && L.jamH.filter(v => v != null).length >= 24 && L.jamDay() <= r.jam;   // a whole day watched, all under the line
@@ -769,8 +771,10 @@ export function createLife(net, city, seed = 1) {
     return n + ' ' + L.streetName(d.e);
   };
   // ---------- spending ----------
-  L.can = c => L.coins >= c;
-  L.spend = c => { if (L.coins < c) return false; L.coins -= c; L.day.spent += c; return true; };
+  // a challenge with a fixed budget (L.budget): spending comes out of it, and what the town earns doesn't top it up
+  L.budget = null;
+  L.can = c => (L.budget ?? L.coins) >= c;
+  L.spend = c => { if (L.budget != null) { if (L.budget < c) return false; L.budget -= c; L.day.spent += c; return true; } if (L.coins < c) return false; L.coins -= c; L.day.spent += c; return true; };
   L.fine = (k, amt = FINE[k]) => { L.coins += amt; L.day.fines += amt; };
   L.upgrade = function (b) {
     if (!b || !b.biz || b.biz.lvl >= MAX_LVL) return false;
@@ -805,10 +809,11 @@ export function createLife(net, city, seed = 1) {
   L.checkGoal = function () { const g = L.goal(); if (!g.open && g.test()) { L.coins += g.pay; L.goalI++; L.events.push({ k: 'goal', txt: g.txt, pay: g.pay }); return g; } return null; };
 
   // ---------- saving ----------
-  L.serialize = () => ({ coins: Math.round(L.coins), goalI: L.goalI, bought: L.bought, stat: L.stat, day: L.day, dayN: L.dayN, rung: L.rung, jamH: L.jamH, pop0: L.pop0,
+  L.hireNow = () => hire();
+  L.serialize = () => ({ coins: Math.round(L.coins), budget: L.budget, goalI: L.goalI, bought: L.bought, stat: L.stat, day: L.day, dayN: L.dayN, rung: L.rung, jamH: L.jamH, pop0: L.pop0,
     jobs: city.buildings.filter(b => b.biz).map(b => [b.id, b.biz.staff]) });
   L.load = function (d) {
-    L.coins = d.coins; L.goalI = d.goalI || 0; L.bought = d.bought || 0; L.stat = Object.assign(L.stat, d.stat || {}); if (d.day) L.day = Object.assign(newDay(), d.day);
+    L.coins = d.coins; L.budget = d.budget ?? null; L.goalI = d.goalI || 0; L.bought = d.bought || 0; L.stat = Object.assign(L.stat, d.stat || {}); if (d.day) L.day = Object.assign(newDay(), d.day);
     for (const [bid, staff] of d.jobs || []) { const b = city.buildings.find(o => o.id === bid); if (b && b.biz) b.biz.staff = staff; }
     L.sync();
     for (const b of city.buildings) if (b.biz) for (const id of b.biz.staff) { const p = L.people.get(id); if (p) p.work = b.id; }
