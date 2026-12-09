@@ -892,6 +892,18 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 51: money that counts up, a needle that moves
+
+The numbers on the two signs used to jump. Now they move:
+
+- **Coins:** when money comes in or goes out, the number on the green sign counts quickly to the new total (about half a second, however big the change). A small tag with the amount pops up beside it and slides off upwards: solid yellow with "+45" for money in, solid red with "-120" for money spent. The tag is a plain flat plate, cut off as it slides out of its slot (no fading, no glow). Amounts arriving within half a second of each other add up on one tag, so a busy hour doesn't stack tags.
+- **Gridlock:** the bar and the percentage on the yellow sign ease to the new reading instead of snapping. When the needle crosses into the red (over 70%) the whole sign gives one short shake. It shakes again only after the needle has come back down below 65%, so it doesn't rattle while hovering around the line.
+- Loading a town, switching slots, starting a challenge and the title screen put the numbers straight in place, with no count-up. With the "reduce motion" setting on the device, the shake and the slide are left out.
+
+New test `node tests/hudfx.cjs` (desktop and phone): the coins pass through in-between numbers and land on the total, the tags read right and are solid, the tag stays on the green sign, two quick amounts add up, the needle passes through in-between readings, the sign shakes once going into the red, not again for a small dip, and again after coming back down.
+
+Tests after round 51: the new `hudfx` test (25 checks), the challenges browser test (43 checks), the settings test, the browser play test, the offline test and the screen-by-screen UI test (every panel at desktop and phone size) pass.
+
 ### Round 50: one look for every sign and panel
 
 A clean-up of the whole screen design, so every panel looks like it came from the same hand, ready for Steam and phones.

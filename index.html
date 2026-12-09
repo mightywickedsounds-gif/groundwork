@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=78","./city.js":"./city.js?v=78","./draw.js":"./draw.js?v=78","./sky.js":"./sky.js?v=78","./life.js":"./life.js?v=78","./police.js":"./police.js?v=78","./scenery.js":"./scenery.js?v=78","./parking.js":"./parking.js?v=78","./layout.js":"./layout.js?v=78","./sound.js":"./sound.js?v=78","./rail.js":"./rail.js?v=78","./country.js":"./country.js?v=78","./events.js":"./events.js?v=78","./challenges.js":"./challenges.js?v=78","./mood.js":"./mood.js?v=78"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=79","./city.js":"./city.js?v=79","./draw.js":"./draw.js?v=79","./sky.js":"./sky.js?v=79","./life.js":"./life.js?v=79","./police.js":"./police.js?v=79","./scenery.js":"./scenery.js?v=79","./parking.js":"./parking.js?v=79","./layout.js":"./layout.js?v=79","./sound.js":"./sound.js?v=79","./rail.js":"./rail.js?v=79","./country.js":"./country.js?v=79","./events.js":"./events.js?v=79","./challenges.js":"./challenges.js?v=79","./mood.js":"./mood.js?v=79"}}</script>
 <style>
   /* ============ STYLE SHEET: every panel is built from these. Change a value here, not in a panel. ============
      Everything on screen is a road sign: green guide sign (the town, good news), yellow warning sign (gridlock, the
@@ -78,6 +78,15 @@
   #coins.spent b { animation:spent .5s ease; } #coins.gain b { animation:gain .5s ease; }
   @keyframes spent { 0% { color:#ff8a80; transform:translateY(2px); } 100% { color:inherit; transform:none; } }
   @keyframes gain { 0% { color:var(--yellow); transform:scale(1.12); } 100% { color:inherit; transform:none; } }
+  /* money in or out: a small solid tag (+45 yellow, -120 red) pops up beside the number and slides off upwards,
+     cut off by its slot (no fading). The number itself counts to the new total (game.js hudFx). */
+  #coinNum { position:relative; display:inline-block; }
+  #coinTag { position:absolute; left:100%; top:50%; margin-left:var(--s4); transform:translateY(-50%); overflow:hidden; border-radius:var(--r-s); display:none; }
+  #coinTag.show { display:block; }
+  #coinTag i { display:block; font-style:normal; font-size:var(--fs-1); font-weight:var(--w-num); line-height:1.25; padding:var(--s1) var(--s3); border-radius:var(--r-s); background:var(--yellow); color:var(--ink); white-space:nowrap; transform:translateY(110%); }
+  #coinTag.minus i { background:var(--red); color:var(--white); }
+  #coinTag.show i { animation:coinTag 1.3s var(--ease) forwards; }
+  @keyframes coinTag { 0% { transform:translateY(110%); } 14%, 72% { transform:none; } 100% { transform:translateY(-110%); } }
   .coin { --c:20px; display:inline-block; width:var(--c); height:var(--c); border-radius:50%; background:var(--yellow); box-shadow:inset 0 0 0 calc(var(--c) * .14) #b38a00, inset 0 0 0 calc(var(--c) * .28) var(--yellow), inset 0 0 0 calc(var(--c) * .37) #b38a00; flex:none; }
   #stats { margin-top:var(--s4); display:grid; grid-template-columns:repeat(5, auto); gap:0 var(--s5); font-size:var(--fs-1); color:var(--mute-g); }
   #stats b { display:block; font-size:var(--fs-4); font-weight:var(--w-num); line-height:1.1; color:var(--white); }
@@ -107,6 +116,10 @@
   #jamEv b { font-weight:var(--w-num); white-space:nowrap; }
   #jamEv.miss .gl { background:var(--ink); color:var(--yellow); }
   #jamEv.miss b { text-decoration:line-through; }
+  /* the needle crossing into the red: the sign shakes once (game.js hudFx) */
+  #jam.shake { animation:jamShake .5s ease; }
+  @keyframes jamShake { 0%, 100% { transform:none; } 15% { transform:translateX(-5px) rotate(-1.5deg); } 35% { transform:translateX(5px) rotate(1.5deg); } 55% { transform:translateX(-3px) rotate(-.8deg); } 75% { transform:translateX(2px); } }
+  @media (prefers-reduced-motion:reduce) { #jam.shake { animation:none; } #coinTag.show i { animation:none; transform:none; } }
 
   /* ============ round buttons on the map: black plates ============ */
   .tileBtn { width:var(--h-l); height:var(--h-l); border:0; border-radius:var(--r); background:var(--asphalt); color:var(--white); cursor:pointer; padding:14px; box-shadow:var(--drop); }
@@ -410,7 +423,7 @@
     /* the guide sign shrinks to a slim strip (tap it for the numbers) */
     #hud { pointer-events:auto; cursor:pointer; min-width:0; max-width:calc(100vw - 16px - 112px - 52px); padding:var(--s4) var(--s5); }
     #hud .top { gap:var(--s3); } #clock { font-size:var(--fs-4); } #day { font-size:var(--fs-0); padding:0 var(--s2); }
-    #coins { margin-top:var(--s2); gap:var(--s3); } #coins b { font-size:var(--fs-4); } #hud .coin { --c:16px; }
+    #coins { margin-top:var(--s2); gap:var(--s3); } #coins b { font-size:var(--fs-4); } #coinTag { margin-left:var(--s3); } #coinTag i { font-size:var(--fs-0); padding:0 var(--s2); } #hud .coin { --c:16px; }
     #stats { display:none; grid-template-columns:repeat(3, auto); justify-content:start; gap:var(--s2) var(--s5); font-size:var(--fs-0); margin-top:var(--s3); } #hud.open #stats { display:grid; } #stats b { font-size:var(--fs-3); }
     #hud:not(.open) #town { display:none; } #town { font-size:var(--fs-2); max-width:none; }
     #goal, #next { font-size:var(--fs-1); gap:var(--s2); } #goal { margin-top:var(--s3); padding-top:var(--s3); } #next { margin-top:var(--s2); }
@@ -474,7 +487,7 @@
 <div id="hud" class="sign">
   <div id="town"></div>
   <div class="top"><span id="clock" class="num">06:00</span><span id="day">DAY 1</span></div>
-  <div id="coins"><i class="coin"></i><b id="sCoins" class="num">0</b></div>
+  <div id="coins"><i class="coin"></i><span id="coinNum"><b id="sCoins" class="num">0</b><span id="coinTag"><i class="num"></i></span></span></div>
   <div id="stats">
     <div><b id="sPop" class="num">0</b><span>People</span></div>
     <div><b id="sJobs" class="num">0</b><span>Jobs</span></div>
@@ -646,6 +659,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=78"></script>
+<script type="module" src="game.js?v=79"></script>
 </body>
 </html>
