@@ -87,6 +87,10 @@ const SIZES = { desktop: { viewport: { width: 1440, height: 900 } }, phone: { vi
     await p.evaluate(() => document.querySelector('#settings .panel').scrollTop = 9999);
     if (size === 'phone') await shot('16-settings-end');
     await p.click('#setBack'); await p.waitForTimeout(200);
+    // photo mode: only its panel on screen
+    await p.click('#menuPhoto');
+    await shot('14b-photo'); await fits('#photo', 'photo panel');
+    await p.evaluate(() => { FT.photoOff(); FT.setSpeed(0); });
     await p.evaluate(() => { document.getElementById('menu').classList.remove('show'); });
     // numbers: tabular figures on the coins, the clock and the counts
     const tn = await p.evaluate(() => ['#clock', '#sCoins', '#sPop', '#jamPct'].map(s => getComputedStyle(document.querySelector(s)).fontVariantNumeric));
