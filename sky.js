@@ -6,7 +6,7 @@ const vert = `varying vec3 vDir;
 void main() { vDir = normalize((modelMatrix * vec4(position, 0.)).xyz); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position = p.xyww; }`;
 
 // colours are linear (tone mapping happens after)
-const frag = `uniform vec3 uSun; uniform vec3 uMoon; uniform float uNight; uniform float uTime; uniform float uCloud; uniform float uEnv;
+const frag = `uniform vec3 uSun; uniform vec3 uMoon; uniform float uNight; uniform float uTime; uniform float uCloud; uniform float uEnv; uniform float uFlash; uniform vec3 uFlashDir;
 varying vec3 vDir;
 float h3(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -58,6 +58,8 @@ void main() {
     float shade = smoothstep(.55, .95, n);
     vec3 cc = lit * (1. - shade * .38) + vec3(1., .8, .6) * pow(max(dot(d, uSun), 0.), 8.) * .4 * day;
     c = mix(c, cc, cov * .9);
+    // lightning: the cloud deck lit from inside, blinding round the strike, the whole sky bright for the frame
+    if (uFlash > 0.) c += vec3(.75, .82, 1.) * uFlash * (.35 + cov * 1.6 + 4. * pow(max(dot(d, uFlashDir), 0.), 7.)) * (.6 + .4 * shade);
   }
   gl_FragColor = vec4(c, 1.);
   #include <tonemapping_fragment>
@@ -65,11 +67,11 @@ void main() {
 }`;
 
 export function makeSky(renderer) {
-  const U = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, 1, 0) }, uNight: { value: 0 }, uTime: { value: 0 }, uCloud: { value: .5 }, uEnv: { value: 0 } };
+  const U = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, 1, 0) }, uNight: { value: 0 }, uTime: { value: 0 }, uCloud: { value: .5 }, uEnv: { value: 0 }, uFlash: { value: 0 }, uFlashDir: { value: new THREE.Vector3(0, 1, 0) } };
   const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat); mesh.frustumCulled = false; mesh.renderOrder = 1;   // (last of the solid things: it sits at the far plane, so its shader only runs on the pixels nothing else covered)
   // the environment (reflections, soft light) is the same sky, rendered without the sun disc and stars
-  const envU = { ...U, uEnv: { value: 1 } };
+  const envU = { ...U, uEnv: { value: 1 }, uFlash: { value: 0 } };   // (the reflections don't flash: the materials' own reflection strength does, for the frame)
   const envMat = new THREE.ShaderMaterial({ uniforms: envU, vertexShader: vert, fragmentShader: frag, side: THREE.BackSide, depthWrite: false, fog: false });
   const envScene = new THREE.Scene(); const envMesh = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), envMat); envScene.add(envMesh);
   // a darker ground half for the environment, so reflections aren't lit from below

@@ -1,4 +1,4 @@
-// Frame-time check: node tests/perf.cjs [phone|laptop|both] [seconds] [json out]   (PROF=prefix saves the CPU profiles)
+// Frame-time check: node tests/perf.cjs [phone|laptop|both] [seconds] [json out]   (PROF=prefix saves the CPU profiles; WX=rain|storm|fog = in that weather)
 // A grown town (seed 7, the 8 districts round the middle bought and built up, 15 game minutes of traffic), measured for
 // a mid-range phone profile (412x915 CSS px at 2.625 dpr, touch, so the medium setting; CPU slowed 4x) and a laptop
 // with integrated graphics (1536x864 at 1.25 dpr, the high setting; CPU slowed 2x):
@@ -13,6 +13,10 @@ const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const WHICH = process.argv[2] || 'both', SECS = +(process.argv[3] || 8), OUTF = process.argv[4];
+// WX=rain|storm|fog: the same run in steady rain (wet roads, spray, reflections, wipers), a thunderstorm, or thick
+// morning fog (put over the game's own weather, so an older copy of the game can be measured the same way)
+const WXH = { rain: '{ rain: .8, wet: 1, gloom: .95, storm: false }', storm: '{ rain: 1, wet: 1, gloom: .95, storm: true }', fog: '{ rain: 0, wet: 0, gloom: 0, storm: false }' }[process.env.WX];
+const WX_HOOK = !WXH ? '' : `\n;{ const w0 = weatherAt; weatherAt = t => ({ ...w0(t), ...${WXH} }); }` + (process.env.WX === 'fog' ? `\n;if (typeof fogNow !== 'undefined') fogNow = () => ({ k: .9, lift: 0, gaps: .3 });` : '');
 const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg', png: 'image/png', html: 'text/html', woff2: 'font/woff2', glb: 'model/gltf-binary', json: 'application/json', webmanifest: 'application/manifest+json' };
 const PROFILES = {
   phone: { ctx: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true }, cpu: 4, cam: { x: 0, z: -20, dist: 240, yaw: .9, pitch: .55 } },
@@ -45,7 +49,7 @@ async function run(b, gpu, name) {
   await p.route('http://game.test/**', r => {
     const u = new URL(r.request().url()), f = u.pathname === '/' ? 'index.html' : u.pathname.slice(1), fp = path.join(ROOT, f);
     if (!fs.existsSync(fp)) return r.fulfill({ status: 404, body: '' });
-    r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: fs.readFileSync(fp) });
+    r.fulfill({ status: 200, contentType: TYPES[f.split('.').pop()] || 'text/plain', body: f === 'game.js' && WX_HOOK ? fs.readFileSync(fp).toString() + WX_HOOK : fs.readFileSync(fp) });
   });
   await p.goto('http://game.test/'); await p.waitForSelector('#title.show');
   await p.evaluate(() => document.getElementById('playBtn').click()); await p.waitForTimeout(300);

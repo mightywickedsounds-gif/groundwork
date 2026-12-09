@@ -19,6 +19,8 @@ import { createSound } from './sound.js';
 import { railPath, buildRail } from './rail.js';
 import { driveway } from './parking.js';
 import { buildCountry, hillH, hillCoarse, HILL0, townMask, MASK_N, MASK_R, setCorridors, GRID, cattleKit } from './country.js';
+import { patchFog, GF, addGlow, makeWater, fogAt, makeGlints, makeSpray, makeLightning, lrand } from './weather.js';
+patchFog();   // (before anything is drawn: every material's fog gets the morning mist)
 
 const $ = id => document.getElementById(id);
 let titleUp = true;   // the title screen is up (the camera circles the town)
@@ -72,7 +74,8 @@ const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); scene.add(sun); scene.add
 sun.castShadow = Q.shadows > 0;
 if (Q.shadow) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); }
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
-const U = { uWind: { value: 0 }, uDry: { value: 0 }, uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 } };
+const U = { uWind: { value: 0 }, uDry: { value: 0 }, uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 },
+  uWet: { value: 0 }, uPud: { value: 0 }, uRainA: { value: 0 } };   // (the water on the ground: weather.js)
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
@@ -295,7 +298,7 @@ if (typeof fetch !== 'undefined') fetch('assets/models/vehicles.glb?' + (import.
   for (const [k, g] of Object.entries(G)) if (k.endsWith('@2')) { g.setAttribute('aBrake', zb); parkedGeos[k.replace('@2', '')] = g; }
   seenCity = -1;   // (the town is redrawn with them)
 }).catch(e => console.warn('vehicle models not loaded:', e));
-const pedMat = personMaterial(U), beamMat = beamMaterial();
+const pedMat = personMaterial(U), beamMat = addGlow(beamMaterial());
 let pedMesh = new THREE.InstancedMesh(personGeo(true), pedMat, Math.max(1, Q.peds)); pedMesh.count = 0; pedMesh.frustumCulled = false; pedMesh.castShadow = Q.shadows > 1; scene.add(pedMesh);
 const pedLook = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds) * 3), 3), pedWalk = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, Q.peds)), 1);
 pedLook.setUsage(THREE.DynamicDrawUsage); pedWalk.setUsage(THREE.DynamicDrawUsage); pedMesh.geometry.setAttribute('aLook', pedLook); pedMesh.geometry.setAttribute('aWalk', pedWalk);
@@ -695,7 +698,7 @@ function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
   disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges });
-  buildWork(); buildPuddles(); buildSchoolZone();
+  buildWork(); buildSchoolZone();
   if (railG) { disposeGroup(railG.group); railG = null; }
   if (railP) { railG = buildRail(net, railP, Q, railSt, undefined, ruralE); scene.add(railG.group); }
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
@@ -789,7 +792,7 @@ function drawPedHeads(t) {
 const poolMat = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   gr.addColorStop(0, 'rgba(255,200,130,1)'); gr.addColorStop(1, 'rgba(255,200,130,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, toneMapped: false });
+  return addGlow(new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, toneMapped: false }));
 })();
 let sceneryG = null, countryG = null;
 let countryK = '', treeOKfn = () => true;
@@ -831,6 +834,9 @@ function rebuildCity() {
     tileUp(countryG, m => m.userData.still, m => countryG.userData.small && countryG.userData.small.includes(m));
   }
   townMask(city, maskData); maskTex.needsUpdate = true;
+  // the morning fog (weather.js) lies thickest along the lake and thinner over the warm middle of town
+  { const L = countryG.userData.lake, d = city.buildings.map(b => Math.hypot(b.x, b.z)).sort((a, b) => a - b), R = d.length ? d[Math.floor(d.length * .75)] : 0;
+    GF.uGFLake.value.set(L ? L.x : 1e5, L ? L.z : 1e5, L ? L.R : 1, Math.max(220, R)); }
   // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
   for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity || b.kind === 'park' ? -1e9 : S.time;   // (a park: no building site, it is planted straight away)
   firstCity = false;
@@ -1083,7 +1089,7 @@ const SPARKS = 900, sparkPos = new Float32Array(SPARKS * 3), sparkVel = new Floa
 let sparkI = 0;
 const sparkGeo = new THREE.BufferGeometry(); sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3)); sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
 const dotTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.35, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
-const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: 2.2, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+const sparks = new THREE.Points(sparkGeo, addGlow(new THREE.PointsMaterial({ size: 2.2, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
 sparks.frustumCulled = false; scene.add(sparks);
 function burst(x, z, n = 60, rgb = [.4, .9, 1], spread = 6) {
   for (let i = 0; i < n; i++) {
@@ -2026,7 +2032,7 @@ const LOOK = c => c.type === 'car' ? (c.id % 3 === 0 ? 'hatch' : 'car') : c.type
 const flashes = [];   // emergency lights: [x, z, phase]
 const beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), beamMat, Q.maxCars + 50); beams.count = 0; beams.frustumCulled = false; beams.renderOrder = 1; scene.add(beams);
 // brake lights and blinkers: a small soft glow at each lit lamp, so they read at the normal zoom (the lamps alone are a pixel or two)
-const flares = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: poolMat.map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), 900);
+const flares = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), addGlow(new THREE.MeshBasicMaterial({ map: poolMat.map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 900);
 flares.count = 0; flares.frustumCulled = false; flares.renderOrder = 3; scene.add(flares); flares.setColorAt(0, new THREE.Color());
 const RED = new THREE.Color(1, .08, .04), AMBER = new THREE.Color(1, .5, .05);
 let nFl = 0;
@@ -2043,6 +2049,8 @@ function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
 let drawDt = .016, drawLast = 0, wheelA = null, closeV = null;
+// test hook: a close-up from a set point (FT.closeCam), put on just before drawing
+function closeUp() { if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); if (camera.near !== .1) { camera.near = .1; camera.updateProjectionMatrix(); if (csm) csm.updateFrustums(); } } }
 // only what's on screen is drawn: cars, parked cars and people outside the view (with a margin for their shadows and for
 // the camera turning) are left out of the instance lists, which the graphics chip then doesn't have to draw at all
 const viewF = new THREE.Frustum(), viewM = new THREE.Matrix4(), viewS = new THREE.Sphere();
@@ -2070,19 +2078,53 @@ function drawDoors() {
   }
   doorM.count = n; doorM.instanceMatrix.needsUpdate = true;
 }
-// ---- driving in the rain: slower, longer gaps, headlights on; spray kicked up behind cars on a wet road ----
-const SP_N = 1200, spPos = new Float32Array(SP_N * 3), spVel = new Float32Array(SP_N * 3), spLife = new Float32Array(SP_N);
-const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
-const spray = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: .5, map: dotTex, color: 0xc9d2d8, transparent: true, opacity: .32, depthWrite: false })); spray.frustumCulled = false; scene.add(spray);
-let spI = 0;
+// ---- driving in the rain: slower, longer gaps, headlights on; spray thrown up behind the wheels on a wet road, thicker
+// the faster the car (a lorry or a bus a whole cloud of it), dragged along behind it and thinning out (weather.js) ----
+const spray = makeSpray(Q.post ? 2400 : touch ? 900 : 1600); scene.add(spray.mesh);
+const SPRAY_K = { truck: 1.6, bus: 1.7, semi: 1.9, fire: 1.5, ems: 1.2, police: 1, suv: 1.1 };
 function tickSpray(dt) {
-  spray.visible = WX.wet > .3 && cam.dist < 300;
-  if (!spray.visible || dt <= 0) return;
-  for (const c of net.cars) { if (c.hide || c.v < 7 || Math.abs(c.x - cam.x) > cam.dist || Math.abs(c.z - cam.z) > cam.dist || Math.random() > WX.wet * .8) continue;
-    for (const sd of [-1, 1]) { const i = spI++ % SP_N, rx = c.x - c.hx * c.len * .45 - c.hz * sd * c.w * .4, rz = c.z - c.hz * c.len * .45 + c.hx * sd * c.w * .4;
-      spPos.set([rx, .25, rz], i * 3); spVel.set([-c.hx * c.v * .25 + (Math.random() - .5), .8 + Math.random(), -c.hz * c.v * .25 + (Math.random() - .5)], i * 3); spLife[i] = .8; } }
-  for (let i = 0; i < SP_N; i++) { if (spLife[i] <= 0) { spPos[i * 3 + 1] = -50; continue; } spLife[i] -= dt; spVel[i * 3 + 1] -= 3 * dt; for (let k = 0; k < 3; k++) spPos[i * 3 + k] += spVel[i * 3 + k] * dt; }
-  spGeo.attributes.position.needsUpdate = true;
+  const film = WX.film;
+  if (dt > 0 && film > .08 && cam.dist < 450) {
+    const R = Math.min(320, cam.dist * 1.6 + 40);
+    for (const c of net.cars) {
+      if (c.hide || c.type === 'bike' || (c.v || 0) < 4 || c._df !== drawFrame) continue;   // (on screen, moving)
+      const dx = c.x - cam.x, dz = c.z - cam.z; if (dx * dx + dz * dz > R * R) continue;
+      const b = SPRAY_K[c.type] || 1, v = c.v; c._spA = (c._spA || 0) + film * Math.min(1, ((v - 4) / 14) ** 1.2) * 14 * b * (1 + WX.pud * .6) * dt;
+      let n = Math.floor(c._spA); if (!n) continue; c._spA -= n;
+      const y = c.y || 0, rx = -c.hz, rz = c.hx, back = c.len * .33;
+      while (n-- > 0) for (const sd of [-1, 1]) {
+        const ox = c.x - c.hx * back + rx * sd * c.w * .44, oz = c.z - c.hz * back + rz * sd * c.w * .44, f = .3 + lrand() * .35, out = (.25 + lrand() * .8) * sd;
+        spray.emit(ox, y + .35, oz, c.hx * v * f + rx * out + (lrand() - .5) * .8, .5 + lrand() * 1.2, c.hz * v * f + rz * out + (lrand() - .5) * .8,
+          .8 + lrand() * .8 * b, .7 * b, (2 + lrand() * 1.4) * b, .24 + .16 * film);
+      }
+    }
+  }
+  spray.tick(dt);
+}
+// ---- the lights reflected in the wet road (weather.js): headlights (seen from in front), tail lights and brake lights
+// (from behind), the street lights at night and the lit lamp of each traffic light, brightest in the puddles ----
+const glints = makeGlints(Q.post ? 2600 : 1400, U); scene.add(glints.mesh);
+function tickGlints() {
+  glints.begin();
+  if (Math.max(WX.film, WX.pud) < .02 || cam.dist > 750) { glints.end(); return; }
+  const night = U.uNight.value, P = camera.position, R = Math.min(650, cam.dist * 2 + 80), R2 = R * R;
+  for (const c of net.cars) {
+    if (c.hide || c._df !== drawFrame || c.type === 'bike') continue;
+    const dx = c.x - cam.x, dz = c.z - cam.z; if (dx * dx + dz * dz > R2) continue;
+    const on = lightsOn(c.id), brake = c.brake && (c.v > .05 || !c.hold); if (!on && !brake) continue;
+    const y = c.y || 0, vx = P.x - c.x, vz = P.z - c.z, vl = Math.hypot(vx, vz) || 1, face = (c.hx * vx + c.hz * vz) / vl, h = c.len / 2, sw = c.w / 2 - .32, rx = -c.hz, rz = c.hx;
+    const hk = on ? Math.max(0, face * 1.3 + .15) * (.45 + night * 1.5) : 0, tk = ((on ? .3 + night * .45 : 0) + (brake ? 1 : 0)) * Math.max(0, .2 - face * 1.2);
+    for (const sd of [-1, 1]) {
+      if (hk > .01) glints.add(c.x + c.hx * h + rx * sw * sd, y + .68, c.z + c.hz * h + rz * sw * sd, y, 1, .9, .74, hk);
+      if (tk > .01) glints.add(c.x - c.hx * h + rx * sw * sd, y + .82, c.z - c.hz * h + rz * sw * sd, y, 1, .07, .03, tk);
+    }
+  }
+  const H = night > .08 && lampsG && lampsG.userData.heads;
+  if (H) for (const q of H) { const dx = q[0] - cam.x, dz = q[1] - cam.z; if (dx * dx + dz * dz > R2 || !inView(q[0], 3, q[1], 9)) continue; glints.add(q[0], 7.15, q[1], 0, 1, .76, .46, night * .85); }
+  if (lampMesh && lampMesh.instanceColor) { const C = lampMesh.instanceColor.array;
+    for (let i = 0; i < sigLamps.length; i++) { const q = sigLamps[i], r = C[i * 3], g = C[i * 3 + 1], b = C[i * 3 + 2]; if (Math.max(r, g, b) < .5) continue;
+      const dx = q.x - cam.x, dz = q.z - cam.z; if (dx * dx + dz * dz > R2 || !inView(q.x, q.y, q.z, 4)) continue; glints.add(q.x, q.y, q.z, 0, r, g, b, .55 + night * .6); } }
+  glints.end();
 }
 // ---- birds: turkey vultures circling high over the countryside in the daytime; a flock of grackles wheeling round town that
 // comes down to the power lines at dusk and sits there in a row ----
@@ -2204,10 +2246,22 @@ function suspend(c, dt, lat, acc) {
   }
   B.y = ry + Math.max(-.05, Math.min(.08, B.y - ry));   // (never sinks far into the road or floats off it)
 }
+// wipers: on once it rains, every driver at their own pace; a sweep up the glass and back (a little quicker in a downpour),
+// with a pause between sweeps in a drizzle (intermittent). For the shader (aWheel.z): the share of each cycle spent
+// sweeping (x 100, the whole part) + how far through the cycle it is; 0 = off (parked along the bottom of the glass)
+let wipeT = 0;
+function wiperPhase(c) {
+  const r = WX.rain; if (r < .04 || c.crashed) return 0;
+  const h = ((c.id * 2654435761) >>> 0) / 4294967296, sw = (1.12 - .25 * Math.min(1, r * 1.6)) * (.92 + .16 * h), rest = r < .25 ? (.25 - r) * 16 * (.7 + .6 * h) : .12, C = sw + rest;
+  return Math.max(1, Math.min(99, Math.floor(sw / C * 100))) + ((wipeT + h * 37) % C) / C;
+}
+// the blade's angle up the glass (radians), as the shader works it out
+function wiperAngle(c) { const p = wiperPhase(c), f = Math.floor(p) / 100, u = f > 0 ? (p % 1) / f : 2; return u < 1 ? .81 - .81 * Math.cos(u * 6.2832) : 0; }
 function drawCars() {
   { const t = performance.now() / 1000; drawDt = Math.max(.005, Math.min(.2, t - drawLast)); drawLast = t; }
   dummy.scale.set(1, 1, 1);   // (start clean: other drawing may leave a scale behind)
   const cnt = {}, cntM = {}, cntF = {}; for (const k of kinds) cnt[k] = cntM[k] = cntF[k] = 0; const FLS = [fleet, fleetMid, fleetFar], CNS = [cnt, cntM, cntF]; nFl = 0; const ft = performance.now() / 1000;
+  wipeT = (wipeT + Math.min(.4, drawDt * (titleUp ? 1 : S.over ? 0 : S.speed))) % 1e4;   // (the wipers keep game time, like the bodies)
   const lit = beamMat.opacity > .02 || WX.rain > .3; let nb = 0;   // (headlights on in the rain too)
   flashes.length = 0; let nBlob = 0;
   viewSetup(); FAR_D = Math.max(500, canvas.height * .85); NEAR_D = Math.max(45, canvas.height * .1); riders.length = 0;
@@ -2237,7 +2291,7 @@ function drawCars() {
       // the wheels roll with the distance driven; the front ones steer by how fast the car is turning
       c._roll = ((c._roll || 0) + (c.v || 0) * drawDt / (c.type === 'bus' || c.type === 'truck' ? .5 : .36)) % 6.2832;
       const wb = c.len * .6, st = Math.max(-.55, Math.min(.55, Math.atan(yr * wb / Math.max(1.5, c.v || 0)))); if (sp) c._st = (c._st || 0) + (st - (c._st || 0)) * Math.min(1, drawDt * 8);
-      wheelA = m.geometry.attributes.aWheel; if (wheelA) wheelA.setXY(i, c._roll, -c._st); }
+      wheelA = m.geometry.attributes.aWheel; if (wheelA) wheelA.setXYZ(i, c._roll, -c._st, tr === 0 ? wiperPhase(c) : 0); }
     const B = c._sus, cy = B.y;
     dummy.rotation.order = 'YZX'; dummy.position.set(c.x, cy, c.z); dummy.rotation.set((c._bank || 0) + B.r, yaw, (c.crashed ? .02 : 0) + B.p); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); dummy.rotation.order = 'XYZ';
     skids(c);
@@ -2248,7 +2302,7 @@ function drawCars() {
       if (c._tr === undefined || Math.hypot(c._tr[0] - kx, c._tr[1] - kz) > 30) c._tr = [kx - g[2] * 12, kz - g[3] * 12];
       let tx = kx - c._tr[0], tz = kz - c._tr[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl; c._tr = [kx - tx * 12, kz - tz * 12];
       dummy.rotation.order = 'YZX'; dummy.position.set(kx, cy, kz); dummy.rotation.set((c._bank || 0) + B.r, th, B.p); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
-      const tm = FL.trailer, ti = CN.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set((c._bank || 0) + B.r * 1.15, Math.atan2(-tz, tx), (c.pitch || 0) + (B.p - (c.pitch || 0)) * .35); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXY(ti, c._roll || 0, 0); }
+      const tm = FL.trailer, ti = CN.trailer++; if (ti < tm.instanceMatrix.count) { dummy.rotation.set((c._bank || 0) + B.r * 1.15, Math.atan2(-tz, tx), (c.pitch || 0) + (B.p - (c.pitch || 0)) * .35); dummy.updateMatrix(); tm.setMatrixAt(ti, dummy.matrix); tm.setColorAt(ti, col.setRGB(1, 1, 1)); tm.geometry.attributes.aBrake.array[ti] = c.brake + 2 * (c.sig || 0); if (tm.geometry.attributes.aWheel) tm.geometry.attributes.aWheel.setXYZ(ti, c._roll || 0, 0, 0); }
       dummy.rotation.order = 'XYZ';
       m.setColorAt(i, carColor(c.color, col)); m.geometry.attributes.aBrake.array[i] = c.brake + 2 * (c.sig || 0) + (lightsOn(c.id) ? 64 : 0);
       if (lit) { const f = 4.5 + 6.5; dummy.position.set(kx + g[2] * f, cy + .1, kz + g[3] * f); dummy.rotation.set(0, th, 0); dummy.scale.set(13, 1, 7.5); dummy.updateMatrix(); beams.setMatrixAt(nb++, dummy.matrix); dummy.scale.set(1, 1, 1); }
@@ -2263,7 +2317,7 @@ function drawCars() {
   const pk = life.park, putCar = (type, id, color, x, z, yaw, brake) => {
     if (!inView(x, 0, z, 4)) return;
     const tr = tierOf(x, 0, z), look = LOOK({ type, id }), m = FLS[tr][look]; if (!m) return; const i = CNS[tr][look]++; if (i >= m.instanceMatrix.count) return;
-    dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.setXY(i, 0, 0);
+    dummy.position.set(x, 0, z); dummy.rotation.set(0, yaw, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, type === 'bus' ? col.setRGB(.96, .6, .03, THREE.SRGBColorSpace) : type === 'truck' ? carColor((color * 3) % 1, col) : carColor(color, col)); m.geometry.attributes.aBrake.array[i] = brake; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.setXYZ(i, 0, 0, 0);
     if (nBlob < carBlobs.instanceMatrix.count) { dummy.position.set(x, .2, z); dummy.scale.set(5.6, 1, 3); dummy.updateMatrix(); carBlobs.setMatrixAt(nBlob++, dummy.matrix); dummy.scale.set(1, 1, 1); }
   };
   for (const sp of pk.parked.values()) if (!sp.moving) putCar(sp.type, sp.id, sp.color, sp.x, sp.z, sp.yaw, 0);
@@ -2275,10 +2329,10 @@ function drawCars() {
   // police parked out of sight at their spots, watching the traffic
   for (const u of law.units) {
     if (u.state !== 'hide' || !u.spot || !inView(u.spot.x, 0, u.spot.z, 4)) continue; const tr = tierOf(u.spot.x, 0, u.spot.z), m = FLS[tr].police, i = CNS[tr].police++; if (i >= m.instanceMatrix.count) continue;
-    dummy.position.set(u.spot.x, 0, u.spot.z); dummy.rotation.set(0, u.spot.yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, 1, 1)); m.geometry.attributes.aBrake.array[i] = 0;
+    dummy.position.set(u.spot.x, 0, u.spot.z); dummy.rotation.set(0, u.spot.yaw, 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, 1, 1)); m.geometry.attributes.aBrake.array[i] = 0; if (m.geometry.attributes.aWheel) m.geometry.attributes.aWheel.setXYZ(i, 0, 0, 0);
   }
   for (const v of evCars) putCar(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);   // (the town's events: work trucks, the parade)
-  for (const [FL, CN] of [[fleet, cnt], [fleetMid, cntM], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 2); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
+  for (const [FL, CN] of [[fleet, cnt], [fleetMid, cntM], [fleetFar, cntF]]) for (const k of kinds) { const m = FL[k], n = Math.min(CN[k], m.instanceMatrix.count), A = m.geometry.attributes; m.count = n; if (A.aWheel) sendInst(A.aWheel, n, 3); sendInst(m.instanceMatrix, n, 16); if (m.instanceColor) sendInst(m.instanceColor, n, 3); sendInst(A.aBrake, n, 1); }
   carBlobs.count = nBlob; sendInst(carBlobs.instanceMatrix, nBlob, 16);
   flares.count = nFl; sendInst(flares.instanceMatrix, nFl, 16); if (flares.instanceColor) sendInst(flares.instanceColor, nFl, 3);
   beams.count = nb; beams.visible = lit; sendInst(beams.instanceMatrix, nb, 16);
@@ -2374,6 +2428,7 @@ let GOLD_H = 17.65;
 const GOLD_C = new THREE.Color(1, .66, .38);
 let goldK = 1;
 function lighting(hour, t = performance.now() / 1000) {
+  const clockH = hour, ldt = Math.max(0, Math.min(.25, t - lightT)); lightT = t;   // (the clock's own hour, for the morning fog; real seconds since the last frame)
   if (!nightOn && !PH.on) hour = 6.6 + ((hour - 6.6 + 24) % 24) * (11 / 24);   // (photo mode: the hour picked, night or not)
   if (goldK > 0) { const d = ((hour - GOLD_H) % 24 + 36) % 24 - 12, k = goldK * goldK * (3 - 2 * goldK); hour = (GOLD_H + d * (1 - k) + 24) % 24; }
   const e0 = Math.sin((hour - 6) / 12 * Math.PI), az = (hour - 6) / 12 * Math.PI;
@@ -2390,12 +2445,17 @@ function lighting(hour, t = performance.now() / 1000) {
   const wx = PH.on ? photoWx(PH.wx) : weatherAt(S ? S.time : 0); if (PH.on) cover = wx.cover;
   if (goldK > 0) { const k = 1 - goldK; wx.rain *= k; wx.wet *= k; wx.gloom *= k; wx.storm = wx.storm && goldK < .5; cover = cover * k + .3 * goldK; }   // (a fair evening: a few clouds to catch the light)
   WX.rain = wx.rain; WX.wet = wx.wet; WX.storm = wx.storm; cover = Math.max(cover, wx.gloom);   // (rain: heavy cloud)
+  // the water on the ground (looks only): built up by the rain of the last hours, drying off in patches (weather.js)
+  { const wa = PH.on ? photoWater(PH.wx) : S ? water.at(S.time, weatherAt) : { film: 0, pud: 0 }, k = 1 - goldK;
+    WX.film = U.uWet.value = wa.film * k; WX.pud = U.uPud.value = wa.pud * k; U.uRainA.value = wx.rain; }
   // wind: calm to blustery from day to day (gusting), stronger in a storm; the trees sway with it, the rain slants
   { const dw = wh(dayF + 7.3) * (1 - f) + wh(dayF + 8.3) * f; WX.wind = Math.min(1, dw * dw * .8 + wx.rain * .35 + (wx.storm ? .4 : 0)); U.uWind.value = WX.wind; }
   // the season: grass dry in the late summer, dormant in winter
   { const d = dateOf(S ? S.time : 0), doy = d.doy, bump = (a, b) => Math.max(0, 1 - Math.abs(doy - a) / b); U.uDry.value = Math.max(bump(230, 50) * .75, doy > 320 || doy < 50 ? .55 : bump(20, 40) * .55) * (1 - wx.wet * .3); }
-  // lightning in a thunderstorm: a sheet of light across the sky now and then, with a bolt somewhere out over the land
-  if (wx.storm && wx.rain > .5 && Math.random() < .004) { flashT = .35; boltAt = [cam.x + (Math.random() - .5) * 1400, cam.z - 500 - Math.random() * 700]; if (sound.thunder) sound.thunder(Math.hypot(boltAt[0] - cam.x, boltAt[1] - cam.z)); }
+  // lightning in a thunderstorm: every few seconds to half a minute a strike somewhere round the town; each lights the
+  // whole scene for single frames (a flash, then a re-strike or two), with the bolt down to the ground and the thunder after
+  const fl = lightning.tick(ldt, wx.storm && wx.rain > .4 ? Math.min(1, (wx.rain - .3) * 1.6) : 0, cam.x, cam.z); WX.flash = fl;
+  if (lightning.fresh) { boltAt = lightning.at; shapeBolt(); if (sound.thunder) sound.thunder(lightning.dist); }
   U.uCover.value = cover; sky.U.uCloud.value = cover;
   sun.intensity = ((3.7 * Math.pow(sunUp, .3) * (1 - night)) * (1 - .3 * cover * cover) + .9 * night) * (1 - .72 * Math.max(WX.rain, WX.wet * .35));   // (overcast and raining: hardly any sun)
   const warm = 1 - Math.min(1, Math.max(0, e0) * 3.4);   // (warm light only around sunrise and sunset)
@@ -2409,22 +2469,32 @@ function lighting(hour, t = performance.now() / 1000) {
   const S2 = Math.max(160, Math.min(900, cam.dist * 1.1)), sc = sun.shadow.camera;
   if (sc.right !== S2) { sc.left = -S2; sc.right = S2; sc.top = S2; sc.bottom = -S2; sc.near = 10; sc.far = 2400; sc.updateProjectionMatrix(); }
   hemi.intensity = ((.46 + .14 * cover) * (1 - night) + .5 * night) * (1 + .45 * WX.rain);
-  if (flashT > 0) { const fl = flashT > .25 || (flashT > .12 && flashT < .18) ? 1 : 0; hemi.intensity += fl * 2.5; bolt.visible = fl > 0; if (bolt.visible) shapeBolt(); flashT -= .016; } else bolt.visible = false; hemi.color.setRGB(.9, .94, 1).lerp(HEMI_NIGHT, night);
+  hemi.color.setRGB(.9, .94, 1).lerp(HEMI_NIGHT, night);
+  bolt.visible = fl > .02 && !lightning.calm; sky.U.uFlash.value = fl; sky.U.uFlashDir.value.set(boltAt[0] - cam.x, 260, boltAt[1] - cam.z).normalize();
+  if (fl > 0) { hemi.intensity += 7.5 * fl; hemi.color.lerp(FLASH_C, Math.min(1, fl * 1.5)); }   // (the whole town lit up blue-white for the frame)
   sky.update(sunDir, moonDir, night, t, camera.position, camera.far);
   sky.horizon(cam.x - camera.position.x, cam.z - camera.position.z, scene.fog.color);
   if (goldK === 0 || goldK === 1) sky.env(scene);   // (not while the title's light eases back: one refresh once it's done, not one every few seconds through the fly-in)
   U.uTime.value = t; U.uCloudSh.value = Math.max(0, 1 - night * 1.6) * Math.min(1, sunUp * 4) * Math.min(1, .45 + .8 * cover) * (1 - .75 * goldK);   // (the title: the town in the sun)
-  renderer.toneMappingExposure = 1 + .08 * (1 - night) * Math.min(1, sunUp * 3);
+  renderer.toneMappingExposure = (1 + .08 * (1 - night) * Math.min(1, sunUp * 3)) * (1 + .35 * fl);
   if (POST) { POST.grade.uniforms.uWarm.value = (1 - night) * Math.max(0, 1 - Math.max(0, e0) * 3.2) * (1 - cover * .6); POST.grade.uniforms.uNight.value = night; POST.bloom.strength = .3 + .35 * night; if (goldK > 0) POST.grade.uniforms.uWarm.value += (.9 - POST.grade.uniforms.uWarm.value) * goldK; }
   lampGlowMat.color.setRGB(.25 + night * .9, .22 + night * .75, .18 + night * .5);
   poolMat.opacity = night * .4; warmPoolMat.opacity = night * .45; tickLampLights(night);
+  // morning fog lying in the low ground on some mornings (weather.js): thickest round dawn, thinning, lifting and breaking
+  // up from 7, gone by 9 (by the town's own clock). Lit by the sky, glowing toward a low sun, dark blue at night
+  { const f = goldK >= 1 ? null : fogNow(clockH), k = f ? f.k * (1 - goldK) * (nightOn || PH.on ? 1 : clamp((clockH - 6.6) / .4, 0, 1)) : 0; FOG.now = f; FOG.k = k;   // (night switched off: the light jumps to dawn at 6:36, so the fog waits for it)
+    GF.uGF.value.set(k * .013, 7 + 3 * (f ? f.lift : 0), 0, f ? f.gaps : 1);   // (a layer about 7 m deep, a little deeper and thinner as it lifts)
+    const lit = (.2 + .8 * Math.min(1, Math.max(0, e0 + .1) * 3)) * (1 - night * .92);
+    GF.uGFCol.value.setRGB(.84, .86, .9).multiplyScalar(lit).lerp(sun.color, .12 * (1 - night)).add(GF_T.copy(MIST_N).multiplyScalar(night * .25)).multiplyScalar(1 + 5 * fl);
+    GF.uGFSun.value.set(sunDir.x, sunDir.y, sunDir.z, 1.6 * Math.sqrt(sunUp) * (1 - night) * (1 - cover * .7));
+    GF.uGFDrift.value.x = t * (.003 + .009 * WX.wind); GF.uGFDrift.value.y = t * (.0012 + .004 * WX.wind);
+    if (k > 0) { sun.intensity *= 1 - .3 * k; if (csm) for (const l of csm.lights) l.intensity = sun.intensity; } }   // (the sun comes through the mist weaker)
   // haze: the fog closes in a little on misty mornings and in the rain
-  mistNow = Math.min(1, mistAt(hour)); MIST_C.setRGB(.8, .83, .86).lerp(MIST_N, night);
-  { const fn = 700 + cam.dist * .9, ff = 3000 + cam.dist * 2.4, k = Math.max(mistNow * .3, WX.rain * .5); scene.fog.near = fn * (1 - .6 * k); scene.fog.far = ff * (1 - .5 * k); scene.fog.color.lerp(MIST_C, mistNow * .2); }
-  // wet streets: darker and glossy, the sidewalks darker too
-  { const w = WX.wet; if (M.asphalt) { M.asphalt.roughness = .9 - .5 * w; M.asphalt.color.setHex(0x9a9a9a).multiplyScalar(1 - .28 * w); }
-    if (M.walk) { M.walk.roughness = .93 - .35 * w; M.walk.color.setHex(0xd6d3cc).multiplyScalar(1 - .22 * w); } if (M.lot) { M.lot.roughness = .9 - .45 * w; M.lot.color.setHex(0xa6a4a0).multiplyScalar(1 - .25 * w); } }
-  puddleMat.opacity = Math.min(.85, WX.wet * 1.1); puddleMat.emissive.setRGB(night * .1, night * .07, night * .035);
+  mistNow = Math.min(1, Math.max(mistAt(hour), FOG.k * .5)); MIST_C.setRGB(.8, .83, .86).lerp(MIST_N, night);
+  { const fn = 700 + cam.dist * .9, ff = 3000 + cam.dist * 2.4, k = Math.max(mistNow * .3, WX.rain * .5); scene.fog.near = fn * (1 - .6 * k); scene.fog.far = ff * (1 - .5 * k); scene.fog.color.lerp(MIST_C, mistNow * .2); if (fl > 0) scene.fog.color.lerp(FLASH_C, Math.min(.8, fl)); }
+  // spray: the light of the moment (pale grey in the day, dark at night, white in a lightning flash)
+  spray.uCol.value.setRGB(.78, .8, .83).multiplyScalar(Math.min(1.1, .1 + hemi.intensity * .55 + sun.intensity * .1) * (1 - night * .75)).multiplyScalar(1 + 2 * fl);
+  rainMat.color.setRGB(.6, .66, .72).multiplyScalar(Math.min(1, .2 + hemi.intensity * .55 + sun.intensity * .08) * (1 - night * .7)).multiplyScalar(1 + 1.5 * fl);   // (the rain too: grey streaks by day, faint at night)
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
   bulbMat.color.setRGB(.35 + night * 1.6, .35 + night * 1.6, .35 + night * 1.6); if (holG && holG.userData.pumpkin) holG.userData.pumpkin.emissive.setRGB(night * .5, night * .22, 0);
   if (M.packMat) M.packMat.color.setRGB(.33 + night * 1.5, .31 + night * 1.25, .28 + night * .8);
@@ -2448,17 +2518,28 @@ function lighting(hour, t = performance.now() / 1000) {
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
   beamMat.opacity = Math.max(night * .5, WX.rain * .22);
-  for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat]) if (m) m.envMapIntensity = .8 * (1 - dark * .5);
-  if (M.car) M.car.envMapIntensity = 1.2 - dark * .5;
+  for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat, M.roadMark, M.roadMarkY, M.gutter, M.slab]) if (m) m.envMapIntensity = .8 * (1 - dark * .5) * (1 + 4 * fl);
+  if (M.car) M.car.envMapIntensity = (1.2 - dark * .5) * (1 + 3 * fl);
+  if (POST && fl > 0) POST.bloom.strength += .4 * fl;
   return night;
 }
 // ---- weather: on about one day in five it rains for a few hours; the roads stay wet (puddles) for a while after ----
-const WX = { rain: 0, wet: 0, wind: 0, storm: false };
-let flashT = 0, boltAt = [0, 0];
+const WX = { rain: 0, wet: 0, wind: 0, storm: false, film: 0, pud: 0, flash: 0 };
+let boltAt = [0, 0], lightT = 0;
+const lightning = makeLightning(), FLASH_C = new THREE.Color(.82, .88, 1), water = makeWater(DAY);
+// photo mode's weather slider: no rain history, so the ground is as wet as the rain it shows
+const photoWater = w => { const r = clamp(w - 1, 0, 1); return { film: Math.min(1, r * 2), pud: r * .75 }; };
+// the morning fog: a still, cool morning after a wet evening or in the cooler months (weather.js fogAt), by the clock
+const FOG = { now: null, k: 0 }, GF_T = new THREE.Color();
+function fogNow(h) {
+  if (!S || S.chal) return null;
+  const day = Math.floor(S.time / DAY), d0 = day * DAY, wy = Math.max(...[2, 5, 9, 13].map(k => weatherAt(d0 - k / 24 * DAY).wet));
+  return fogAt(S.seed || 0, day, h, dateOf(S.time).doy, wy);
+}
 const bolt = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeef2ff, toneMapped: false, fog: false })); bolt.visible = false; bolt.frustumCulled = false; scene.add(bolt);
 function shapeBolt() {   // a jagged bolt from the cloud base to the ground, with a branch or two
   const P = []; let x = boltAt[0], z = boltAt[1], y = 420;
-  while (y > 0) { const nx = x + (Math.random() - .5) * 40, nz = z + (Math.random() - .5) * 40, ny = y - 25 - Math.random() * 30; P.push(x, y, z, nx, Math.max(0, ny), nz); if (Math.random() < .12) { let bx = nx, by = ny, bz = nz; for (let k = 0; k < 4 && by > 0; k++) { const qx = bx + (Math.random() - .5) * 50, qz = bz + (Math.random() - .5) * 50, qy = by - 20 - Math.random() * 20; P.push(bx, by, bz, qx, qy, qz); bx = qx; by = qy; bz = qz; } } x = nx; y = ny; z = nz; }
+  while (y > 0) { const nx = x + (lrand() - .5) * 40, nz = z + (lrand() - .5) * 40, ny = y - 25 - lrand() * 30; P.push(x, y, z, nx, Math.max(0, ny), nz); if (lrand() < .12) { let bx = nx, by = ny, bz = nz; for (let k = 0; k < 4 && by > 0; k++) { const qx = bx + (lrand() - .5) * 50, qz = bz + (lrand() - .5) * 50, qy = by - 20 - lrand() * 20; P.push(bx, by, bz, qx, qy, qz); bx = qx; by = qy; bz = qz; } } x = nx; y = ny; z = nz; }
   bolt.geometry.dispose(); bolt.geometry = new THREE.BufferGeometry(); bolt.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
 }
 function weatherAt(time) {
@@ -2474,27 +2555,6 @@ function weatherAt(time) {
     gloom = Math.max(gloom, .95 * Math.max(0, 1 - Math.max(t0 - 3 - H, H - t1 - 2, 0) / 3));
   }
   return { rain, wet, gloom, storm };
-}
-// puddles: in the low spots by the gutters, glossy and dark, reflecting the sky (and a warm glint of the street lights at night)
-let puddleM = null;
-const puddleMat = (() => {
-  const S2 = 128, c = document.createElement('canvas'); c.width = c.height = S2; const g2 = c.getContext('2d'), img = g2.createImageData(S2, S2);
-  for (let y = 0; y < S2; y++) for (let x = 0; x < S2; x++) { const u = x / S2 * 2 - 1, v = y / S2 * 2 - 1, a = Math.atan2(v, u), r = Math.hypot(u, v) / (.75 + .18 * Math.sin(a * 3 + 1) + .08 * Math.sin(a * 7)); const al = Math.max(0, Math.min(255, (1 - r) * 900)); img.data[(y * S2 + x) * 4] = img.data[(y * S2 + x) * 4 + 1] = img.data[(y * S2 + x) * 4 + 2] = al; img.data[(y * S2 + x) * 4 + 3] = 255; }   // (an alpha map reads the green channel)
-  g2.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(c);
-  return new THREE.MeshStandardMaterial({ color: 0x5d6670, alphaMap: t, transparent: true, opacity: 0, roughness: .06, metalness: .75, envMapIntensity: 1.3, emissive: 0x000000, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-})();
-function buildPuddles() {
-  if (puddleM) { scene.remove(puddleM); puddleM.dispose(); puddleM = null; }
-  const L = [];
-  for (const e of net.edges.values()) {
-    if (e.lv || e.ring || e.len < 20) continue; const hw = halfW(e);
-    for (let s = 8; s < e.len - 8; s += 13) { const h = hsh(e.id * 131 + Math.floor(s), 7); if (h > .32) continue; const sd = h < .16 ? 1 : -1, q = along(e.pts, e.cum, s), o = hw - .9 - h * 2.5, r = 1.6 + h * 8;
-      L.push([q[0] - q[3] * o * sd, q[1] + q[2] * o * sd, Math.atan2(-q[3], q[2]), r]); }
-  }
-  if (!L.length) return;
-  puddleM = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), puddleMat, L.length);
-  L.forEach((q, i) => { dummy.position.set(q[0], .047, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.set(q[3] * 1.5, 1, q[3]); dummy.updateMatrix(); puddleM.setMatrixAt(i, dummy.matrix); });
-  dummy.scale.set(1, 1, 1); puddleM.receiveShadow = true; puddleM.renderOrder = 2; scene.add(puddleM);
 }
 // ---- who's in: each building's windows light up by its opening hours (shops) or by how many of the family are home and awake ----
 let occT = -1;
@@ -2534,7 +2594,7 @@ function tickLampLights(night) {
     lampLights.forEach((l, i) => { const q = near[i]; if (!q) { l.intensity = 0; return; } l.position.set(q[0][0], 7.1, q[0][1]); l.target.position.set(q[0][0], 0, q[0][1]); l.target.updateMatrixWorld(); }); }
   const on = cam.dist < 260 ? night * 38 : 0; for (const l of lampLights) l.intensity = on;
 }
-const warmPoolMat = new THREE.MeshBasicMaterial({ map: poolMat.map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0 });
+const warmPoolMat = addGlow(new THREE.MeshBasicMaterial({ map: poolMat.map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0 }));
 // ---- garage doors roll up while a car turns in or backs out (and stand open at some houses through the day) ----
 const garageOpen = new Map();   // bid -> how far up (0..1)
 function tickGarages(dt) {
@@ -2654,7 +2714,7 @@ function buildOpenSigns() {
 }
 const openSignMat = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 56; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 128, 56);
   x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.roundRect(4, 4, 120, 48, 12); x.stroke(); x.fillStyle = '#fff'; x.font = '800 30px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('OPEN', 64, 30);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshBasicMaterial({ map: t, toneMapped: false, transparent: true, alphaTest: .3, blending: THREE.AdditiveBlending, depthWrite: false }); })();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return addGlow(new THREE.MeshBasicMaterial({ map: t, toneMapped: false, transparent: true, alphaTest: .3, blending: THREE.AdditiveBlending, depthWrite: false })); })();
 // ---- rain: streaks falling round the camera, slanting with the wind ----
 const RAIN_N = 4000, rainPos = new Float32Array(RAIN_N * 6), rainSeed = new Float32Array(RAIN_N * 3);
 for (let i = 0; i < RAIN_N; i++) rainSeed.set([Math.random(), Math.random(), Math.random()], i * 3);
@@ -2672,7 +2732,7 @@ function tickRain(dt) {
   const n = Math.floor(RAIN_N * Math.min(1, WX.rain * 1.2)), wx = .08 + WX.wind * .45, wz = .04 + WX.wind * .2, H = 2 * hs;
   for (let i = 0; i < RAIN_N; i++) {
     const k = i * 6; if (i >= n) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }
-    const a = rainSeed[i * 3], b = rainSeed[i * 3 + 1], c = rainSeed[i * 3 + 2], v = 17 + c * 6, L = v * .1;   // (a tenth of a second of fall: the streak a camera sees)
+    const a = rainSeed[i * 3], b = rainSeed[i * 3 + 1], c = rainSeed[i * 3 + 2], v = 17 + c * 6, L = v * .075;   // (the streak a camera sees in a moment of fall)
     const f = H - ((rainT * v + c * 977) % H), y = cy - hs + f;
     const x = cx + (a - .5) * H + f * wx, z = cz + (b - .5) * H + f * wz;
     if ((x - P.x) ** 2 + (y - P.y) ** 2 + (z - P.z) ** 2 < 100) { rainPos[k + 1] = rainPos[k + 4] = -999; continue; }   // (none right against the lens)
@@ -3265,15 +3325,15 @@ function frame(now) {
   if (!titleUp || spd) tickSitesT += rdt; if (tickSitesT > 1) { tickSitesT = 0; tickSites(); }
   tickGarages(rdt * (spd || titleUp ? 1 : 0)); tickBins(); buildHoliday(); tickDogs(rdt * (spd ? Math.min(2, spd) : 0)); tickSprinklers(rdt * (spd ? 1 : 0));
   if (railG) { railG.tick(0, S.time, now / 1000); const h = railG.hornDue(); if (h) sound.trainHorn(h.x, h.z); }
-  evFrame(rdt * (spd ? Math.min(4, spd) : 0), now / 1000); updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? 1 : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
-  skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); coachTick(rdt); updateFx(rdt * (spd ? 1 : 0), now / 1000);
+  evFrame(rdt * (spd ? Math.min(4, spd) : 0), now / 1000); updateOccupancy(); drawCars(); drawDebris(); drawDoors(); tickSpray(rdt * (spd ? Math.min(4, spd) : 0)); tickRain(rdt); tickBirds(rdt * (spd ? Math.min(2, spd) : .3), now / 1000); jointThumps();
+  skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); tickGlints(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); coachTick(rdt); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); } hudFx();
   if (undoT > 0) undoT -= rdt; $('undoBtn').classList.toggle('show', undoT > 0 && !titleUp);
   sound.tick(rdt, soundWorld());
   cursor.material.opacity = .6 + .3 * Math.sin(now / 180); previewFx(rdt);
-  if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); camera.near = .1; camera.updateProjectionMatrix(); }   // (test hook: a close-up)
+  closeUp();
   draw();
   if (thumbWant && !titleUp && !fly) grabThumb();
 }
@@ -3305,14 +3365,14 @@ window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
-  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get water() { return water; }, get lightning() { return lightning; }, get FOG() { return FOG; }, GF, get glints() { return glints; }, get spray() { return spray; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting(PH.on ? PH.hour : (S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
+  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting(PH.on ? PH.hour : (S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); tickGlints(); tickSpray(0); paintOverlay(); drawJams(1); closeUp(); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },
   pickAt(sx, sy) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(sx / innerWidth * 2 - 1, -(sy / innerHeight) * 2 + 1), camera); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => [h.object.type, h.object.geometry && h.object.geometry.type, h.object.material && (h.object.material.type + ':' + (h.object.material.color ? h.object.material.color.getHexString() : '')), +h.distance.toFixed(1), h.point.toArray().map(v => +v.toFixed(1)), h.object.count]); },
-  closeCam(x, y, z, tx, ty, tz) { closeV = x == null ? null : [x, y, z, tx, ty, tz]; },
+  closeCam(x, y, z, tx, ty, tz) { closeV = x == null ? null : [x, y, z, tx, ty, tz]; if (!closeV) placeCamera(); },
   look(x, z, dist, yaw = cam.yaw, pitch = cam.pitch) { fly = zoomTo = coast = null; camBox = null; Object.assign(cam, { x, z, dist, yaw, pitch }); placeCamera(); },
   newCity(seed) { newCity(seed); setSpeed(0); },
   pedPos(i) { const w = life.walkers[i]; if (!w) return null; const q = walkPos(w); return [q[0], q[1]]; }, get life() { return life; }, get law() { return law; }, select, onTapWorld, buyLand, doBuild, openPicker, money,
