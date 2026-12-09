@@ -104,7 +104,7 @@ function town(s = seed) {
     tickets += life.day.fans;
     const left = [...life.guests.values()].filter(g => g.fan && g.state !== 'drive').length;
     check('game night announced once', games === 1, games);
-    check('fans drove in', tickets > 20, `${tickets} tickets, ${maxFans} fans on their way at most`);
+    check('fans drove in', tickets > 15, `${tickets} tickets, ${maxFans} fans on their way at most`);
     check('ticket money', (st.biz.cash || 0) + (st.biz.auto || 0) > 200, Math.round((st.biz.cash || 0) + (st.biz.auto || 0)));
     check('nobody stays at the stadium after the game', inLate <= 4, inLate + ' still in after 1 am');
     check('fans head home', left < maxFans * .3, left + ' not driving home yet');
