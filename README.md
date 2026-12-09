@@ -891,6 +891,46 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 46: money balance (and two money bugs)
+
+A new test, `node tests/econ.mjs`, plays 10 game days (about an hour of play at normal speed) the way a typical player does. It taps the coins on the shops every minute or so and follows the goal sign. It fixes the worst jam with whatever is unlocked, buys land or adds a street when the town is full, and otherwise mostly upgrades shops and opens new kinds. It always has one thing it wants next and saves up for it. Police and town events run as they do in the game. The test prints the coins every 3 game hours, income by source (shops, tax, fines, event bonuses, goals), upkeep, what the money went on, and how long it saved for each purchase. Then it checks the balance.
+
+**What it found in the old numbers** (towns 7, 3 and 11, 10 days each):
+
+- **Services were almost free.** Their upkeep was 5-11% of the town's income on average. A police station cost 110 a day while a single new diner brings in about 480, so there was never a reason to think twice.
+- **The middle game didn't pick up.** Income in days 4-7 was 0.8 to 1.3 times what it was in the first two days, so the player waited as long for each thing mid-game as at the start.
+- **Bug: buying land knocked buildings down.** The main roads of the new land could run through an apartment block, a shop or houses at the edge of the old town and remove them, people and all. In one test town it was the fire station the player had just paid 2,800 for.
+- **Bug: the first midnight's books were skipped.** The first midnight of a new game, and the first after every load, gave no tax, charged no upkeep and showed no day summary.
+
+**Changes:**
+
+- **Upkeep (a day):** police 110 -> 320, fire 90 -> 280, hospital 160 -> 450, school 120 -> 300, post office 30 -> 90, library 35 -> 100, church 10 -> 40, stadium 60 -> 180. A station now costs over half of what a new shop brings in, so building one is a real choice. The goal rewards still pay for the building itself.
+- **Tax per resident a day:** houses 5 -> 9, apartments 3.5 -> 7. Tax grows with the town, so it is what makes the middle game comfortable.
+- **Later businesses earn more:** offices 58 -> 75 an hour, bank 52 -> 70, grocery 44 -> 52. The first shops are unchanged, so the start stays tight.
+- **Upgrades pay a little better:** each level is now x1.7 the earnings (was x1.65).
+- **Land:** the first plot costs 2,200 (was 3,000), then each one x1.85 (was x1.75): 2,200, 4,100, 7,500, 13,900, ... The first one comes when the town fills up, around day 4-6, and later plots are a big thing to save up for.
+- **Land fix:** new buildings now keep clear of the main roads the next plots of land will bring, and a new street is left out rather than run through a home or business that is already there.
+- **Books fix:** every midnight settles the day, including the first after starting or loading.
+
+**The curve** (coins at midnight, town 7; the test plays the same game every time for a given town):
+
+| Day | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Before | 1,397 | 2,844 | 818 | 1,401 | 388 | 1,937 | 2,208 | 1,923 | 1,254 | 885 |
+| After | 1,826 | 1,481 | 772 | 1,250 | 555 | 3,172 | 2,698 | 2,934 | 1,033 | 1,212 |
+
+The coins go up and down because the player spends them as they come in. What changed is the shape underneath, in all three towns:
+
+- **Early (days 1-2):** the player is saving up 61-70% of the time and never sits on spare money.
+- **Mid-game (days 4-7):** shops, tax, fines and events bring in 1.4 to 1.6 times as much a day as in days 1-2 (was 0.8 to 1.3). On average something is affordable every 3-7 game hours.
+- **Late (days 7-10):** the player is still saving 70-84% of the time, for a hospital, a supermarket, more land or the stadium.
+- **Services:** upkeep is 11-24% of income from day 5 on, on average, and up to a third on the days the town runs police, fire and a hospital (was 5-11%).
+- **Land and debt:** buying land knocked nothing down. Upkeep can push the coins below 0 (no game over), but none of the test towns went into debt. Towns ended at 116-171 people (118-132 before).
+
+The milestone ladder's pacing still holds: the bot in `BALANCE=1 node tests/ladder.mjs` gets the tenth unlock at 177 minutes (169 before; the aim is about 3 hours). The Grow to 500 challenge's town comes out slightly different because buildings keep clear of the future main roads (174 people at the start instead of 188).
+
+Tests after round 46: `econ` (towns 7, 3 and 11), `ladder` (with `BALANCE=1`), `challenges` (and Grow to 500 played out), `events`, `law`, `grow`, `sim`, `build` (0 crossings without a junction), `lanes`, the offline test and the browser play test pass. Two checks are flaky in the old code as well: `life`'s "no car left waiting unseen" and `ladder`'s interchange "traffic gets through" (one driver in 130 gave up once; it passed when run again).
+
 ### Round 45: challenges
 
 A new **Challenges** button on the title screen opens six fixed towns, each with one job. They are the same town every time, so you can try them again and compare. Each one shows on the guide sign what you're aiming for and how you're doing, then ends with a result sign: up to 3 stars, your score and your best. Best scores and stars are kept on this device. A run in progress is kept too: quit to the title, and the list says "Carry on". Your own towns in the three slots are never touched. Challenges have no day summaries, no town events and no weather, and the town doesn't grow by itself (except in Grow to 500).

@@ -29,31 +29,31 @@ export const BIZ = {
     titles: ['Owner', 'Store Manager', 'Sales Associate', 'Cashier', 'Yard Worker'], names: ['{L} Hardware', 'Cedar Creek Lumber & Supply', 'Hill Country Hardware', 'Fence Post Supply'] },
   auto: { name: 'Auto Repair', kind: 'shop', fw: 22, fd: 18, h: 5.6, jobs: [3, 5, 7, 9, 12], rate: 32, spend: 25, hours: [7, 18], cost: 900, up: 550,
     titles: ['Owner', 'Shop Foreman', 'Mechanic', 'Mechanic', 'Service Writer', 'Tire Tech'], names: ['{L} Auto Repair', 'Precision Auto', 'Ranch Road Garage', 'Tri-County Tire & Lube'] },
-  grocery: { name: 'Grocery', kind: 'shop', fw: 34, fd: 24, h: 6.5, jobs: [6, 9, 13, 18, 24], rate: 44, spend: 22, hours: [7, 22], cost: 1500, up: 850, food: 1, pop: 35,
+  grocery: { name: 'Grocery', kind: 'shop', fw: 34, fd: 24, h: 6.5, jobs: [6, 9, 13, 18, 24], rate: 52, spend: 22, hours: [7, 22], cost: 1500, up: 850, food: 1, pop: 35,
     titles: ['Owner', 'Store Manager', 'Assistant Manager', 'Cashier', 'Stocker', 'Butcher', 'Produce Clerk'], names: ['{L} Grocery', 'Town & Country Market', 'Fresh Harvest Foods', 'Corner Market'] },
-  office: { name: 'Offices', kind: 'office', fw: 24, fd: 20, h: 7.5, grow: 3.6, jobs: [8, 14, 20, 28, 38], rate: 58, spend: 0, hours: [8, 17], cost: 2200, up: 1300, pop: 60,
+  office: { name: 'Offices', kind: 'office', fw: 24, fd: 20, h: 7.5, grow: 3.6, jobs: [8, 14, 20, 28, 38], rate: 75, spend: 0, hours: [8, 17], cost: 2200, up: 1300, pop: 60,
     titles: ['CEO', 'Director', 'Senior Analyst', 'Accountant', 'Analyst', 'Office Assistant', 'Receptionist', 'Sales Rep', 'Software Developer'], names: ['{L} & Associates', 'Hill Country Insurance', 'Limestone Realty', 'Cedar Point Software', 'Pecan Valley Title Co.', '{L} Law Office'] },
-  bank: { name: 'Bank', kind: 'office', fw: 20, fd: 18, h: 6.5, jobs: [5, 7, 10, 13, 17], rate: 52, spend: 0, hours: [9, 17], cost: 2600, up: 1500, pop: 90,
+  bank: { name: 'Bank', kind: 'office', fw: 20, fd: 18, h: 6.5, jobs: [5, 7, 10, 13, 17], rate: 70, spend: 0, hours: [9, 17], cost: 2600, up: 1500, pop: 90,
     titles: ['Branch President', 'Branch Manager', 'Loan Officer', 'Teller', 'Teller', 'Personal Banker'], names: ['First Hill Country Bank', 'Pecan Valley Savings', 'Lone Oak Credit Union'] },
   market: { name: 'Supermarket', kind: 'big', fw: 62, fd: 40, h: 8.5, jobs: [14, 20, 28, 38, 50], rate: 95, spend: 40, hours: [6, 23], cost: 5200, up: 2800, food: 1, pop: 200,
     titles: ['Store Director', 'Store Manager', 'Department Manager', 'Cashier', 'Stocker', 'Butcher', 'Baker', 'Pharmacist', 'Bagger'], names: ['Big Bluebonnet Market', 'Hill Country Supercenter', 'ValuMart'] },
-  police: { name: 'Police Station', kind: 'office', svc: 1, fw: 26, fd: 22, h: 7, jobs: [5, 8, 11, 15, 20], rate: 0, spend: 0, hours: [0, 24], cost: 3000, up: 1800, upkeep: 110, pop: 30,
+  police: { name: 'Police Station', kind: 'office', svc: 1, fw: 26, fd: 22, h: 7, jobs: [5, 8, 11, 15, 20], rate: 0, spend: 0, hours: [0, 24], cost: 3000, up: 1800, upkeep: 320, pop: 30,
     titles: ['Chief of Police', 'Lieutenant', 'Sergeant', 'Patrol Officer', 'Patrol Officer', 'Patrol Officer', 'Detective', 'Dispatcher', 'Traffic Officer'], names: ['Gridlock Police Department'] },
-  fire: { name: 'Fire Station', kind: 'office', svc: 1, fw: 24, fd: 20, h: 7.5, jobs: [5, 8, 11, 14, 18], rate: 0, spend: 0, hours: [0, 24], cost: 2800, up: 1600, upkeep: 90, pop: 60,
+  fire: { name: 'Fire Station', kind: 'office', svc: 1, fw: 24, fd: 20, h: 7.5, jobs: [5, 8, 11, 14, 18], rate: 0, spend: 0, hours: [0, 24], cost: 2800, up: 1600, upkeep: 280, pop: 60,
     titles: ['Fire Chief', 'Captain', 'Lieutenant', 'Firefighter', 'Firefighter', 'Engineer', 'Paramedic'], names: ['Gridlock Fire Station'] },
-  hospital: { name: 'Hospital', kind: 'office', svc: 1, fw: 40, fd: 30, h: 11, jobs: [10, 16, 24, 32, 44], rate: 0, spend: 30, hours: [0, 24], cost: 4500, up: 2500, upkeep: 160, pop: 120,
+  hospital: { name: 'Hospital', kind: 'office', svc: 1, fw: 40, fd: 30, h: 11, jobs: [10, 16, 24, 32, 44], rate: 0, spend: 30, hours: [0, 24], cost: 4500, up: 2500, upkeep: 450, pop: 120,
     titles: ['Chief of Medicine', 'Head Nurse', 'Doctor', 'Nurse', 'Nurse', 'EMT', 'Paramedic', 'Orderly', 'Receptionist'], names: ['Hill Country Medical Center'] },
   // the stadium (the top of the milestone ladder): on game days the fans drive in, buy tickets, and all leave at once
-  stadium: { name: 'Stadium', kind: 'big', fw: 84, fd: 72, h: 15, jobs: [12, 18, 26, 36, 48], rate: 0, spend: 0, ticket: 14, cap: 900, hours: [10, 23], cost: 9000, up: 4800, upkeep: 60, rung: 'stadium',
+  stadium: { name: 'Stadium', kind: 'big', fw: 84, fd: 72, h: 15, jobs: [12, 18, 26, 36, 48], rate: 0, spend: 0, ticket: 14, cap: 900, hours: [10, 23], cost: 9000, up: 4800, upkeep: 180, rung: 'stadium',
     titles: ['General Manager', 'Operations Manager', 'Usher', 'Ticket Seller', 'Concessions', 'Groundskeeper', 'Security'], names: ['Hill Country Stadium', 'Lone Star Field', 'Bluebonnet Park', 'Cedar Bowl'] },
   // civic buildings: the town pays their upkeep; nobody shops there
-  post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 30, pop: 40,
+  post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 90, pop: 40,
     titles: ['Postmaster', 'Supervisor', 'Clerk', 'Mail Carrier', 'Mail Carrier', 'Mail Carrier'], names: ['Gridlock Post Office'] },
-  library: { name: 'Library', kind: 'office', svc: 1, fw: 24, fd: 20, h: 6, jobs: [3, 4, 6, 8, 10], rate: 0, spend: 0, hours: [9, 20], cost: 1600, up: 1000, upkeep: 35, pop: 50,
+  library: { name: 'Library', kind: 'office', svc: 1, fw: 24, fd: 20, h: 6, jobs: [3, 4, 6, 8, 10], rate: 0, spend: 0, hours: [9, 20], cost: 1600, up: 1000, upkeep: 100, pop: 50,
     titles: ['Head Librarian', 'Librarian', 'Library Assistant', 'Library Assistant'], names: ['Gridlock Public Library', 'Pecan Grove Library'] },
-  church: { name: 'Church', kind: 'shop', svc: 1, fw: 18, fd: 30, h: 7, jobs: [2, 3, 4, 5, 6], rate: 0, spend: 0, hours: [8, 21], cost: 1500, up: 800, upkeep: 10, pop: 35,
+  church: { name: 'Church', kind: 'shop', svc: 1, fw: 18, fd: 30, h: 7, jobs: [2, 3, 4, 5, 6], rate: 0, spend: 0, hours: [8, 21], cost: 1500, up: 800, upkeep: 40, pop: 35,
     titles: ['Pastor', 'Associate Pastor', 'Music Director', 'Secretary', 'Custodian'], names: ['First Baptist Church', 'Hill Country Methodist Church', "St. Mary's Church", 'Grace Lutheran Church', 'Cedar Creek Church of Christ'] },
-  school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 120, pop: 45,
+  school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 300, pop: 45,
     titles: ['Principal', 'Assistant Principal', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Counselor', 'Nurse', 'Custodian', 'Cafeteria Cook', 'Bus Driver', 'Crossing Guard'], names: ['Bluebonnet Elementary', 'Pecan Creek Elementary', 'Live Oak Elementary', 'Cedar Hills Elementary'] },
 };
 export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital', 'stadium'];
@@ -76,10 +76,10 @@ export const LADDER = [
 ];
 export const schoolDay = d => ((d % 7) + 7) % 7 < 5;   // (day 0 is a Monday)
 export const MAX_LVL = 5;
-export const lvlMul = l => Math.pow(1.65, l - 1);
+export const lvlMul = l => Math.pow(1.7, l - 1);
 export const upCost = (t, l) => Math.round(BIZ[t].up * Math.pow(2.05, l - 1) / 10) * 10;
 // player costs
-export const COST = { road: 1.6, lane: 1.1, light: 250, ring: 650, ichg: 6000, land: n => Math.round(3000 * Math.pow(1.75, n) / 100) * 100 };
+export const COST = { road: 1.6, lane: 1.1, light: 250, ring: 650, ichg: 6000, land: n => Math.round(2200 * Math.pow(1.85, n) / 100) * 100 };
 // fines go to the town
 export const FINE = { speeding: 160, redlight: 220, noins: 300, expired: 120, reckless: 400, hitrun: 900, robbery: 0 };
 
@@ -731,12 +731,13 @@ export function createLife(net, city, seed = 1) {
     L.park.step(dt);
     L.hireT += dt; if (L.hireT > 3) { L.hireT = 0; hire(); }
     L.earnT += dt; if (L.earnT >= 1) { earn(L.earnT); L.earnT = 0; }
-    // midnight: the day's books
-    const d = L.dayNum(); if (d !== L.dayN) { const was = L.dayN; L.dayN = d; if (was >= 0 && L.started) L.events.push({ k: 'day', day: was + 1, sum: settle() }); L.started = true; }
+    // midnight: the day's books (the first midnight of a new game or after a load too: only a jump of days, like a
+    // challenge setting its clock, skips them)
+    const d = L.dayNum(); if (d !== L.dayN) { const was = L.dayN; L.dayN = d; if (was >= 0 && (L.started || d === was + 1)) L.events.push({ k: 'day', day: was + 1, sum: settle() }); L.started = true; }
   };
   function settle() {
     let tax = 0, upkeep = 0;
-    for (const b of city.buildings) { if (b.res) tax += b.res * (b.kind === 'house' ? 5 : 3.5); if (b.biz && BIZ[b.biz.t].upkeep) upkeep += BIZ[b.biz.t].upkeep * (1 + (b.biz.lvl - 1) * .35); }
+    for (const b of city.buildings) { if (b.res) tax += b.res * (b.kind === 'house' ? 9 : 7); if (b.biz && BIZ[b.biz.t].upkeep) upkeep += BIZ[b.biz.t].upkeep * (1 + (b.biz.lvl - 1) * .35); }
     tax = Math.round(tax); upkeep = Math.round(upkeep);
     L.coins += tax - upkeep; L.day.tax += tax; L.day.upkeep += upkeep;
     const sum = { ...L.day, people: L.people.size, net: Math.round(L.day.biz + L.day.tax + L.day.fines + (L.day.bonus || 0) - L.day.upkeep - L.day.spent) };
