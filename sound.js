@@ -275,8 +275,24 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     if (!ctx || !on || v < .05) return; const t = now();
     for (const d of [0, heavy ? .16 : .09]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(heavy ? 70 : 95, t + d); o.frequency.exponentialRampToValueAtTime(40, t + d + .12); env(g, t + d, .12 * v, .008, .15); o.connect(g); out(g, 'traffic'); o.start(t + d); o.stop(t + d + .2); }
   }
+  // the game's own feel: a tool picked, a road clicking onto a junction, a road that won't go
+  function click() {   // a tile pressed in: a short dry tick
+    if (!ctx || !on) return; const t = now();
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = 4200; f.Q.value = 1.4; env(g, t, .05, .001, .025); s.connect(f).connect(g); out(g, 'effects'); s.start(t, Math.random() * 3); s.stop(t + .05);
+    const o = ctx.createOscillator(), g2 = ctx.createGain(); o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(260, t + .04); env(g2, t, .04, .002, .04); o.connect(g2); out(g2, 'effects'); o.start(t); o.stop(t + .07);
+  }
+  function snap() {   // a piece clicking into place: a crisp latch over a low knock
+    if (!ctx || !on) return; const t = now();
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 2600; env(g, t, .09, .001, .03); s.connect(f).connect(g); out(g, 'effects'); s.start(t, Math.random() * 3); s.stop(t + .06);
+    const o = ctx.createOscillator(), g2 = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(95, t + .09); env(g2, t, .14, .003, .11); o.connect(g2); out(g2, 'effects'); o.start(t); o.stop(t + .16);
+    const o2 = ctx.createOscillator(), g3 = ctx.createGain(); o2.type = 'triangle'; o2.frequency.value = 1560; env(g3, t + .012, .025, .002, .06); o2.connect(g3); out(g3, 'effects'); o2.start(t + .012); o2.stop(t + .1);
+  }
+  function nope() {   // a road that can't go there: two low soft buzzes
+    if (!ctx || !on) return; const t = now();
+    for (const d of [0, .11]) { const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = 128; lp.type = 'lowpass'; lp.frequency.value = 700; env(g, t + d, .045, .006, .08); o.connect(lp).connect(g); out(g, 'effects'); o.start(t + d); o.stop(t + d + .12); }
+  }
   function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
   function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
-  return { get bus() { return B; }, start, tick, magic, coin, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+  return { get bus() { return B; }, start, tick, magic, coin, click, snap, nope, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
 }

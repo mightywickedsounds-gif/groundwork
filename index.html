@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=79","./city.js":"./city.js?v=79","./draw.js":"./draw.js?v=79","./sky.js":"./sky.js?v=79","./life.js":"./life.js?v=79","./police.js":"./police.js?v=79","./scenery.js":"./scenery.js?v=79","./parking.js":"./parking.js?v=79","./layout.js":"./layout.js?v=79","./sound.js":"./sound.js?v=79","./rail.js":"./rail.js?v=79","./country.js":"./country.js?v=79","./events.js":"./events.js?v=79","./challenges.js":"./challenges.js?v=79","./mood.js":"./mood.js?v=79"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=80","./city.js":"./city.js?v=80","./draw.js":"./draw.js?v=80","./sky.js":"./sky.js?v=80","./life.js":"./life.js?v=80","./police.js":"./police.js?v=80","./scenery.js":"./scenery.js?v=80","./parking.js":"./parking.js?v=80","./layout.js":"./layout.js?v=80","./sound.js":"./sound.js?v=80","./rail.js":"./rail.js?v=80","./country.js":"./country.js?v=80","./events.js":"./events.js?v=80","./challenges.js":"./challenges.js?v=80","./mood.js":"./mood.js?v=80"}}</script>
 <style>
   /* ============ STYLE SHEET: every panel is built from these. Change a value here, not in a panel. ============
      Everything on screen is a road sign: green guide sign (the town, good news), yellow warning sign (gridlock, the
@@ -28,6 +28,7 @@
     --green:#0b6a3c; --green-d:#07512d; --yellow:#f5c000; --yellow-h:#ffd02a; --white:#f6f6f1; --ink:#121314;
     --red:#c9221b; --orange:#e0700c; --blue:#1d4f8f;
     --asphalt:#1b1d20; --tile:#2b2e33; --tile2:#363a40; --tile3:#4a4f57;
+    --tile-e:#0b0c0e; --yellow-e:#a07c00; --press:2px;   /* (a dock tile's darker lower edge, and how far a pressed tile sinks) */
     /* quieter text, solid (never see-through): on dark, on green, on white; and switched-off text */
     --mute:#a2a7ad; --mute-g:#b7d5c2; --mute-w:#5c6064; --off:#6f7378;
     /* type: three weights, each with one job. Regular = labels and captions, bold = names, buttons and headings,
@@ -119,7 +120,7 @@
   /* the needle crossing into the red: the sign shakes once (game.js hudFx) */
   #jam.shake { animation:jamShake .5s ease; }
   @keyframes jamShake { 0%, 100% { transform:none; } 15% { transform:translateX(-5px) rotate(-1.5deg); } 35% { transform:translateX(5px) rotate(1.5deg); } 55% { transform:translateX(-3px) rotate(-.8deg); } 75% { transform:translateX(2px); } }
-  @media (prefers-reduced-motion:reduce) { #jam.shake { animation:none; } #coinTag.show i { animation:none; transform:none; } }
+  @media (prefers-reduced-motion:reduce) { #jam.shake { animation:none; } #coinTag.show i { animation:none; transform:none; } #nope.shake b { animation:none; } }
 
   /* ============ round buttons on the map: black plates ============ */
   .tileBtn { width:var(--h-l); height:var(--h-l); border:0; border-radius:var(--r); background:var(--asphalt); color:var(--white); cursor:pointer; padding:14px; box-shadow:var(--drop); }
@@ -141,7 +142,16 @@
   #tools button.lock::after { content:''; position:absolute; right:var(--s3); top:var(--s3); width:11px; height:13px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 13'%3E%3Cpath d='M3 6V4a2.5 2.5 0 0 1 5 0v2' fill='none' stroke='%236f7378' stroke-width='1.8'/%3E%3Crect x='1' y='6' width='9' height='6.5' rx='1.2' fill='%236f7378'/%3E%3C/svg%3E") no-repeat; }
   #tools button .sh { display:none; }
   #tools button kbd { position:absolute; left:var(--s3); top:var(--s2); font:var(--w-bold) var(--fs-0) var(--font); color:var(--off); }
-  #tools button.on kbd { color:#7a6000; }
+  #tools button.on kbd { color:var(--yellow-e); }
+  /* tactile tiles: each sits on a darker edge; hover lifts it a little, holding it down sinks it, and the tool in use stays pressed in */
+  #tools button, #viewBtn, #speed button { box-shadow:0 var(--press) 0 var(--tile-e); transition:transform .08s ease, background .12s ease, box-shadow .08s ease; }
+  #tools button:active, #viewBtn:active, #speed button:active { transform:translateY(var(--press)); box-shadow:inset 0 var(--press) 0 var(--tile-e); }
+  #tools button.on, #viewBtn.on, #speed button.on { transform:translateY(var(--press)); box-shadow:inset 0 var(--press) 0 var(--yellow-e), inset 0 0 0 var(--gap) var(--yellow), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  @media (hover:hover) and (pointer:fine) {
+    #tools button:not(.on):not(:active):hover, #viewBtn:not(.on):not(:active):hover, #speed button:not(.on):not(:active):hover { transform:translateY(calc(var(--s1) / -2)); box-shadow:0 calc(var(--press) + var(--s1) / 2) 0 var(--tile-e); }
+  }
+  #viewBtn kbd { position:absolute; left:var(--s3); top:var(--s2); font:var(--w-bold) var(--fs-0) var(--font); color:var(--off); }
+  #viewBtn.on kbd { color:var(--yellow-e); }
   #speed button { min-width:48px; font-size:var(--fs-3); font-weight:var(--w-num); }
   #speed button svg { width:16px; height:16px; }
   #tools button.fresh { animation:tut 1s steps(1) 8; }   /* (just unlocked; the scanner's own .fresh means it has new calls) */
@@ -155,6 +165,12 @@
   #hint { position:fixed; left:50%; bottom:calc(var(--safe-b) + 80px); transform:translateX(-50%); background:var(--asphalt); color:var(--white); font-size:var(--fs-2); font-weight:var(--w-bold); padding:var(--s3) var(--s5); border-radius:var(--r); white-space:nowrap; pointer-events:none; box-shadow:var(--drop); }
   #hint:empty { display:none; }
   #hint.bad { background:var(--red); }
+  /* a road that can't go there: a small red sign by the end of the preview, shaken once */
+  #nope { position:fixed; left:0; top:0; transform:translate(-50%, calc(-100% - var(--s7))); pointer-events:none; display:none; }
+  #nope.show { display:block; }
+  #nope b { display:block; --bg:var(--red); --line:var(--white); --gap:2px; color:var(--white); font-size:var(--fs-2); font-weight:var(--w-bold); padding:var(--s3) var(--s5); white-space:nowrap; border-radius:var(--r); }
+  #nope.shake b { animation:jamShake .4s ease-out; }
+  body.touch #nope { transform:translate(-50%, calc(-100% - var(--s8) - var(--s7))); }   /* (above the finger) */
   /* news: a white sign (red when it's bad) */
   #toast { --bg:var(--white); --line:var(--ink); position:fixed; left:50%; top:18%; transform:translateX(-50%); color:var(--ink); font-size:var(--fs-4); font-weight:var(--w-num); text-transform:uppercase; padding:var(--s5) var(--s7); display:none; pointer-events:none; width:max-content; max-width:calc(100vw - 24px); text-align:center; }
   #toast.show { display:block; animation:pop .2s var(--ease); }
@@ -252,7 +268,7 @@
   #nameDice svg { width:100%; height:100%; display:block; }
   /* the game slides in under the title */
   body.titleUp #hud, body.titleUp #topr { transform:translateY(-160%); pointer-events:none; }
-  body.titleUp #hint, body.titleUp #toast, body.titleUp #lvl, body.titleUp #scan, body.titleUp #scanBtn, body.titleUp #undoBtn, body.titleUp #coach, body.titleUp #coachArrow { display:none; }
+  body.titleUp #hint, body.titleUp #nope, body.titleUp #toast, body.titleUp #lvl, body.titleUp #scan, body.titleUp #scanBtn, body.titleUp #undoBtn, body.titleUp #coach, body.titleUp #coachArrow { display:none; }
   body.titleUp #bar { transform:translate(-50%, 160%); pointer-events:none; }
   body.titleUp #spdCol { transform:translateX(160%); pointer-events:none; }
   #hud, #topr, #bar { transition:transform .45s var(--ease); }
@@ -310,7 +326,7 @@
   #card.mini .doing { margin-top:var(--s3); }
   #card.mini .cb { margin-top:var(--s4); } #card.mini .cb button { height:var(--h-s); }
   #card.show ~ #undoBtn { display:none; }
-  #card.show ~ #lvl, #card.show ~ #hint { visibility:hidden; }   /* (an open card: the road level buttons and the hint wait behind it) */
+  #card.show ~ #lvl, #card.show ~ #hint, #card.show ~ #nope { visibility:hidden; }   /* (an open card: the road level buttons and the hint wait behind it) */
 
   /* ============ build picker: a black sign of tiles ============ */
   .pickP { width:min(560px, 94vw); max-height:84vh; }
@@ -477,6 +493,7 @@
     .tb:hover, .slot:hover, .trow .tb:hover { transform:none; } .tb:hover { --bg:var(--asphalt); } .tb.main:hover { --bg:var(--yellow); } .slot:hover { --bg:var(--asphalt); }
     .tileBtn:not(.on):hover, #tools button:not(.on):hover, #speed button:not(.on):hover, #lvl button:not(.on):hover, .seg button:not(.on):hover, .dark .btns button:hover, #pickList button:hover, #chalList .ch:hover, .slot .sa button:hover, .slotHead button:hover, #undoBtn:hover, #scanX:hover, .pickHead .x:hover { background:var(--tile); }
     .tileBtn:not(.on):hover, .slotHead button:hover, #undoBtn:hover { background:var(--asphalt); }
+    #tools button kbd, #viewBtn kbd { display:none; }   /* (keyboard shortcuts: desktop only) */
     #pickList button.svc:hover { background:var(--blue); } #pickList button.land:hover { background:var(--green); } #card .cb button:not(.y):not(.rep):hover { background:var(--ink); } .btns button:not(.main):hover { background:var(--green-d); } .dark .btns button:not(.main):hover { background:var(--tile); }
   }
 </style>
@@ -514,6 +531,7 @@
 <div id="scan" class="sign"><div class="sh"><i></i><span>SCANNER</span><button id="scanX" aria-label="Close the scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="scanList"></div></div>
 <div id="lvl"><button data-lv="0">Street</button><button data-lv="1">Overpass</button><button data-lv="-1">Underpass</button></div>
 <div id="hint"></div>
+<div id="nope"><b class="sign"></b></div>
 <div id="toast" class="sign"></div>
 <div id="coach" class="sign"><span id="coachTxt"></span><button id="coachSkip">Skip</button></div>
 <svg id="coachArrow" viewBox="0 0 24 24"><path d="M12 22 3 11h5V2h8v9h5z" fill="#f5c000" stroke="#121314" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -528,7 +546,7 @@
     <button data-tool="oneway" aria-label="One way"><kbd>5</kbd><svg viewBox="0 0 24 24"><path d="M3 12h16M14 7l5 5-5 5"/></svg>One-way</button>
     <button data-tool="lanes" aria-label="Lanes"><kbd>6</kbd><svg viewBox="0 0 24 24"><path d="M3 21 6 3M21 21 18 3M12 4v2.5M12 10v2.5M12 16v2.5"/><path d="M8.5 17.5v-5l-1.8 1.8M8.5 12.5l1.8 1.8"/></svg>Lanes</button>
     <button data-tool="erase" aria-label="Remove"><kbd>7</kbd><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>Remove</button>
-    <button id="viewBtn" aria-label="Traffic view"><svg viewBox="0 0 24 24"><path d="M3 18h5M11 18h3M17 18h4M3 12h9M15 12h6M3 6h3M9 6h12"/></svg>Traffic</button>
+    <button id="viewBtn" aria-label="Traffic view"><kbd>T</kbd><svg viewBox="0 0 24 24"><path d="M3 18h5M11 18h3M17 18h4M3 12h9M15 12h6M3 6h3M9 6h12"/></svg>Traffic</button>
   </div>
   <div class="sep"></div>
   <div id="speed">
@@ -659,6 +677,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=79"></script>
+<script type="module" src="game.js?v=80"></script>
 </body>
 </html>
