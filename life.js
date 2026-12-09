@@ -3,6 +3,7 @@
 import { along, closestOnPoly, halfW, WALK_W } from './net.js';
 import { DAY, BLOCK } from './city.js';
 import { createParking } from './parking.js';
+import { createMood, MOOD } from './mood.js';
 
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const pickH = (list, a, b, c) => list[Math.floor(hash(a, b, c) * list.length) % list.length];
@@ -46,6 +47,9 @@ export const BIZ = {
   // the stadium (the top of the milestone ladder): on game days the fans drive in, buy tickets, and all leave at once
   stadium: { name: 'Stadium', kind: 'big', fw: 84, fd: 72, h: 15, jobs: [12, 18, 26, 36, 48], rate: 0, spend: 0, ticket: 14, cap: 900, hours: [10, 23], cost: 9000, up: 4800, upkeep: 180, rung: 'stadium',
     titles: ['General Manager', 'Operations Manager', 'Usher', 'Ticket Seller', 'Concessions', 'Groundskeeper', 'Security'], names: ['Hill Country Stadium', 'Lone Star Field', 'Bluebonnet Park', 'Cedar Bowl'] },
+  // a park (round 47): grass, paths, a pavilion and a playground; homes near one are happier (more so as it's upgraded)
+  park: { name: 'Park', kind: 'park', svc: 1, fw: 40, fd: 34, h: .3, jobs: [1, 2, 2, 3, 3], rate: 0, spend: 0, hours: [6, 22], cost: 800, up: 500, upkeep: 60,
+    titles: ['Park Ranger', 'Groundskeeper', 'Groundskeeper'], names: ['Pecan Grove Park', 'Live Oak Park', 'Cedar Creek Park', 'Mesquite Flats Park', 'Town Square Park', '{L} Memorial Park', 'Prairie Dog Park', 'Two Creeks Park'] },
   // civic buildings: the town pays their upkeep; nobody shops there
   post: { name: 'Post Office', kind: 'office', svc: 1, fw: 20, fd: 18, h: 5.2, jobs: [3, 5, 7, 9, 12], rate: 0, spend: 0, hours: [8.5, 17], cost: 1400, up: 900, upkeep: 90, pop: 40,
     titles: ['Postmaster', 'Supervisor', 'Clerk', 'Mail Carrier', 'Mail Carrier', 'Mail Carrier'], names: ['Gridlock Post Office'] },
@@ -56,7 +60,7 @@ export const BIZ = {
   school: { name: 'School', kind: 'office', svc: 1, fw: 50, fd: 30, h: 6, jobs: [8, 12, 16, 22, 28], rate: 0, spend: 0, hours: [7, 16], cost: 3600, up: 2000, upkeep: 300, pop: 45,
     titles: ['Principal', 'Assistant Principal', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Teacher', 'Counselor', 'Nurse', 'Custodian', 'Cafeteria Cook', 'Bus Driver', 'Crossing Guard'], names: ['Bluebonnet Elementary', 'Pecan Creek Elementary', 'Live Oak Elementary', 'Cedar Hills Elementary'] },
 };
-export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'school', 'police', 'fire', 'hospital', 'stadium'];
+export const BUILD_ORDER = ['diner', 'cafe', 'salon', 'gas', 'auto', 'hardware', 'grocery', 'office', 'bank', 'market', 'post', 'library', 'church', 'park', 'school', 'police', 'fire', 'hospital', 'stadium'];
 // the milestone ladder: each rung unlocks a tool or a building once the town has grown by d people since it was founded
 // (towns start with 30-45), or a little sooner (80 % of that) if it has kept the gridlock sign under jam for the whole of
 // the last game day. Paced so a new town gets the first in about 5 minutes and the tenth in about 3 hours at normal speed
@@ -91,6 +95,8 @@ export function createLife(net, city, seed = 1) {
     day: null, dayN: 0, goalI: 0, feed: [], events: [], hireT: 0, sliceI: 0, earnT: 0, bought: 0 };
   const newDay = () => ({ biz: 0, tax: 0, fines: 0, upkeep: 0, spent: 0, trips: 0, late: 0, crashes: 0, skids: 0, stops: 0, arrests: 0, robberies: 0, fans: 0, bonus: 0 });
   L.day = newDay();
+  L.vac = new Map(); L.gen = new Map();   // empty homes (person id -> when their family moved out); how many families have lived there since (new names)
+  L.mood = createMood(L, net, city);      // happiness, reputation, moving out and in (mood.js)
   L.park = createParking(net, city);   // cars in the parking lots
   net.lotWait = (car, x, z) => {   // (it couldn't drive straight in to a stall: wait on the street, back from the driveway)
     if (car.lwT != null && net.time - car.lwT < .5) return car.lw;
@@ -105,11 +111,11 @@ export function createLife(net, city, seed = 1) {
 
   // ---------- people from homes ----------
   function makePerson(b, k) {
-    const id = b.id * 256 + k, h = (n) => hash(b.id, k, n * 31 + seed);
-    const ln = k > 0 && h(1) < .7 && b.kind === 'house' ? (L.people.get(b.id * 256) || {}).ln || pickH(LAST, b.id, 0, seed) : pickH(LAST, b.id, k, seed + 3);
+    const id = b.id * 256 + k, g = L.gen.get(id) || 0, sd = g ? seed + g * 7919 : seed, h = (n) => hash(b.id, k, n * 31 + sd);   // (g: a family that moved in later: new names)
+    const ln = k > 0 && h(1) < .7 && b.kind === 'house' ? (L.people.get(b.id * 256) || {}).ln || pickH(LAST, b.id, 0, sd) : pickH(LAST, b.id, k, sd + 3);
     const kid = b.kind === 'house' && k >= 2 && h(2) < .75;
     const age = kid ? 5 + Math.floor(h(3) * 13) : 19 + Math.floor(Math.pow(h(3), 1.3) * 64);
-    return { id, home: b.id, fn: pickH(FIRST, b.id, k, seed + 7), ln, age, kid, ret: age >= 67,
+    return { id, home: b.id, fn: pickH(FIRST, b.id, k, sd + 7), ln, age, kid, ret: age >= 67,
       ins: h(4) < .82, reg: h(5) < .9, temper: h(6), carK: h(7), carC: h(8), lead: .45 + h(9) * .5,
       work: 0, rank: -1, state: 'in', at: b.id, since: now(), until: 0, back: 0, why: 'home', lunchDay: -1, workDay: -1, car: null, walk: null, late: 0 };
   }
@@ -125,9 +131,12 @@ export function createLife(net, city, seed = 1) {
     const want = new Set();
     for (const b of city.buildings) {
       if (b.biz) { const B = BIZ[b.biz.t]; b.jobs = B.jobs[b.biz.lvl - 1]; b.biz.staff = (b.biz.staff || []).filter(id => L.people.has(id)); if (!b.biz.name) b.biz.name = bizName(b); }
-      for (let k = 0; k < b.res; k++) { const id = b.id * 256 + k; want.add(id); if (!L.people.has(id)) { const p = makePerson(b, k); L.people.set(id, p); fresh.push(p); } }
+      for (let k = 0; k < b.res; k++) { const id = b.id * 256 + k; if (L.vac.has(id)) continue; want.add(id); if (!L.people.has(id)) { const p = makePerson(b, k); L.people.set(id, p); fresh.push(p); } }
     }
-    for (const [id, p] of L.people) if (!want.has(id)) { leaveJob(p); L.people.delete(id); }
+    for (const [id, p] of L.people) if (!want.has(id)) { leaveJob(p); unpark(p); L.people.delete(id); }
+    for (const id of [...L.vac.keys()]) { const b = L.bmap.get(Math.floor(id / 256)); if (!b || id % 256 >= b.res) { L.vac.delete(id); L.gen.delete(id); } }
+    for (const id of L.gen.keys()) if (!L.bmap.has(Math.floor(id / 256))) L.gen.delete(id);
+    L.mood.prune();
     for (const p of L.people.values()) {
       if (p.work && !(L.bmap.get(p.work) || {}).biz) { p.work = 0; p.rank = -1; }
       if (p.state === 'in' && !L.bmap.has(p.at)) { p.at = p.home; }
@@ -169,7 +178,31 @@ export function createLife(net, city, seed = 1) {
   L.openJobs = () => { let n = 0; for (const b of city.buildings) if (b.biz) n += Math.max(0, b.jobs - b.biz.staff.length); return n; };
   L.jobless = () => { let n = 0; for (const p of L.people.values()) if (!p.work && !p.kid && !p.ret) n++; return n; };
   // how many more homes the town wants: people move in when there's work
-  L.wantHomes = () => Math.max(0, Math.ceil((L.openJobs() - L.jobless()) / 2.2));
+  L.wantHomes = () => L.mood.rep < MOOD.noUp ? 0 : Math.max(0, Math.ceil((L.openJobs() - L.jobless()) / 2.2) - L.mood.vacantHouseholds());   // (nobody new comes to a town with a bad name; empty homes fill first)
+  // a household moves out (unhappy for too long): the home stands empty, a moving truck drives off out of town
+  L.moveOut = function (b, ps, why) {
+    if (!ps.length) return;
+    for (const p of ps) L.vac.set(p.id, L.T);
+    const fam = b.kind === 'house' && ps.length > 1 ? 'The ' + ps[0].ln + (/(s|x|z|ch|sh)$/.test(ps[0].ln) ? 'es' : 's') : ps[0].fn + ' ' + ps[0].ln;
+    L.events.push({ k: 'moveout', who: fam, addr: L.address(b), why, bid: b.id });
+    L.feedPush('move', fam + ' moved out of ' + L.address(b), [b.x, b.z]);
+    L.sync();
+    const X = L.exits(); if (!X.length || !b.e) return;
+    const R = Math.random, g = { id: -(++guestN), guest: true, fn: ps[0].fn, ln: ps[0].ln, age: ps[0].age, ins: true, reg: true, temper: .3, carK: .965, carC: R(), state: 'in', at: b.id, why: 'leave', mover: true };
+    L.guests.set(g.id, g); guestTrip(g, b, X[Math.floor(R() * X.length)]);
+  };
+  // a new family moves in to an empty home (a whole house, or one flat)
+  L.moveIn = function () {
+    let id = null; for (const [v, t] of L.vac) if (L.T - t >= DAY * MOOD.emptyDays) { id = v; break; }   // (on the market a while first)
+    if (id == null) return false;
+    const b = L.bmap.get(Math.floor(id / 256)); if (!b) { L.vac.delete(id); return false; }
+    const ids = b.kind === 'house' ? [...L.vac.keys()].filter(v => Math.floor(v / 256) === b.id) : [id];
+    for (const v of ids) { L.vac.delete(v); L.gen.set(v, (L.gen.get(v) || 0) + 1); }
+    L.sync();
+    const p = L.people.get(ids[0]); if (p) L.events.push({ k: 'movein', who: b.kind === 'house' && ids.length > 1 ? 'The ' + p.ln + ' family' : p.fn + ' ' + p.ln, addr: L.address(b), bid: b.id });
+    return true;
+  };
+  L.residents = b => { let n = 0; for (let k = 0; k < b.res; k++) if (!L.vac.has(b.id * 256 + k)) n++; return n; };
 
   // ---------- where things are ----------
   // the door of a building and the sidewalk spot in front of it
@@ -369,6 +402,7 @@ export function createLife(net, city, seed = 1) {
   function go(p, to, why) {
     const A = L.bmap.get(p.at), B = L.bmap.get(to);
     if (!A || !B) return;
+    p.cmT = why === 'work' && p.at === p.home && !p.guest ? now() : null;   // (the commute: from leaving home to walking in at work)
     if (A === B) { arrive(p, to, why); return; }
     const dA = D(A), dB = D(B); if (!dA || !dB) return;
     const d = Math.hypot(A.x - B.x, A.z - B.z);
@@ -427,6 +461,7 @@ export function createLife(net, city, seed = 1) {
     }
     if (why === 'school') p.until = now() + Math.max(.5, 15.2 - L.hour()) / 24 * DAY;   // home time at a quarter past three
     if (why === 'church') p.until = now() + Math.max(.5, 11.8 - L.hour()) / 24 * DAY;
+    if (why === 'work' && p.cmT != null && !p.guest) { L.mood.commute(p, now() - p.cmT, p.cmGave); p.cmT = null; p.cmGave = false; }
     if (why === 'work' && p.workDay !== L.dayNum()) { const sh = L.shift(p); if (sh) { const h = L.hour(), late = ((h - sh[0]) % 24 + 24) % 24; if (late > .25 && late < 8) { p.late = late; L.day.late++; } else p.late = 0; } }
   }
   function addCash(b, c) {
@@ -471,7 +506,7 @@ export function createLife(net, city, seed = 1) {
     const p = car.pid && L.people.get(car.pid); if (!p || p.car !== car) return;
     const to = p.dest, B = L.bmap.get(to); p.car = null;
     if (!B) { p.state = 'in'; p.at = p.home; return; }
-    if (car.gave) { L.day.late++; arrive(p, to, p.why); return; }
+    if (car.gave) { L.day.late++; p.cmGave = true; arrive(p, to, p.why); return; }
     const dB = D(B); if (!dB) { arrive(p, to, p.why); return; }
     if (car.cyclist) { arrive(p, to, p.why); return; }   // (a bike: off at the door)
     if (parkAndWalk(p, car, B, p.why)) return;   // (a business's or an apartment block's lot, or the driveway at home)
@@ -670,6 +705,10 @@ export function createLife(net, city, seed = 1) {
   function stroll(p) {
     if (net.rain > .2) return;   // (not in the rain)
     const A = D(L.bmap.get(p.home)); if (!A) return;
+    const hm = L.bmap.get(p.home); let pk = null, pd = 520;
+    for (const b of city.buildings) if (b.biz && b.biz.t === 'park') { const d = Math.hypot(b.x - hm.x, b.z - hm.z); if (d < pd) { pd = d; pk = b; } }
+    const P = pk && hash(p.id, Math.floor(now()), seed + 47) < .65 && D(pk);   // (a park not far off: most walks go there and back)
+    if (P) { const o = 1.75 + hash(p.id, 5, seed) * .95, out = walkRoute(A, P, o), back = walkRoute(P, A, o); if (out && back) { startWalk(p, out.concat(back.slice(1)), p.home, 'walk'); return; } }
     const E = [...net.edges.values()].filter(e => !e.ring && !e.lv && e.len > 30 && Math.hypot(e.cx - A.walk[0], e.cz - A.walk[1]) < 260); if (!E.length) return;
     const e = E[Math.floor(hash(p.id, Math.floor(now()), seed) * E.length)], s = e.len * (.2 + hash(p.id, 2, Math.floor(now())) * .6);
     const mid = { e, s, side: hash(p.id, 3, Math.floor(now())) < .5 ? 1 : -1 }; mid.walk = swPt(e, s, mid.side, 2.2); mid.door = mid.walk; mid.path = [mid.walk];
@@ -731,21 +770,23 @@ export function createLife(net, city, seed = 1) {
     L.park.step(dt);
     L.hireT += dt; if (L.hireT > 3) { L.hireT = 0; hire(); }
     L.earnT += dt; if (L.earnT >= 1) { earn(L.earnT); L.earnT = 0; }
+    L.mood.step(dt);
     // midnight: the day's books (the first midnight of a new game or after a load too: only a jump of days, like a
     // challenge setting its clock, skips them)
     const d = L.dayNum(); if (d !== L.dayN) { const was = L.dayN; L.dayN = d; if (was >= 0 && (L.started || d === was + 1)) L.events.push({ k: 'day', day: was + 1, sum: settle() }); L.started = true; }
   };
   function settle() {
     let tax = 0, upkeep = 0;
-    for (const b of city.buildings) { if (b.res) tax += b.res * (b.kind === 'house' ? 9 : 7); if (b.biz && BIZ[b.biz.t].upkeep) upkeep += BIZ[b.biz.t].upkeep * (1 + (b.biz.lvl - 1) * .35); }
+    for (const b of city.buildings) { if (b.res) tax += L.residents(b) * (b.kind === 'house' ? 9 : 7); if (b.biz && BIZ[b.biz.t].upkeep) upkeep += BIZ[b.biz.t].upkeep * (1 + (b.biz.lvl - 1) * .35); }
     tax = Math.round(tax); upkeep = Math.round(upkeep);
     L.coins += tax - upkeep; L.day.tax += tax; L.day.upkeep += upkeep;
-    const sum = { ...L.day, people: L.people.size, net: Math.round(L.day.biz + L.day.tax + L.day.fines + (L.day.bonus || 0) - L.day.upkeep - L.day.spent) };
+    const sum = { ...L.day, people: L.people.size, mood: L.mood.settle(), net: Math.round(L.day.biz + L.day.tax + L.day.fines + (L.day.bonus || 0) - L.day.upkeep - L.day.spent) };
     L.day = newDay();
     return sum;
   }
   // where someone is and what they're doing, in words
   L.doing = function (p) {
+    if (p.guest && p.mover) return 'Moving away';
     if (p.guest) return p.state === 'drive' ? (p.why === 'through' ? 'Passing through town' : p.why === 'leave' ? 'Leaving town' : 'Driving to ' + ((p.dest && p.dest.biz && p.dest.biz.name) || 'town')) : p.state === 'walk' ? 'Walking in to ' + ((L.bmap.get(p.walk && p.walk.to) || {}).biz || {}).name : 'Shopping at ' + ((L.bmap.get(p.at) || {}).biz || {}).name;
     const nm = id => { const b = L.bmap.get(id); return b ? (b.biz ? b.biz.name : id === p.home ? 'home' : 'a friend\'s place') : 'somewhere'; };
     if (p.state === 'drive') return p.why === 'work' ? 'Driving to work' : p.why === 'home' ? 'Driving home' : p.why === 'lunch' ? 'Driving to lunch' : 'Driving to ' + nm(p.dest);
@@ -812,10 +853,12 @@ export function createLife(net, city, seed = 1) {
   // ---------- saving ----------
   L.hireNow = () => hire();
   L.serialize = () => ({ coins: Math.round(L.coins), budget: L.budget, goalI: L.goalI, bought: L.bought, stat: L.stat, day: L.day, dayN: L.dayN, rung: L.rung, jamH: L.jamH, pop0: L.pop0,
+    vac: [...L.vac], gen: [...L.gen], mood: L.mood.serialize(),
     jobs: city.buildings.filter(b => b.biz).map(b => [b.id, b.biz.staff]) });
   L.load = function (d) {
     L.coins = d.coins; L.budget = d.budget ?? null; L.goalI = d.goalI || 0; L.bought = d.bought || 0; L.stat = Object.assign(L.stat, d.stat || {}); if (d.day) L.day = Object.assign(newDay(), d.day);
     for (const [bid, staff] of d.jobs || []) { const b = city.buildings.find(o => o.id === bid); if (b && b.biz) b.biz.staff = staff; }
+    L.vac = new Map((d.vac || []).map(v => Array.isArray(v) ? v : [v, 0])); L.gen = new Map(d.gen || []); L.mood.load(d.mood);   // (before sync: nobody is made for an empty home)
     L.sync();
     for (const b of city.buildings) if (b.biz) for (const id of b.biz.staff) { const p = L.people.get(id); if (p) p.work = b.id; }
     L.placeAll();

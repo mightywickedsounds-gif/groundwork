@@ -891,6 +891,21 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 47: happiness, parks, and people moving out
+
+The town now has a reputation: how happy the people living in it are. It shows as **Happy** on the green sign next to Flow.
+
+- **What makes people happy or unhappy:** each resident gets a score out of 100. Long commutes to work hurt the most (a trip that takes over about 22 minutes starts to count, and over an hour is miserable). A wide or busy road right outside the house is noisy (more lanes, a turn lane, an avenue or an overpass make it worse, and it fades over about 70 m). A crash near home upsets the street for a day or two. A police ticket of their own stings for two days. A park within a few minutes' walk makes people happier, and more so once it's upgraded.
+- **Parks:** there's a new Park in the Build list (800 coins, 60 a day to keep up). It has a path round it, a picnic pavilion, a playground with a slide and swings, benches, and oaks and cedars. People going for an evening walk head there if one is close. Homes up to about 230 m away get the benefit.
+- **Tap a person:** their card now says how they feel (Happy, Content, Unhappy, Miserable, or Thinking of moving out) and their one-line opinion, for example "My commute takes 22 minutes", "The traffic on Pecan St keeps me up at night", "I got a 160 ticket for speeding" or "I love the walk to Live Oak Park".
+- **Moving out:** a household that stays miserable for a game day and a half packs up and leaves. A moving truck drives off out of town, and the house (or flat) stands empty with no tax coming in. A warning pops up when it happens. Tapping the home shows "Empty: for sale". After half a day empty, a new family with new names moves in, as long as the town's happiness is at least 45%. Below 40%, no new families come to town at all, so growth stops until things improve.
+- **Day summary:** it now shows the day's happiness, how many moved out and in, and the worst complaint of the day with who said it and where they live.
+- Challenge towns keep their people: nobody moves in or out there, so every try is the same.
+
+In the 10-day money test (a typical player who doesn't build parks), happiness starts around 67% and drifts down to about 51% by day 10 as commutes lengthen. A handful of families move out each day after day 5 and about as many move in. The money checks all still pass.
+
+Tests after round 47: the new `mood` test (each cause of happiness, opinions, moving out and in, the moving truck, saves with empty homes, old saves, the day's worst complaint, the park) passes, and so do `life`, `sim`, `law`, `events`, `ladder`, `challenges`, `lanes`, `build` (0 crossings without a junction), `bridge`, `grow`, `lots`, `siren` and `econ`. `rain` fails two of its checks, exactly as it does on the version before this round (same numbers), so that isn't caused by this round. BROWSER_LINE
+
 ### Round 46: money balance (and two money bugs)
 
 A new test, `node tests/econ.mjs`, plays 10 game days (about an hour of play at normal speed) the way a typical player does. It taps the coins on the shops every minute or so and follows the goal sign. It fixes the worst jam with whatever is unlocked, buys land or adds a street when the town is full, and otherwise mostly upgrades shops and opens new kinds. It always has one thing it wants next and saves up for it. Police and town events run as they do in the game. The test prints the coins every 3 game hours, income by source (shops, tax, fines, event bonuses, goals), upkeep, what the money went on, and how long it saved for each purchase. Then it checks the balance.

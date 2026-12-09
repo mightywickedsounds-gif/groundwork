@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=74","./city.js":"./city.js?v=74","./draw.js":"./draw.js?v=74","./sky.js":"./sky.js?v=74","./life.js":"./life.js?v=74","./police.js":"./police.js?v=74","./scenery.js":"./scenery.js?v=74","./parking.js":"./parking.js?v=74","./layout.js":"./layout.js?v=74","./sound.js":"./sound.js?v=74","./rail.js":"./rail.js?v=74","./country.js":"./country.js?v=74","./events.js":"./events.js?v=74","./challenges.js":"./challenges.js?v=74"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=75","./city.js":"./city.js?v=75","./draw.js":"./draw.js?v=75","./sky.js":"./sky.js?v=75","./life.js":"./life.js?v=75","./police.js":"./police.js?v=75","./scenery.js":"./scenery.js?v=75","./parking.js":"./parking.js?v=75","./layout.js":"./layout.js?v=75","./sound.js":"./sound.js?v=75","./rail.js":"./rail.js?v=75","./country.js":"./country.js?v=75","./events.js":"./events.js?v=75","./challenges.js":"./challenges.js?v=75","./mood.js":"./mood.js?v=75"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -33,7 +33,7 @@
   #hud .top { display:flex; align-items:center; gap:10px; }
   #clock { font-size:34px; font-weight:900; letter-spacing:-.01em; line-height:1; padding-top:3px; }
   #day { background:var(--white); color:var(--green); font-weight:900; font-size:13px; padding:4px 7px 2px; border-radius:5px; }
-  #stats { margin-top:9px; display:grid; grid-template-columns:repeat(4, auto); gap:2px 16px; font-size:11.5px; }
+  #stats { margin-top:9px; display:grid; grid-template-columns:repeat(5, auto); gap:2px 14px; font-size:11.5px; }
   #stats b { display:block; font-size:19px; font-weight:800; line-height:1.05; }
   #stats span { opacity:.78; }
   #grow { margin-top:10px; padding-top:9px; border-top:2px solid rgba(246,246,241,.85); font-size:12px; display:flex; align-items:center; gap:10px; }
@@ -287,6 +287,10 @@
   #daySum .rows span { opacity:.85; }
   #daySum .rows b { text-align:right; }
   #daySum .rows .tot { border-top:2px solid #e6e8df; padding-top:6px; font-size:19px; font-weight:900; opacity:1; }
+  #daySum .rows .gripe { grid-column:1 / -1; border-top:2px solid #e6e8df; padding-top:7px; margin-top:2px; }
+  #daySum .rows .gripe b { display:block; text-align:left; font-size:16px; }
+  #daySum .rows .gripe small { display:block; font-size:13px; font-weight:800; opacity:.85; margin-top:3px; }
+  #card .say { margin-top:9px; font-size:13.5px; font-weight:800; }
   #daySum .rows { column-gap:0; } #daySum .rows span { padding-right:14px; }   /* (the line over the total runs straight across, no gap between the columns) */
   @media (max-width:760px) {
     #card { left:8px; right:8px; width:auto; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 80px); padding:12px 13px; }
@@ -361,7 +365,7 @@
   #jam { width:190px; padding:9px 13px 11px; } #jamLbl { font-size:13px; } #jamLbl b { font-size:18px; } #jamBar { height:9px; margin-top:6px; }
   #scan { top:calc(max(12px, env(safe-area-inset-top)) + 78px); }
   /* the card while following someone: just who and what, out of the way */
-  #card.mini .rows, #card.mini .staff, #card.mini .sub, #card.mini .lvl { display:none; }
+  #card.mini .rows, #card.mini .say, #card.mini .staff, #card.mini .sub, #card.mini .lvl { display:none; }
   #card.mini { padding:9px 11px 9px; width:300px; }
   #card.mini .ch h4 { font-size:16px; }
   #card.mini .doing { margin-top:6px; padding:5px 8px 3px; font-size:12.5px; }
@@ -460,6 +464,7 @@
     <div><b id="sJobs" class="num">0</b><span>Jobs</span></div>
     <div><b id="sCars" class="num">0</b><span>Cars</span></div>
     <div><b id="sFlow" class="num">100%</b><span>Flow</span></div>
+    <div><b id="sHappy" class="num">72%</b><span>Happy</span></div>
   </div>
   <div id="goal"><span class="gl">GOAL</span><span id="goalTxt"></span><span id="goalPay" class="num"></span></div>
   <div id="next"><span class="gl">NEXT</span><span id="nextTxt"></span></div>
@@ -625,6 +630,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=74"></script>
+<script type="module" src="game.js?v=75"></script>
 </body>
 </html>

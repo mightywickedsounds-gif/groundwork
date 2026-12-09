@@ -233,7 +233,7 @@ export function buildScenery(net, city, life, Q, MM = null) {
     const wl = new THREE.LineSegments(g, MAT.wire || (MAT.wire = new THREE.LineBasicMaterial({ color: 0x4a4a48 }))); G.add(wl); G.userData.wires = wl; G.userData.wireList = wires;   // (hidden from far away: a hairline at any distance)
   }
   // shop signs
-  const sl = B.filter(b => b.biz && b.e).slice(0, 256);
+  const sl = B.filter(b => b.biz && b.e && b.kind !== 'park').slice(0, 256);
   if (sl.length && typeof document !== 'undefined') {
     const A = signAtlas(sl.map(b => ({ name: b.biz.name, t: b.biz.t }))), pos = [], uv = [], idx = [], nor = [];
     sl.forEach((b, i) => {
