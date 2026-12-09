@@ -1706,7 +1706,6 @@ function hud() {
     const t = SET.clock === 24 ? String(H).padStart(2, '0') + ':' + mm : (H % 12 || 12) + ':' + mm + '<small>' + (H < 12 ? 'am' : 'pm') + '</small>';
     if (el._t !== t) { el._t = t; el.innerHTML = t; } }
   $('day').textContent = 'DAY ' + day; if ($('town').textContent !== S.name) $('town').textContent = S.name;
-  $('sCoins').textContent = money(life.budget ?? life.coins);
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
   $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%'; $('sHappy').textContent = Math.round(life.mood.rep) + '%';
   const g = life.goal(); $('goalTxt').textContent = g.txt; $('goalPay').textContent = g.pay ? '+' + money(g.pay) : '';
@@ -1714,14 +1713,47 @@ function hud() {
   else { const r = life.next(), t = r ? r.name + ': ' + needTxt(r) : ''; if ($('nextTxt').textContent !== t) $('nextTxt').textContent = t; $('next').classList.toggle('done', !r); }
   { const gl = S.chal ? 'TIME' : 'NEXT', el = $('next').querySelector('.gl'); if (el.textContent !== gl) el.textContent = gl; }
   lockUI();
-  $('jamPct').textContent = Math.round(S.meter * 100) + '%';
-  $('jamBar').querySelector('i').style.width = (S.meter * 100) + '%';
-  $('jamBar').className = S.meter > .7 ? 'bad' : S.meter > .4 ? 'warn' : '';
+  hudFx();
   { const ev = events.current(), el = $('jamEv'), on = ev && ev.state !== 'soon', miss = on && ev.peak >= ev.jam;
     el.classList.toggle('show', !!ev); el.classList.toggle('miss', !!miss);
     $('jamMark').style.display = on ? 'block' : 'none';
     if (ev) { $('jamMark').style.left = (ev.jam * 100) + '%'; const nm = EVENTS[ev.k].code, t = !on ? evClock(((ev.at / DAY) % 1) * 24) : 'under ' + Math.round(ev.jam * 100) + '%';
       if ($('jamEvName').textContent !== nm) $('jamEvName').textContent = nm; if ($('jamEvTxt').textContent !== t) $('jamEvTxt').textContent = t; } }
+}
+
+// the coin number counts to its new total (a +45 / -120 tag slides off beside it) and the gridlock needle eases;
+// the jam sign shakes once when the needle crosses into the red. Every frame, in real time (also while paused).
+// hfx.snap = jump straight to the numbers (a town loaded or swapped, the title screen).
+// (timed by the clock, not the frame step, so a slow frame doesn't stretch it out)
+const hfx = { coins: 0, seen: 0, from: 0, to: 0, t0: 0, meter: 0, red: false, snap: true, tag: 0, tagT: 0, tagEnd: 0, txt: '', jam: '', cls: '', last: 0 };
+const COUNT_MS = 600;
+function hudFx() {
+  const want = life.budget ?? life.coins, m = S.meter, now = performance.now(), dt = Math.min(.5, Math.max(0, (now - (hfx.last || now)) / 1000)); hfx.last = now;
+  if (hfx.snap || titleUp) { hfx.coins = hfx.seen = hfx.from = hfx.to = want; hfx.meter = m; hfx.red = m > .7; hfx.snap = false; }
+  else {
+    // money in or out: a tag with the amount (amounts arriving close together add up on one tag)
+    const d = want - hfx.seen;
+    if (Math.abs(d) >= 1) {
+      const el = $('coinTag'), live = now < hfx.tagT + 500 && Math.sign(d) === Math.sign(hfx.tag);
+      hfx.tag = live ? hfx.tag + d : d; hfx.seen = want;
+      el.firstChild.textContent = (hfx.tag > 0 ? '+' : '-') + money(Math.abs(Math.round(hfx.tag)));
+      el.classList.toggle('minus', hfx.tag < 0);
+      if (!live) { hfx.tagT = now; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+      hfx.tagEnd = now + 1300;
+    }
+    if (hfx.tagEnd && now > hfx.tagEnd) { hfx.tagEnd = 0; $('coinTag').classList.remove('show'); }
+    // count quickly to the new total (0.6 s, easing out, whatever the size; a new change carries on from where it is)
+    if (want !== hfx.to) { hfx.from = hfx.coins; hfx.to = want; hfx.t0 = now; }
+    { const k = Math.min(1, (now - hfx.t0) / COUNT_MS); hfx.coins = hfx.from + (hfx.to - hfx.from) * (1 - (1 - k) ** 3); }
+    hfx.meter += (m - hfx.meter) * (1 - Math.exp(-dt * 3)); if (Math.abs(m - hfx.meter) < .001) hfx.meter = m;
+    if (!hfx.red && hfx.meter > .7) { hfx.red = true; const j = $('jam'); j.classList.remove('shake'); void j.offsetWidth; j.classList.add('shake'); }
+    else if (hfx.red && hfx.meter < .65) hfx.red = false;
+  }
+  const t = money(hfx.coins); if (t !== hfx.txt) { hfx.txt = t; $('sCoins').textContent = t; }
+  const p = Math.round(hfx.meter * 100) + '%', w = (hfx.meter * 100).toFixed(1) + '%', c = hfx.meter > .7 ? 'bad' : hfx.meter > .4 ? 'warn' : '';
+  if (p !== $('jamPct').textContent) $('jamPct').textContent = p;
+  if (w !== hfx.jam) { hfx.jam = w; $('jamBar').querySelector('i').style.width = w; }
+  if (c !== hfx.cls) { hfx.cls = c; $('jamBar').className = c; }
 }
 
 // ---------------- first play: a small sign walks a new player through the first goals ----------------
@@ -2703,7 +2735,7 @@ $('resetBtn').onclick = () => {
 const HOME_CAM = { x: 0, z: 40, dist: 300, yaw: .55, pitch: .72 };
 // a different town is now on screen: drop what belonged to the last one (selection, undo, coach step) and redraw
 function townSwapped() {
-  select(null); seenNet = seenCity = -1; undoStack.length = 0; preEdit = null; undoT = 0; coach.step = null; setTool('');
+  select(null); hfx.snap = true; seenNet = seenCity = -1; undoStack.length = 0; preEdit = null; undoT = 0; coach.step = null; setTool('');
   if (S.cam) [cam.x, cam.z, cam.dist, cam.yaw, cam.pitch] = S.cam; else Object.assign(cam, HOME_CAM);
   placeCamera();
 }
@@ -2965,7 +2997,7 @@ function frame(now) {
   skidMat.opacity = .5 - .2 * U.uNight.value; updatePeds(rdt * (spd ? Math.min(2, spd) : 0)); drawSignals(); drawPedHeads(now / 1000); drawIdlers(now / 1000); tickSchoolZone(now / 1000); updateSparks(rdt); selTick(rdt); drawCoins(now / 1000); coachTick(rdt); updateFx(rdt * (spd ? 1 : 0), now / 1000);
   ovT += rdt; if (ovT > .5) { ovT = 0; paintOverlay(); }
   drawJams(now / 1000);
-  hudT += rdt; if (hudT > .25) { hudT = 0; hud(); }
+  hudT += rdt; if (hudT > .25) { hudT = 0; hud(); } hudFx();
   if (undoT > 0) undoT -= rdt; $('undoBtn').classList.toggle('show', undoT > 0 && !titleUp);
   sound.tick(rdt, soundWorld());
   cursor.material.opacity = .6 + .3 * Math.sin(now / 180);
