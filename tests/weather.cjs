@@ -19,6 +19,11 @@ const HOOKS = `
     follow(pid, dist, pitch) { select({ k: 'p', id: pid }); setFollow(pid); fly = null; cam.dist = dist; cam.pitch = pitch; placeCamera(); },
     frames(n, dt) { for (let i = 0; i < n; i++) { simStep(dt); selTick(dt); drawCars(); tickSpray(dt); } },
     look: LOOK, get spray() { return spray; },
+    // the street light with the most others round it (the best-lit stretch of town), and how many street lights are in view
+    lampSpot() { const H = lampsG && lampsG.userData.heads; if (!H || !H.length) return null; let best = H[0], bk = -1;
+      for (const a of H) { let k = 0; for (const b of H) if ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 < 3600) k++; if (k > bk) { bk = k; best = a; } } return { x: best[0], z: best[1], n: bk }; },
+    lampsInView() { const H = (lampsG && lampsG.userData.heads) || [], R = Math.min(650, cam.dist * 2 + 80); let k = 0;
+      for (const q of H) { const dx = q[0] - cam.x, dz = q[1] - cam.z; if (dx * dx + dz * dz <= R * R && inView(q[0], 3, q[1], 9)) k++; } return k; },
     wipers() { const out = []; for (const [k, m] of Object.entries(fleet)) { const a = m.geometry.attributes.aWheel; if (a) for (let i = 0; i < m.count; i++) out.push([k, a.getZ(i)]); } return out; },
     shot() { FT.render(); return document.getElementById('view').toDataURL('image/png'); },
     lum() { FT.render(); const c = document.getElementById('view'), w = 160, h = Math.round(160 * c.height / c.width), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
@@ -115,11 +120,14 @@ const HOOKS = `
         const c = FT.net.cars.find(c => c.pid === pid); FT.closeCam(c.x + c.hx * b - c.hz * 1.2, (c.y || 0) + up, c.z + c.hz * b + c.hx * 1.2, c.x, (c.y || 0) + 1.1, c.z); FT.render(); const u = FT.wt.shot(); FT.closeCam(); return u; }, [pid, b, up]));
       await p.evaluate(() => { FT.select(null); FT.setSpeed(0); });
     }
-    // night in the rain: the lights shine back off the wet road
+    // night in the rain: the lights shine back off the wet road (looking at the best-lit stretch of town: every street
+    // light in view leaves its reflection, and the cars' lights add theirs)
     await view(mobile ? 70 : 55, .32);
     await p.evaluate(T0 => { FT.wt.force = () => ({ rain: .7, wet: 1, gloom: .95, storm: false }); FT.S.time = T0; FT.setHour(21.5); FT.water.q = NaN; FT.step(30); FT.render(); }, T0);
-    const gl = await p.evaluate(() => { FT.render(); return FT.glints.count; });
-    check(`${tag}: lights shine back off the wet road at night`, gl > 10, gl + ' reflections');
+    const ls = await p.evaluate(() => FT.wt.lampSpot());
+    if (ls) await p.evaluate(([s, d]) => FT.look(s.x, s.z, d, .7, .42), [ls, mobile ? 85 : 70]);
+    const [gl, lamps] = await p.evaluate(() => { FT.render(); FT.render(); return [FT.glints.count, FT.wt.lampsInView()]; });
+    check(`${tag}: lights shine back off the wet road at night`, lamps >= 3 && gl >= lamps, `${gl} reflections, ${lamps} street lights in view`);
     await save('4-night-rain', await p.evaluate(() => FT.wt.shot()));
     const dryNight = await p.evaluate(() => { FT.wt.force = () => ({ rain: 0, wet: 0, gloom: 0, storm: false }); FT.water.q = NaN; FT.render(); return FT.glints.count; });
     check(`${tag}: no reflections on a dry road`, dryNight === 0, dryNight + ' reflections');
