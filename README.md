@@ -904,7 +904,7 @@ The town now has a reputation: how happy the people living in it are. It shows a
 
 In the 10-day money test (a typical player who doesn't build parks), happiness starts around 67% and drifts down to about 51% by day 10 as commutes lengthen. A handful of families move out each day after day 5 and about as many move in. The money checks all still pass.
 
-Tests after round 47: the new `mood` test (each cause of happiness, opinions, moving out and in, the moving truck, saves with empty homes, old saves, the day's worst complaint, the park) passes, and so do `life`, `sim`, `law`, `events`, `ladder`, `challenges`, `lanes`, `build` (0 crossings without a junction), `bridge`, `grow`, `lots`, `siren` and `econ`. `rain` fails two of its checks, exactly as it does on the version before this round (same numbers), so that isn't caused by this round. BROWSER_LINE
+Tests after round 47: the new `mood` test (each cause of happiness, opinions, moving out and in, the moving truck, saves with empty homes, old saves, the day's worst complaint, the park) passes, and so do `life`, `sim`, `law`, `events`, `ladder`, `challenges`, `lanes`, `build` (0 crossings without a junction), `bridge`, `grow`, `lots`, `siren` and `econ`. The browser play test, the settings test, the offline test, the challenges browser test and the soak test (60 actions at desktop and phone size) pass too. Two older tests have checks that fail on the version before this round as well, so they aren't caused by it: `rain` fails two checks with exactly the same numbers, and `ladder`'s "nobody stays at the stadium after the game" check fails now and then on both versions (it plays with real dice).
 
 ### Round 46: money balance (and two money bugs)
 
