@@ -912,7 +912,9 @@ The weather now shows on the ground, on the cars and in the air, not just in the
 
 New test `node tests/weather.cjs [folder]` (desktop on the High setting, phone on Low) checks the water builds up in the rain and dries off afterwards (the puddles last longest, all dry by the next day), the lights shine in a wet road at night and not on a dry one, a car at speed throws up spray, the wipers sweep in the rain and park when it's dry, each lightning flash lasts a single frame (three at most) and brightens the whole picture, the reduced-motion glow, and that the fog comes on some mornings and is gone by 9, with pictures of each. `node tests/perf.cjs` can now measure in the rain, a storm or fog (`WX=rain`, `WX=storm`, `WX=fog`).
 
-TESTS_PLACEHOLDER
+Tests after round 55: the new `weather` test (34 checks at desktop and phone size) passes, and so do the screen-by-screen UI test, the `title`, `photo`, `settings` and `tactile` tests, the offline test, the browser play test, the challenges browser test and the soak test (150 actions at desktop and phone size: no errors, nothing broken, the town saves and reloads, and the objects on the graphics card don't pile up). The traffic and town tests (`sim`, `life`, `law`, `lanes`, `bridge`, `build` with 0 crossings without a junction, `rain`, `siren`, `grow`, `challenges`, `events`, `ladder`, `mood`, `lots`) pass; none of them loads a file this round changed. `cars` reports the same kinds of notes as the old code (they vary run to run). Two tests fail, and fail the same way with the game from before this round run the same way on this machine, so this round didn't cause them: `econ` (in the middle of the game a thing worth buying takes 8.7 game hours to save for on average, just over the test's limit of 8; the old code gives exactly the same result, as that test only plays the simulation, which this round didn't touch), and `hudfx` (two of its timing checks on the HUD's moving numbers fail on this slow test machine; the old code fails the same two and one more).
+
+SPEED_PLACEHOLDER
 
 ### Round 54: photo mode
 
