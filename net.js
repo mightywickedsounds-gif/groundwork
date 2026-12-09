@@ -852,7 +852,7 @@ export class Net {
 
   // ---------------- routing ----------------
   cost(l) {
-    let c = l.len / Math.max(1.2, Math.min(l.spd, l.vmax));
+    let c = l.len / Math.max(1.2, Math.min(l.spd, l.vmax, this.calm && l.edge && this.calm.has(l.edge.id) ? SCHOOL_V : 99));
     if (l.conn) { const n = l.node; c += n.sig ? (n.flash ? 9 : 7) : n.deg > 2 ? (l.prio ? .5 : 2.5) : 0; if (l.turn === 2) c += 2; }
     return c;
   }
@@ -1293,6 +1293,7 @@ export class Net {
       if (car.slowFor && this.time - car.slowFor < 4) v0 = Math.min(v0, 5.5);   // (lights and siren through a red: carefully)
       if (car.passing) v0 = Math.min(v0, 12);   // (threading past drivers pulled over: steadily)
       if (this.schoolOn && lane.edge && this.schoolEdges && this.schoolEdges.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // school zone: 20 mph while the lights flash
+      if (this.calm && lane.edge && this.calm.has(lane.edge.id)) v0 = Math.min(v0, SCHOOL_V);   // a 20 mph street (a challenge's slow Main St)
       // something on the road (events.js: cattle out on the highway): everyone through at a crawl (e.crawl = {s, r, v} along the edge)
       if (!lane.conn && lane.edge.crawl) { const cw = lane.edge.crawl, [z0, z1] = this.laneSpan(lane, cw.s - cw.r, cw.s + cw.r); if (car.s - car.len < z1) v0 = Math.min(v0, Math.sqrt(cw.v * cw.v + 2 * 1.4 * Math.max(0, z0 - car.s))); }
       if (lane.humpS && lane.humpS.length) for (const hs of lane.humpS) { const d = hs - car.s; if (d > -2 && d < 40) v0 = Math.min(v0, Math.sqrt(HUMP_V * HUMP_V + 2 * 1.6 * Math.max(0, d - 2))); }   // slow for the speed hump

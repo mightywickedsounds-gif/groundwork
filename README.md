@@ -891,6 +891,27 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 45: challenges
+
+A new **Challenges** button on the title screen opens six fixed towns, each with one job. They are the same town every time, so you can try them again and compare. Each one shows on the guide sign what you're aiming for and how you're doing, then ends with a result sign: up to 3 stars, your score and your best. Best scores and stars are kept on this device. A run in progress is kept too: quit to the title, and the list says "Carry on". Your own towns in the three slots are never touched. Challenges have no day summaries, no town events and no weather, and the town doesn't grow by itself (except in Grow to 500).
+
+- **Fix downtown:** the last council left a mess: no traffic lights, Main Street down to one lane each way with no turn lanes, and a lot of side streets made one-way. 3,000 coins to spend. Score = how well traffic flows from 7 am to 8 pm.
+- **School run:** 90 parents drive their children to school from all over town between 7 and 7:48 am. Score = how many get there by the 8:30 bell. The clock runs slowly that morning so you can watch and fix things as it happens. 3,500 coins.
+- **Highway bypass:** Main Street is 20 mph in this town, and 30 trucks come down the highway from both ends. Build a road round town that they'd rather take. Score = of the trucks that got through, the share that went round. Main Street itself can't be removed. 7,000 coins.
+- **No lights allowed:** a busy town with no traffic lights, and you can't build any. Roundabouts, lanes and one-ways are allowed. Score = flow, 7 am to 8 pm. 6,000 coins.
+- **Roundabout town:** stop signs everywhere, and roundabouts are the only traffic tool (no lights, one-ways, turn lanes or extra lanes). Score = flow. 5,000 coins.
+- **Grow to 500:** a small town with 12,000 coins. Reach 500 people as fast as you can, with no overpasses or underpasses. Score = days taken (fewer is better; 12 days at most).
+
+Menu: **Restart challenge** starts it again from the beginning. Tools a challenge doesn't allow show a padlock and say "Not in this challenge".
+
+**About the star lines:** they come from test runs (doing nothing, and simple fixes made by a script). Doing nothing never earns a star. They haven't been tested by real players yet, so some may turn out too easy or too hard. They are easy to change in `challenges.js`.
+
+**Also this round: save backups.** Each time a town loads fine, a copy of its save is kept. If a save ever gets damaged, the game loads that copy (and says so) instead of starting over, and keeps the damaged one aside rather than overwriting it.
+
+Other fixes: in the challenges, trucks and school drop-offs start directly instead of waiting in the town's queue of trips (they used to be starved by it).
+
+Tests: `node tests/challenges.mjs` (every challenge: same town every time, rules, budget, trucks, school, slow clock; `FULL=1` plays each to the end) and `node tests/challenges.cjs` (in the browser at desktop and phone size: the list, starting, rules, quit and carry on, result sign and best score, restart, Main St protected, a damaged save loading its backup).
+
 ### Round 44: town events that test your roads
 
 Now and then something happens in town that puts the roads to the test. Each one is called on the police scanner a game hour before it starts (tap the call to fly there), and the yellow gridlock sign shows it: an orange tag with its name, the time it starts, then the line to stay under, drawn as a red mark on the bar. If the gridlock sign stays left of that line for the whole event, the town gets a bonus. The bonus is bigger in a bigger town, and it shows on the day's summary as "Event bonus". If the sign goes over the line, the tag goes dark and the scanner says the bonus is lost.

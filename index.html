@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=72","./city.js":"./city.js?v=72","./draw.js":"./draw.js?v=72","./sky.js":"./sky.js?v=72","./life.js":"./life.js?v=72","./police.js":"./police.js?v=72","./scenery.js":"./scenery.js?v=72","./parking.js":"./parking.js?v=72","./layout.js":"./layout.js?v=72","./sound.js":"./sound.js?v=72","./rail.js":"./rail.js?v=72","./country.js":"./country.js?v=72","./events.js":"./events.js?v=72"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=73","./city.js":"./city.js?v=73","./draw.js":"./draw.js?v=73","./sky.js":"./sky.js?v=73","./life.js":"./life.js?v=73","./police.js":"./police.js?v=73","./scenery.js":"./scenery.js?v=73","./parking.js":"./parking.js?v=73","./layout.js":"./layout.js?v=73","./sound.js":"./sound.js?v=73","./rail.js":"./rail.js?v=73","./country.js":"./country.js?v=73","./events.js":"./events.js?v=73","./challenges.js":"./challenges.js?v=73"}}</script>
 <style>
   @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
@@ -422,6 +422,30 @@
     #coach { left:8px; right:58px; transform:none; top:calc(max(12px, env(safe-area-inset-top)) + 58px); font-size:14px; white-space:normal; padding:7px 7px 7px 12px; justify-content:space-between; }
     #hud.open ~ #coach { display:none; }
   }
+  /* challenges (round 45): the list on the title, the result sign */
+  .stars { display:flex; gap:2px; }
+  .stars i { width:18px; height:18px; display:block; color:#4a4f57; }
+  .stars i.on { color:var(--yellow); }
+  .stars svg { width:100%; height:100%; display:block; fill:currentColor; }
+  .stars.big { justify-content:center; gap:10px; margin:8px 0 4px; }
+  .stars.big i { width:54px; height:54px; color:rgba(0,0,0,.28); }
+  .stars.big i.on { color:var(--yellow); }
+  .chalP { width:min(520px, 94vw); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; }
+  #chalList { display:flex; flex-direction:column; gap:8px; }
+  #chalList .ch { display:flex; align-items:center; gap:12px; width:100%; padding:10px 12px; border:0; border-radius:10px; background:var(--tile); color:var(--white); font:inherit; text-align:left; cursor:pointer; }
+  #chalList .ch:hover { background:var(--tile2); }
+  #chalList .ci { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+  #chalList .ci b { font-size:16px; font-weight:900; }
+  #chalList .ci span { font-size:12.5px; opacity:.72; }
+  #chalList .cs { display:flex; flex-direction:column; align-items:flex-end; gap:4px; flex:none; }
+  #chalList .cs em { font-style:normal; font-size:12.5px; font-weight:800; opacity:.85; }
+  #chalEnd h2 { margin:0; text-align:center; font-size:24px; }
+  #chalEnd .rows { font-size:16px; gap:7px 0; }
+  #chalEnd .rows span { opacity:.85; padding-right:14px; }
+  #chalEnd .rows b { text-align:right; }
+  #chalEnd .rows .tot { font-size:20px; font-weight:900; opacity:1; }
+  #menuRestart:not(.on) { display:none; }
+  @media (max-width:760px) { #chalList .ch { padding:8px 10px; } #chalList .ci b { font-size:15px; } #chalList .ci span { font-size:11.5px; } .stars i { width:15px; height:15px; } .stars.big i { width:44px; height:44px; } }
 </style>
 </head>
 <body class="titleUp">
@@ -499,6 +523,7 @@
       <div class="slotHead"><span id="slotLbl">Towns</span><button id="importBtn">Import</button></div>
       <div id="slots"></div>
       <button id="playBtn" class="tb main"><span>Start</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+      <button id="chalBtn" class="tb">Challenges<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.4l2.95 6.1 6.7.95-4.85 4.7 1.15 6.65L12 17.65 6.05 20.8 7.2 14.15 2.35 9.45l6.7-.95z"/></svg></button>
       <div class="trow"><button id="setBtn" class="tb">Settings</button><button id="credBtn" class="tb">Credits</button><button id="instBtn" class="tb">Install</button></div>
     </div>
     <input type="file" id="importFile" accept=".json,.gridlock,application/json" hidden>
@@ -519,6 +544,7 @@
     <h3>Paused</h3>
     <div class="btns">
       <button id="closeBtn" class="main">Resume</button>
+      <button id="menuRestart">Restart challenge</button>
       <button id="menuSetBtn">Settings</button>
       <button id="quitBtn">Save and quit to title</button>
     </div>
@@ -569,6 +595,23 @@
   </div>
 </div>
 
+<div id="chal" class="screen">
+  <div class="panel dark chalP">
+    <h3>Challenges</h3>
+    <div id="chalList"></div>
+    <div class="btns"><button id="chalBack" class="main">Back</button></div>
+  </div>
+</div>
+
+<div id="chalEnd" class="screen">
+  <div class="panel guide sign">
+    <h2 id="ceName"></h2>
+    <div id="ceStars" class="stars big"></div>
+    <div id="ceRows" class="rows"></div>
+    <div class="btns"><button id="ceAgain" class="main">Try again</button><button id="ceList">Challenges</button></div>
+  </div>
+</div>
+
 <div id="credits" class="screen">
   <div class="panel dark credits">
     <h3>Credits</h3>
@@ -582,6 +625,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=72"></script>
+<script type="module" src="game.js?v=73"></script>
 </body>
 </html>
