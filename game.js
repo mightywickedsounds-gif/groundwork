@@ -1068,11 +1068,13 @@ const cursor = new THREE.Mesh(new THREE.RingGeometry(2.2, 3, 40).rotateX(-Math.P
 const pin = new THREE.Mesh(new THREE.RingGeometry(1.6, 3.4, 40).rotateX(-Math.PI / 2), glowMat([1, .8, .2], .95)); pin.renderOrder = 5; pin.visible = false; scene.add(pin);
 const hoverMesh = new THREE.Mesh(new THREE.BufferGeometry(), glowMat([.4, .9, 1], .45)); hoverMesh.renderOrder = 4; scene.add(hoverMesh);
 const previewMesh = new THREE.Mesh(new THREE.BufferGeometry(), glowMat([.4, .9, 1], .42)); previewMesh.renderOrder = 4; scene.add(previewMesh);
-function ribbon(mesh, pts, w, y = .3) {
+const snapRing = new THREE.Mesh(new THREE.RingGeometry(.78, 1, 48).rotateX(-Math.PI / 2), glowMat([.6, 1, 1], .9)); snapRing.renderOrder = 5; snapRing.visible = false; scene.add(snapRing);
+function ribbon(mesh, pts, w, y = .3, wf = null) {   // wf(i) = width factor at point i (the bump when a road snaps on)
   const pos = [], idx = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
-    pos.push(pts[i][0] + dz * w, y, pts[i][1] - dx * w, pts[i][0] - dz * w, y, pts[i][1] + dx * w);
+    const W = wf ? w * wf(i) : w;
+    pos.push(pts[i][0] + dz * W, y, pts[i][1] - dx * W, pts[i][0] - dz * W, y, pts[i][1] + dx * W);
     if (i) { const k = i * 2; idx.push(k - 2, k, k - 1, k - 1, k, k + 1); }
   }
   mesh.geometry.dispose(); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); mesh.geometry = g; mesh.visible = true;
@@ -1121,16 +1123,61 @@ function ringAt(x, z) { const seen = new Set(); for (const n of net.nodes.values
 const qpts = (a, c, b, K = 24) => { const o = []; for (let i = 0; i <= K; i++) { const t = i / K, u = 1 - t; o.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]); } return o; };
 const through = (a, b, m) => m ? [2 * m[0] - (a[0] + b[0]) / 2, 2 * m[1] - (a[1] + b[1]) / 2] : null;   // bend control so the road passes through m
 // show where a road from a to b would go, and whether it can be built
+// tactile drawing (round 52): PF = the preview's feel. A snap: sound.snap(), the ring pops out from the junction and the
+// end of the preview bulges for a moment. A refusal: the preview shakes once sideways and the reason stands on a small
+// red sign (#nope) by the spot; trying to place it anyway shakes it again with a low buzz.
+const PF = { pts: null, end: null, snapK: '', bump: 0, at: null, why: '', shake: 0, sat: null, v: new THREE.Vector3() };
+const BUMP_S = .28, SHAKE_S = .4;
+const calmQ = matchMedia('(prefers-reduced-motion: reduce)'); let calm = calmQ.matches; calmQ.addEventListener?.('change', e => { calm = e.matches; });
+function snapFx(at) {
+  PF.bump = 1; PF.at = at; sound.snap();
+  if (touch && navigator.vibrate) navigator.vibrate(8);
+}
+function refuseFx(why, at, again = false) {
+  const el = $('nope');
+  if (!why) { PF.why = ''; PF.sat = null; el.classList.remove('show', 'shake'); return; }
+  PF.sat = at;
+  if (why === PF.why && !again) return;
+  PF.why = why; el.firstChild.textContent = why; el.classList.add('show'); PF.w = el.firstChild.offsetWidth;
+  el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); PF.shake = 1;
+  if (again) sound.nope();
+}
+function previewFx(dt) {   // every frame: the bump, the shake, the sign following its spot on screen
+  const on = previewMesh.visible && !titleUp;
+  if (!on) { if (PF.why) refuseFx(''); PF.snapK = ''; PF.bump = 0; snapRing.visible = false; previewMesh.position.set(0, 0, 0); return; }
+  if (PF.bump > 0) {
+    PF.bump = Math.max(0, PF.bump - dt / BUMP_S); const u = 1 - PF.bump, b = Math.sin(Math.PI * u), pts = PF.pts;
+    if (pts) { const L = pts.length - 1; ribbon(previewMesh, pts, 3.6, .3, i => 1 + .55 * b * Math.exp(-(((L - i) / 3) ** 2))); }   // (a bulge at the snapped end)
+    const r = 5 + 9 * u; snapRing.position.set(PF.at[0], .4, PF.at[1]); snapRing.scale.set(r, 1, r); snapRing.material.opacity = .9 * PF.bump; snapRing.visible = PF.bump > 0;
+    const sc = Math.max(1, cam.dist / 260) * (1 + .5 * b); cursor.scale.set(sc, 1, sc);
+  }
+  else { snapRing.visible = false; }
+  if (PF.shake > 0 && calm) PF.shake = 0;   // (the device asks for less motion)
+  if (PF.shake > 0) {   // side to side across the screen, dying away
+    PF.shake = Math.max(0, PF.shake - dt / SHAKE_S); const u = 1 - PF.shake, a = Math.sin(u * Math.PI * 6) * PF.shake * Math.max(.6, cam.dist * .008);
+    previewMesh.position.set(Math.cos(cam.yaw) * a, 0, -Math.sin(cam.yaw) * a);
+  }
+  else previewMesh.position.set(0, 0, 0);
+  if (PF.why && PF.sat) {
+    const el = $('nope'), v = PF.v.set(PF.sat[0], .5, PF.sat[1]).project(camera), px = (v.x + 1) / 2 * innerWidth, py = (1 - v.y) / 2 * innerHeight;
+    const hw = (PF.w || 0) / 2 + 8;   // (kept whole on screen: its half width from each side)
+    el.style.left = Math.round(Math.max(hw, Math.min(innerWidth - hw, px))) + 'px'; el.style.top = Math.round(Math.max(110, Math.min(innerHeight, py))) + 'px';
+  }
+}
 let planT = 0;
 function previewRoad(a, b, bend, force) {
   const now = performance.now(); if (!force && now - planT < 45) return; planT = now;
   const plan = net.planRoad(a, b, through(a, b, bend), snapR(), T.lv); T.plan = plan;
   const A = plan.a || a, B = plan.b || b, c = plan.cc || [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], pts = qpts(A, c, B, 20);
-  ribbon(previewMesh, pts, 3.6);
+  ribbon(previewMesh, pts, 3.6); PF.pts = pts; PF.end = B;
   const cost = roadCost(A, B, plan.cc), poor = !plan.reason && !life.can(cost);
   previewMesh.material.color.setRGB(...(plan.reason || poor ? [1, .35, .25] : [.4, .9, 1]));
   cursor.position.set(B[0], .35, B[1]); cursor.visible = true;
-  hint(plan.reason || (poor ? 'Need ' + money(cost) + ' coins' : null));
+  // the end lands on a junction or a road: a click and a bump (once per spot, not again while it slides along the same road)
+  if (!plan.reason) { const k = plan.qb.n ? 'n' + plan.qb.n.id : plan.qb.e ? 'e' + plan.qb.e.id : ''; if (k && k !== PF.snapK) snapFx(B); PF.snapK = k; }
+  const why = plan.reason || (poor ? 'Need ' + money(cost) + ' coins' : ''), short = why === 'Too short';   // (every road starts out too short: no sign for that)
+  refuseFx(short ? '' : why, plan.bad || B);
+  hint(short ? why : null);   // (the reason stands on the small sign; the line at the bottom keeps saying how the tool works)
   if (!plan.reason && !poor) { const nb = city.inTheWay(pts, 3.5).length; $('hint').textContent = LV_NAME[T.lv] + ' ' + money(cost) + ' coins' + (nb ? ` · clears ${nb} building${nb > 1 ? 's' : ''}` : ''); }
 }
 function hoverUpdate() {
@@ -1223,9 +1270,9 @@ function roadCost(A, B, c, lv = T.lv) { const L = c ? Math.hypot(c[0] - A[0], c[
 function place(a, b, bend) {
   preEdit = snapTown();
   const c = through(a, b, bend), plan = net.planRoad(a, b, c, snapR(), T.lv), cost = plan.reason ? 0 : roadCost(plan.a || a, plan.b || b, plan.cc);
-  if (!plan.reason && !life.can(cost)) { toast('Need ' + money(cost) + ' coins', true); return false; }
+  if (!plan.reason && !life.can(cost)) { toast('Need ' + money(cost) + ' coins', true); refuseFx('Need ' + money(cost) + ' coins', plan.b || b, true); return false; }
   const made = net.addRoad(a, b, c, T.lv ? { lv: T.lv } : {}, snapR());
-  if (made.reason) { toast(made.reason, true); return false; }
+  if (made.reason) { toast(made.reason, true); refuseFx(made.reason, plan.bad || plan.b || b, true); return false; }
   life.spend(cost); life.stat.roads++; spentFx(cost);
   afterEdit(made.flatMap(e => e.pts));
   T.pts = [made.end]; T.pend = null; T.bend = null; T.draw = null; previewMesh.visible = false; hint();
@@ -1657,7 +1704,8 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'Escape' && !T.tool && !T.pts.length) { showMenu(true); return; }
   keys.add(e.code);
-  const n = '1234567'.indexOf(e.key); if (n >= 0) setTool(TOOLS[n]); if (e.code === 'KeyB') setTool('build');
+  const n = '1234567'.indexOf(e.key), kt = n >= 0 ? TOOLS[n] : e.code === 'KeyB' ? 'build' : null;
+  if (kt) { setTool(kt); if (T.tool === kt) sound.click(); }
   if (e.code === 'Escape') { if (T.pend) T.pend = null; else if (T.pts.length) T.pts = []; else setTool(''); previewMesh.visible = false; hint(); hoverUpdate(); }
   if (e.code === 'Space') { e.preventDefault(); if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur(); setSpeed(S.speed ? 0 : (S.lastSpeed || 1)); }   // (a button clicked last would otherwise be pressed again by the space bar)
   if (e.code === 'KeyT') toggleView();
@@ -1688,7 +1736,7 @@ function toast(msg, bad = false) { const t = $('toast'); t.textContent = msg; t.
 function setSpeed(v) { if (v) S.lastSpeed = v; S.speed = v; for (const b of document.querySelectorAll('#speed button')) b.classList.toggle('on', +b.dataset.speed === v); if ($('pauseBtn')) spdTiles(); }
 function setView(v) { S.view = !!v; $('viewBtn').classList.toggle('on', S.view); $('viewTile').classList.toggle('on', S.view); if (overlay) overlay.visible = S.view; paintOverlay(); }
 function toggleView() { setView(!S.view); }
-for (const b of document.querySelectorAll('#tools button[data-tool]')) b.addEventListener('click', () => { setTool(b.dataset.tool); sound.start(); });
+for (const b of document.querySelectorAll('#tools button[data-tool]')) b.addEventListener('click', () => { sound.start(); setTool(b.dataset.tool); if (T.tool === b.dataset.tool) sound.click(); });
 // (acts on touch-down as well as click: on iPhones a tap on the pause button's icon didn't always come through as a click)
 for (const b of document.querySelectorAll('#speed button')) { const go = () => setSpeed(+b.dataset.speed); b.addEventListener('pointerdown', go); b.addEventListener('click', go); }
 // phones: a pause/play tile and a speed tile (1x, 2x, 4x round) under the menu button
@@ -3000,7 +3048,7 @@ function frame(now) {
   hudT += rdt; if (hudT > .25) { hudT = 0; hud(); } hudFx();
   if (undoT > 0) undoT -= rdt; $('undoBtn').classList.toggle('show', undoT > 0 && !titleUp);
   sound.tick(rdt, soundWorld());
-  cursor.material.opacity = .6 + .3 * Math.sin(now / 180);
+  cursor.material.opacity = .6 + .3 * Math.sin(now / 180); previewFx(rdt);
   if (closeV) { camera.position.set(closeV[0], closeV[1], closeV[2]); camera.lookAt(closeV[3], closeV[4], closeV[5]); camera.near = .1; camera.updateProjectionMatrix(); }   // (test hook: a close-up)
   draw();
   if (thumbWant && !titleUp && !fly) grabThumb();
@@ -3033,7 +3081,7 @@ window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
-  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get puddles() { return puddleM; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
   render() { if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting((S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); paintOverlay(); drawJams(1); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },

@@ -892,6 +892,19 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 52: tools you can feel
+
+The tool buttons and the road drawing now answer back:
+
+- **Buttons that press in:** each tile on the dock sits on a darker edge, like a real key. The tool you're using stays pushed in (2 pixels down, with a dark line along its top edge) so you can tell at a glance which one is on. On a computer, a tile lifts a touch when the mouse is over it and sinks while you hold the button down. Picking a tool (by tile or by key) makes a short dry click.
+- **Keyboard letters:** the small key letters sit in the corner of each tool tile on a computer (B, 1 to 7, and now T on Traffic). They're hidden on phones and tablets, where there is no keyboard.
+- **Snapping on:** while you draw a road, the moment its end lands on another road or a junction you hear a crisp click, a ring pops out from the spot and the end of the blue preview bulges for a moment. Sliding the end along the same road doesn't click again; moving off and back on does. On a phone it also gives a tiny buzz.
+- **Roads that can't go:** when a road can't be built there, the red preview gives one shake and the reason appears on a small red sign right by the spot ("There's already a road there", "Too close to another road", "Need 120 coins" and so on). The bar at the bottom keeps showing how the tool works instead of repeating it. Clicking to place it anyway shakes it again with a low buzz. "Too short" gets no sign, because every road starts out too short while you begin drawing it. With the device's "reduce motion" setting on, nothing shakes.
+
+New test `node tests/tactile.cjs` (desktop and phone).
+
+Tests after round 52: the new `tactile` test (39 checks), the offline test, the settings test, the `hudfx` test, the browser play test, the challenges browser test and the screen-by-screen UI test (every panel at desktop and phone size) pass.
+
 ### Round 51: money that counts up, a needle that moves
 
 The numbers on the two signs used to jump. Now they move:
