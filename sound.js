@@ -291,8 +291,36 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     if (!ctx || !on) return; const t = now();
     for (const d of [0, .11]) { const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = 128; lp.type = 'lowpass'; lp.frequency.value = 700; env(g, t + d, .045, .006, .08); o.connect(lp).connect(g); out(g, 'effects'); o.start(t + d); o.stop(t + d + .12); }
   }
+  // Play pressed on the title: a friendly beep-beep (two toots tuned to the chord), then a warm brassy G major chord swells
+  // up like a town waking for the evening, with a soft low thump under it and a whoosh as the camera dives in (~1.8 s)
+  function sting() {
+    if (!ctx || !on) return; const t = now();
+    // the whoosh: filtered noise sweeping up, then away
+    { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = 'bandpass'; f.Q.value = .9;
+      f.frequency.setValueAtTime(260, t + .15); f.frequency.exponentialRampToValueAtTime(2400, t + .75); f.frequency.exponentialRampToValueAtTime(900, t + 1.4);
+      g.gain.setValueAtTime(0, t + .15); g.gain.linearRampToValueAtTime(.05, t + .7); g.gain.exponentialRampToValueAtTime(.0001, t + 1.5); s.connect(f).connect(g); out(g, 'effects'); s.start(t + .15, Math.random() * 2); s.stop(t + 1.6); }
+    // beep-beep: two short toots, a major third (G and B), like a car horn but round
+    for (const d of [0, .15]) {
+      const g = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1900; lp.Q.value = .8;
+      g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(.032, t + d + .012); g.gain.setValueAtTime(.032, t + d + .075); g.gain.exponentialRampToValueAtTime(.0001, t + d + .12);
+      for (const fr of [392, 493.9]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = fr; o.connect(lp); o.start(t + d); o.stop(t + d + .14); }
+      lp.connect(g); out(g, 'effects');
+    }
+    // the chord: each note two detuned saws through a filter that opens as it swells (brassy), strummed upward
+    const c0 = t + .34;
+    [98, 196, 293.7, 392, 493.9, 587.3].forEach((fr, i) => {
+      const at = c0 + i * .025, g = ctx.createGain(), lp = ctx.createBiquadFilter(), pk = i === 0 ? .05 : .022;
+      lp.type = 'lowpass'; lp.Q.value = 1.1; lp.frequency.setValueAtTime(fr * 1.5, at); lp.frequency.linearRampToValueAtTime(fr * 6, at + .22); lp.frequency.exponentialRampToValueAtTime(fr * 2, at + 1.4);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(pk, at + .06); g.gain.setTargetAtTime(pk * .55, at + .1, .25); g.gain.setTargetAtTime(0, at + .75, .32);
+      for (const dt of [-5, 5]) { const o = ctx.createOscillator(); o.type = i === 0 ? 'triangle' : 'sawtooth'; o.frequency.value = fr; o.detune.value = dt; o.connect(lp); o.start(at); o.stop(at + 2.4); }
+      lp.connect(g); out(g, 'effects', (i - 2.5) * .08);
+    });
+    // a bell on top as it lands, and the low thump under it
+    { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = 1174.7; env(g, c0 + .16, .03, .005, 1.1); o.connect(g); out(g, 'effects'); o.start(c0 + .16); o.stop(c0 + 1.4); }
+    { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(110, c0); o.frequency.exponentialRampToValueAtTime(42, c0 + .3); env(g, c0, .16, .006, .38); o.connect(g); out(g, 'effects'); o.start(c0); o.stop(c0 + .5); }
+  }
   function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
   function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
-  return { get bus() { return B; }, start, tick, magic, coin, click, snap, nope, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+  return { get bus() { return B; }, start, tick, magic, coin, click, snap, nope, sting, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
 }

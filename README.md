@@ -84,6 +84,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `node tests/cars.mjs [days] [seed]` watches every car and person on foot, step by step, and counts what would look wrong: cars driving through each other or through parked cars, cars disappearing while still moving, cars appearing or disappearing at the kerb, sudden jumps and snaps, people walking into cars or buildings, people out in the road away from a crossing. It also counts cars turning into and backing out of home driveways.
 - `node tests/rain.mjs` runs the same morning rush dry and in a thunderstorm and checks the storm slows traffic, lengthens the gaps and trips, makes more queues, and that cars can spin out on wet bends (but never on a dry day). `RAIN=1 node tests/cars.mjs` watches the cars through a storm all day.
 - `node tests/play.cjs [folder]` opens the game in a hidden browser, checks the tools work and saves screenshots.
+- `node tests/title.cjs [folder]` checks the title screen: the film shots move and dip to black between shots, golden hour on the title and back to the town's own time after Play, the sign shows the saved town's people and counts up, the buttons are solid and on screen, New Town picks an empty slot or asks which town to replace, and Play sounds the sting.
 - `node tests/ui-shots.cjs [folder] [older copy of the game]` opens every screen and panel at desktop and phone size and saves a picture of each (checks nothing runs off the screen and numbers don't jitter).
 
 ## History
@@ -891,6 +892,20 @@ When a police car, ambulance or fire truck comes through with lights and siren, 
 New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
+
+### Round 53: a title screen that feels like a product
+
+The title screen is now the game's front door:
+
+- **Film shots at golden hour:** behind the menu the camera no longer just circles. It plays a loop of five slow, smooth shots over your town: a wide sweep over the whole town, a push in on downtown's tallest buildings, a track along the busiest main road, a crane shot rising up off a street of houses, and a low pass looking into the evening sky. Each lasts about 14 seconds, with a short dip to black between them. On a computer the town sits to the right of the menu so the buttons don't cover it. The light on the title is always a fair early evening (low warm sun, long shadows, a few clouds, never rain), whatever the hour in your town; when you press play it eases back to your town's real time and weather as the camera flies down. Your town's own clock and weather don't change. With the device's "reduce motion" setting on, the shots hold still and just cut.
+- **The city limit sign shows your town:** the number under CITY LIMIT is the population of the town in the chosen save slot, and it counts up like an odometer when the title comes up. With no saved town it reads POP 0. The sign drops onto its posts and the buttons slide in one after another.
+- **Solid sign buttons:** Continue (yellow), New Town (a green guide sign), Challenges and Settings, each a solid plate standing on a darker edge that it sinks onto when pressed, with an icon. Credits (and Install, where the browser offers it) sit in a smaller row underneath. With no saved town the yellow button reads New Town and the green one is hidden.
+- **New Town:** starts a town in the first empty slot. If all three slots are full it asks which town to replace ("Replace which?" above the slots, then a confirmation), and Cancel backs out.
+- **A sound when you press Play:** a short sting made in code, about two seconds: a friendly beep-beep, then a warm brassy chord swelling up with a soft thump and a whoosh as the camera dives into town. It plays on the Effects volume. The title buttons also click.
+
+New test `node tests/title.cjs` (desktop and phone).
+
+Tests after round 53: the new `title` test (44 checks), the screen-by-screen UI test, the settings test, the offline test, the `tactile` test, the browser play test, the challenges browser test and the soak test (60 actions at desktop and phone size) pass. The `hudfx` test fails the same three timing checks with or without this round's change (this test machine draws only a few frames a second, too few to catch the in-between numbers); the phone half passes.
 
 ### Round 52: tools you can feel
 
