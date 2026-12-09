@@ -903,7 +903,7 @@ The tool buttons and the road drawing now answer back:
 
 New test `node tests/tactile.cjs` (desktop and phone).
 
-Tests after round 52: the new `tactile` test (39 checks), the offline test, the settings test and the `hudfx` test pass; the browser play test, the screen-by-screen UI test and the challenges browser test were still running at this commit.
+Tests after round 52: the new `tactile` test (39 checks), the offline test, the settings test, the `hudfx` test, the browser play test, the challenges browser test and the screen-by-screen UI test (every panel at desktop and phone size) pass.
 
 ### Round 51: money that counts up, a needle that moves
 
