@@ -14,442 +14,458 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Gridlock">
-<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=77","./city.js":"./city.js?v=77","./draw.js":"./draw.js?v=77","./sky.js":"./sky.js?v=77","./life.js":"./life.js?v=77","./police.js":"./police.js?v=77","./scenery.js":"./scenery.js?v=77","./parking.js":"./parking.js?v=77","./layout.js":"./layout.js?v=77","./sound.js":"./sound.js?v=77","./rail.js":"./rail.js?v=77","./country.js":"./country.js?v=77","./events.js":"./events.js?v=77","./challenges.js":"./challenges.js?v=77","./mood.js":"./mood.js?v=77"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three/three.module.min.js","three/addons/":"./lib/three/addons/","./net.js":"./net.js?v=78","./city.js":"./city.js?v=78","./draw.js":"./draw.js?v=78","./sky.js":"./sky.js?v=78","./life.js":"./life.js?v=78","./police.js":"./police.js?v=78","./scenery.js":"./scenery.js?v=78","./parking.js":"./parking.js?v=78","./layout.js":"./layout.js?v=78","./sound.js":"./sound.js?v=78","./rail.js":"./rail.js?v=78","./country.js":"./country.js?v=78","./events.js":"./events.js?v=78","./challenges.js":"./challenges.js?v=78","./mood.js":"./mood.js?v=78"}}</script>
 <style>
-  @font-face { font-family:Overpass; font-weight:600; src:url(assets/fonts/overpass-600.woff2) format('woff2'); font-display:swap; }
+  /* ============ STYLE SHEET: every panel is built from these. Change a value here, not in a panel. ============
+     Everything on screen is a road sign: green guide sign (the town, good news), yellow warning sign (gridlock, the
+     thing to press), white sign (information), black sign (menus), red (stop: bad news), blue (services).
+     Faces are flat and solid (no see-through panels, glows or text shadows). Signs have small round corners. */
+  @font-face { font-family:Overpass; font-weight:400; src:url(assets/fonts/overpass-400.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:800; src:url(assets/fonts/overpass-800.woff2) format('woff2'); font-display:swap; }
   @font-face { font-family:Overpass; font-weight:900; src:url(assets/fonts/overpass-900.woff2) format('woff2'); font-display:swap; }
-  :root { --green:#0b6a3c; --white:#f6f6f1; --yellow:#f5c000; --ink:#121314; --asphalt:#1b1d20; --tile:#2b2e33; --tile2:#363a40; --red:#c9221b;
-    --font:Overpass,"Arial Narrow",system-ui,sans-serif; --drop:0 3px 0 rgba(0,0,0,.35); }
+  :root {
+    /* sign faces */
+    --green:#0b6a3c; --green-d:#07512d; --yellow:#f5c000; --yellow-h:#ffd02a; --white:#f6f6f1; --ink:#121314;
+    --red:#c9221b; --orange:#e0700c; --blue:#1d4f8f;
+    --asphalt:#1b1d20; --tile:#2b2e33; --tile2:#363a40; --tile3:#4a4f57;
+    /* quieter text, solid (never see-through): on dark, on green, on white; and switched-off text */
+    --mute:#a2a7ad; --mute-g:#b7d5c2; --mute-w:#5c6064; --off:#6f7378;
+    /* type: three weights, each with one job. Regular = labels and captions, bold = names, buttons and headings,
+       black = numbers and big titles. Overpass's vertical metrics are fixed in the font files (tools/fonts/center_caps.py),
+       so capitals sit in the middle of the line: paddings are the same top and bottom. */
+    --font:Overpass,"Arial Narrow",system-ui,sans-serif;
+    --w-reg:400; --w-bold:800; --w-num:900;
+    --fs-0:10px; --fs-1:11px; --fs-2:13px; --fs-3:16px; --fs-4:18px; --fs-5:24px; --fs-6:32px; --fs-7:48px;
+    /* spacing: only these */
+    --s1:2px; --s2:4px; --s3:6px; --s4:8px; --s5:12px; --s6:16px; --s7:24px; --s8:32px;
+    /* shape: small radii, like real signs; one line width for sign borders, rings, rules and separators */
+    --r-s:3px; --r:5px; --r-l:8px;
+    --bw:2px; --gap:3px;   /* (sign border: a --gap of the face colour, then a --bw line) */
+    --drop:0 3px 0 rgba(0,0,0,.35);   /* (the hard shadow of a sign on its post) */
+    /* control heights */
+    --h-s:36px; --h-m:44px; --h-l:52px;
+    --ease:cubic-bezier(.2,.8,.2,1);
+    --safe-l:max(14px, env(safe-area-inset-left)); --safe-r:max(14px, env(safe-area-inset-right));
+    --safe-t:max(12px, env(safe-area-inset-top)); --safe-b:max(12px, env(safe-area-inset-bottom));
+  }
+  @media (max-width:760px) { :root { --safe-l:max(8px, env(safe-area-inset-left)); --safe-r:max(8px, env(safe-area-inset-right)); } }
   * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; overflow:hidden; background:#101214; color:var(--white); font:600 15px/1.15 var(--font); -webkit-user-select:none; user-select:none; touch-action:none; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#101214; color:var(--white); font:var(--w-reg) var(--fs-3)/1.25 var(--font); -webkit-user-select:none; user-select:none; touch-action:none; }
+  /* numbers never jitter: every figure in the game is tabular */
+  body, .num { font-variant-numeric:tabular-nums; }
   canvas#view { position:fixed; inset:0; width:100%; height:100%; display:block; }
-  .num { font-variant-numeric:tabular-nums; }
-  button { font-family:var(--font); }
-  .sign { border-radius:10px; box-shadow:inset 0 0 0 3px var(--bg), inset 0 0 0 5px var(--line), var(--drop); background:var(--bg); }
-
-  /* green guide sign: time + city */
-  #hud { --bg:var(--green); --line:var(--white); position:fixed; left:max(14px, env(safe-area-inset-left)); top:max(12px, env(safe-area-inset-top)); padding:12px 16px 12px; pointer-events:none; min-width:262px; }
-  #hud .top { display:flex; align-items:center; gap:10px; }
-  #clock { font-size:34px; font-weight:900; letter-spacing:-.01em; line-height:1; padding-top:3px; }
-  #day { background:var(--white); color:var(--green); font-weight:900; font-size:13px; padding:4px 7px 2px; border-radius:5px; }
-  #stats { margin-top:9px; display:grid; grid-template-columns:repeat(5, auto); gap:2px 14px; font-size:11.5px; }
-  #stats b { display:block; font-size:19px; font-weight:800; line-height:1.05; }
-  #stats span { opacity:.78; }
-  #grow { margin-top:10px; padding-top:9px; border-top:2px solid rgba(246,246,241,.85); font-size:12px; display:flex; align-items:center; gap:10px; }
-  #grow i { flex:1; height:6px; background:rgba(0,0,0,.28); border-radius:3px; overflow:hidden; }
-  #grow i u { display:block; height:100%; width:0; background:var(--yellow); }
-
-  /* yellow warning sign: gridlock */
-  #topr { position:fixed; right:max(14px, env(safe-area-inset-right)); top:max(12px, env(safe-area-inset-top)); display:flex; gap:8px; align-items:flex-start; }
-  #jam { --bg:var(--yellow); --line:var(--ink); color:var(--ink); width:230px; padding:11px 15px 13px; pointer-events:none; }
-  #jamLbl { display:flex; gap:8px; justify-content:space-between; align-items:baseline; font-weight:900; font-size:15px; }
-  #jamLbl b { font-size:22px; font-weight:900; }
-  #jamBar { height:12px; margin-top:7px; background:rgba(18,19,20,.16); border-radius:3px; overflow:hidden; }
-  #jamBar i { display:block; height:100%; width:0; background:var(--ink); }
-  #jamBar.warn i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, #e0700c 7px 14px); }
-  #jamBar.bad i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, var(--red) 7px 14px); }
-  /* an event on: its line on the bar (stay left of it for the bonus), its name and the line or the time it starts */
-  #jamBar { position:relative; }
-  #jamMark { position:absolute; top:0; bottom:0; width:3px; margin-left:-1px; background:var(--red); display:none; }
-  #jamEv { display:none; margin-top:7px; align-items:center; gap:7px; font-size:12.5px; }
-  #jamEv.show { display:flex; }
-  #jamEv .gl { background:#e0700c; color:var(--ink); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; white-space:nowrap; }
-  #jamEv b { font-weight:900; white-space:nowrap; }
-  #jamEv.miss .gl { background:var(--ink); color:var(--yellow); }
-  #jamEv.miss b { text-decoration:line-through; }
-  .tileBtn { width:50px; height:50px; border:0; border-radius:10px; background:var(--asphalt); color:var(--white); cursor:pointer; padding:13px; box-shadow:var(--drop); }
-  .tileBtn svg { width:100%; height:100%; display:block; }
-
-  /* asphalt dock: tools + speed */
-  #bar { position:fixed; left:50%; bottom:max(12px, env(safe-area-inset-bottom)); transform:translateX(-50%); display:flex; gap:6px; align-items:stretch; padding:6px; background:var(--asphalt); border-radius:16px; box-shadow:var(--drop); }
-  /* taps: no double-tap zoom delay, no grey flash; icons never take the tap themselves (the button does) */
-  button { touch-action:manipulation; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  button { font-family:var(--font); font-weight:var(--w-bold); touch-action:manipulation; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
   button svg, button svg * { pointer-events:none; }
-  #tools, #speed { display:flex; gap:6px; }
-  .sep { width:2px; background:#33363b; margin:6px 2px; border-radius:1px; }
-  #tools button, #viewBtn, #speed button { position:relative; height:58px; min-width:66px; padding:8px 8px 6px; border:0; border-radius:11px; background:var(--tile); color:var(--white); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; font-size:12px; font-weight:800; }
-  #tools button:hover, #viewBtn:hover, #speed button:hover { background:var(--tile2); }
-  #tools button svg, #viewBtn svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
-  #tools button.on, #viewBtn.on, #speed button.on { background:var(--yellow); color:var(--ink); }
-  #tools button.lock, #lvl button.lock { color:#6f7378; }   /* (not unlocked yet: a tap says what unlocks it) */
-  #tools button.lock::after { content:''; position:absolute; right:6px; top:5px; width:11px; height:13px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 13'%3E%3Cpath d='M3 6V4a2.5 2.5 0 0 1 5 0v2' fill='none' stroke='%236f7378' stroke-width='1.8'/%3E%3Crect x='1' y='6' width='9' height='6.5' rx='1.2' fill='%236f7378'/%3E%3C/svg%3E") no-repeat; }
-  .fresh { animation:tut 1s steps(1) 8; }
-  #tools button .sh { display:none; }
-  #tools button, #viewBtn { white-space:nowrap; }
-  #tools button kbd { position:absolute; left:7px; top:5px; font:800 10px var(--font); opacity:.45; }
-  #speed button { min-width:46px; font-size:15px; font-weight:900; }
-  #speed button svg { width:15px; height:15px; }
+  button:focus-visible { outline:var(--bw) solid var(--yellow); outline-offset:var(--s1); }
+  /* a sign: face colour (--bg), a thin border line (--line) just inside the edge, the post shadow */
+  .sign { border-radius:var(--r-l); background:var(--bg); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), var(--drop); }
+  /* a chip: a small plate with a word on it (DAY 4, GOAL, scanner codes) */
+  .gl, #day { display:inline-block; font-size:var(--fs-1); font-weight:var(--w-num); line-height:1.25; padding:var(--s1) var(--s3); border-radius:var(--r-s); white-space:nowrap; }
+  /* buttons: solid plates; pressing pushes them down a little */
+  .tileBtn, .btns button, .seg button, .tb, #tools button, #viewBtn, #speed button, #lvl button, #card .cb button, #pickList button, #chalList .ch, .slot .sa button, .slotHead button, #coachSkip, #scanX, #card .x, .pickHead .x, #nameDice, #undoBtn { transition:transform .08s ease, background .12s ease; }
+  .tileBtn:active, .btns button:active, .seg button:active, #tools button:active, #speed button:active, #lvl button:active, #card .cb button:active, #pickList button:active, #chalList .ch:active, .slot .sa button:active, .slotHead button:active, #coachSkip:active, #undoBtn:active { transform:translateY(1px); }
 
-  #hint { position:fixed; left:50%; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 80px); transform:translateX(-50%); background:var(--asphalt); color:var(--white); font-size:13px; padding:7px 12px 5px; border-radius:8px; white-space:nowrap; pointer-events:none; box-shadow:var(--drop); }
-  #hint:empty { display:none; }
-  /* Road / Curve: street level, over or under */
-  #lvl { position:fixed; left:50%; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 118px); transform:translateX(-50%); display:none; gap:4px; padding:4px; background:var(--asphalt); border-radius:10px; box-shadow:var(--drop); }
-  #lvl.show { display:flex; }
-  #lvl button { border:0; border-radius:7px; background:var(--tile); color:var(--white); font:800 12px var(--font); padding:7px 11px 5px; cursor:pointer; }
-  #lvl button.on { background:var(--yellow); color:var(--ink); }
-  #hint.bad { background:var(--red); }
-  #toast { text-transform:uppercase; --bg:var(--white); --line:var(--ink); position:fixed; left:50%; top:18%; transform:translateX(-50%); color:var(--ink); font-size:18px; font-weight:900; padding:12px 18px 9px; display:none; pointer-events:none; width:max-content; max-width:calc(100vw - 24px); text-align:center; }
-  #toast.show { display:block; }
-  #toast.bad { --bg:var(--red); --line:var(--white); color:var(--white); }
-
-  .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(10,11,12,.6); }
-  .screen.show { display:flex; }
-  .panel { width:min(420px, 92vw); padding:26px 26px 22px; }
-  .panel.guide { --bg:var(--green); --line:var(--white); }
-  .panel.stop { --bg:var(--red); --line:var(--white); }
-  .panel.dark { background:var(--asphalt); border-radius:16px; box-shadow:var(--drop); }
-  .panel h1 { margin:0; font-size:52px; font-weight:900; line-height:1; letter-spacing:-.01em; }
-  .panel h2 { margin:6px 0 16px; font-size:18px; font-weight:800; opacity:.9; }
-  .panel h3 { margin:16px 0 8px; font-size:13px; font-weight:800; opacity:.6; }
-  .panel h3:first-child { margin-top:0; }
-  .big { font-size:15px; line-height:1.5; }
-  .big b { font-weight:900; }
-  .btns { display:flex; flex-direction:column; gap:8px; margin-top:20px; }
-  .btns button { height:50px; border:0; border-radius:10px; background:rgba(0,0,0,.25); color:var(--white); font-size:16px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; }
-  .dark .btns button { background:var(--tile); }
-  .btns button.main { background:var(--yellow); color:var(--ink); font-weight:900; font-size:18px; }
-  .btns button.main svg { width:20px; height:20px; }
-  .seg { display:flex; gap:6px; }
-  .seg button { flex:1; height:42px; border:0; border-radius:9px; background:var(--tile); color:var(--white); font-size:14px; font-weight:800; cursor:pointer; }
-  .seg button.on { background:var(--yellow); color:var(--ink); }
-  .keys { display:grid; grid-template-columns:auto 1fr; gap:7px 16px; font-size:13px; }
-  .keys b { font-weight:800; }
-  .keys span { opacity:.7; }
-
-
-  /* boot + title: the city itself is the background */
-  #boot { background:#101214; z-index:20; transition:opacity .6s ease; }
-  #boot.gone { opacity:0; pointer-events:none; }
-  .bootIn { display:flex; flex-direction:column; align-items:center; gap:22px; }
-  #loadBar { width:220px; height:8px; background:#2b2e33; border-radius:4px; overflow:hidden; }
-  #loadBar i { display:block; height:100%; width:0; background:var(--yellow); transition:width .25s ease; }
-  /* the city limit sign, like the real ones on a Texas highway: a flat green plate, a thin white border, plain white letters, on two posts */
-  .logo { --bg:#0f6b3c; --line:#f2f2ea; position:relative; align-self:flex-start; display:flex; flex-direction:column; align-items:center; padding:13px 28px 12px; margin-bottom:26px; border-radius:6px; background:var(--bg); color:var(--line); box-shadow:inset 0 0 0 3px var(--bg), inset 0 0 0 5px var(--line), 0 3px 0 rgba(0,0,0,.3); }
-  .logo::before, .logo::after { content:''; position:absolute; top:100%; width:7px; height:26px; background:#8d9196; box-shadow:inset -2px 0 0 #6e7277; }
-  .logo::before { left:22%; } .logo::after { right:22%; }
-  .logo .lg { font-weight:800; font-size:50px; line-height:1; }
-  .logo .lt { font-weight:700; font-size:17px; margin-top:3px; }
-  .logo .lp { font-weight:700; font-size:17px; margin-top:1px; }
-  #title { background:none; justify-content:flex-start; align-items:stretch; }
-  .titleCol { display:flex; flex-direction:column; gap:22px; padding:max(34px, env(safe-area-inset-top)) 0 34px max(40px, env(safe-area-inset-left)); width:400px; transform:translateX(0); transition:transform .5s cubic-bezier(.2,.8,.2,1); }
-  #title.leaving .titleCol { transform:translateX(-120%); }
-  .tbtns { display:flex; flex-direction:column; gap:10px; margin-top:auto; }
-  .tb { height:58px; border:0; border-radius:12px; background:var(--asphalt); color:var(--white); font-size:19px; font-weight:900; cursor:pointer; display:flex; align-items:center; justify-content:space-between; padding:0 20px; box-shadow:var(--drop); transition:transform .12s ease, background .12s ease; }
-  .tb:hover { background:var(--tile2); transform:translateX(6px); }
-  .tb:active { transform:translateX(6px) scale(.98); }
-  .tb.main { background:var(--yellow); color:var(--ink); height:66px; font-size:22px; }
-  .tb.main:hover { background:#ffd02a; }
-  .tb svg { width:24px; height:24px; }
-  /* save slots: three towns, each a card with a picture of it */
-  .titleCol { overflow-y:auto; touch-action:pan-y; scrollbar-width:none; }
-  .slotHead { display:flex; align-items:center; justify-content:space-between; font-size:15px; font-weight:900; padding:0 2px; }
-  .slotHead span { background:var(--asphalt); padding:5px 10px 3px; border-radius:6px; box-shadow:var(--drop); }
-  .slotHead button { height:34px; border:0; border-radius:8px; background:var(--asphalt); color:var(--white); font:800 14px var(--font); padding:3px 14px 0; cursor:pointer; box-shadow:var(--drop); }
-  .slotHead button:hover { background:var(--tile2); }
-  #slots { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; }
-  #slots.pick .slot { box-shadow:inset 0 0 0 3px var(--white), var(--drop); }
-  .slot { display:flex; align-items:center; gap:12px; padding:8px; border-radius:12px; background:var(--asphalt); box-shadow:var(--drop); cursor:pointer; transition:transform .12s ease, background .12s ease; }
-  .slot:hover { background:var(--tile2); transform:translateX(6px); }
-  .slot.on { box-shadow:inset 0 0 0 3px var(--yellow), var(--drop); }
-  .slot .th { width:96px; height:54px; flex:none; border-radius:7px; background:var(--tile) center/cover no-repeat; display:flex; align-items:center; justify-content:center; color:#80858c; }
-  .slot .th svg { width:24px; height:24px; }
-  .slot .si { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
-  .slot .si b { font-size:18px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .slot .si span { font-size:12.5px; opacity:.75; }
-  .slot.empty .si b { opacity:.6; }
-  .slot .sa { display:flex; gap:6px; }
-  .slot .sa button { width:36px; height:36px; border:0; border-radius:8px; background:var(--tile); color:var(--white); padding:8px; cursor:pointer; }
-  .slot .sa button:hover { background:#4a4f57; }
-  .slot .sa svg { width:100%; height:100%; display:block; }
-  .trow { display:flex; gap:10px; } .trow .tb { flex:1; justify-content:center; }
-  .trow .tb:hover, .trow .tb:active { transform:translateY(-2px); }
-  #instBtn { display:none; } #instBtn.show { display:flex; }
-  /* naming a new town: a white field on the green sign */
-  .nameRow { display:flex; gap:8px; margin-top:4px; }
-  #townIn { flex:1; min-width:0; height:56px; border:0; border-radius:8px; background:var(--white); color:var(--green); font:900 26px var(--font); padding:5px 14px 0; outline:none; -webkit-user-select:text; user-select:text; touch-action:manipulation; }
-  #townIn::placeholder { color:#7a9c88; }
-  #nameDice { width:56px; height:56px; flex:none; border:0; border-radius:8px; background:rgba(0,0,0,.25); color:var(--white); padding:13px; cursor:pointer; }
-  #nameDice svg { width:100%; height:100%; display:block; }
-  #town { font-size:15px; font-weight:900; margin:-2px 0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:300px; }
+  /* ============ HUD: green guide sign (time, money, town) ============ */
+  #hud { --bg:var(--green); --line:var(--white); position:fixed; left:var(--safe-l); top:var(--safe-t); padding:var(--s5) var(--s6); pointer-events:none; min-width:232px; }
+  #town { font-size:var(--fs-2); font-weight:var(--w-bold); margin:0 0 var(--s2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:300px; }
   #town:empty { display:none; }
-  @media (max-height:640px) {
-    .titleCol { gap:14px; padding-top:max(18px, env(safe-area-inset-top)); padding-bottom:18px; }
-    .logo { margin-bottom:22px; padding:9px 22px 8px; } .logo .lg { font-size:38px; } .logo .lt, .logo .lp { font-size:14px; }
-    .slot { padding:6px; } .slot .th { width:72px; height:40px; } .slot .si b { font-size:16px; }
-    .tb { height:48px; } .tb.main { height:54px; }
-  }
-  .slot .si span em { font-style:normal; margin-left:10px; }
-  @media (max-height:460px) {
-    .titleCol { gap:10px; padding-top:max(12px, env(safe-area-inset-top)); padding-bottom:12px; }
-    .logo { margin-bottom:16px; padding:7px 18px 6px; } .logo .lg { font-size:30px; } .logo .lt, .logo .lp { display:none; } .logo::before, .logo::after { height:14px; }
-    .tbtns { gap:8px; } #slots { gap:6px; margin-bottom:4px; } .slotHead button { height:30px; }
-    .slot { padding:4px; gap:10px; } .slot .th { width:56px; height:32px; } .slot .si { gap:2px; } .slot .si b { font-size:15px; } .slot .si span { font-size:11px; } .slot .sa button { width:30px; height:30px; padding:6px; }
-    .tb { height:42px; font-size:17px; } .tb.main { height:46px; font-size:19px; }
-  }
-  .ver { position:fixed; right:16px; bottom:12px; font-size:12px; color:var(--white); background:var(--asphalt); padding:3px 8px 1px; border-radius:5px; }
-  body.titleUp #hud, body.titleUp #topr { transform:translateY(-160%); pointer-events:none; } body.titleUp #hint, body.titleUp #toast, body.titleUp #lvl { display:none; }
-  body.titleUp #bar { transform:translate(-50%, 160%); pointer-events:none; }
-  #hud, #topr { transition:transform .45s cubic-bezier(.2,.8,.2,1); }
-  #bar { transition:transform .45s cubic-bezier(.2,.8,.2,1); }
-  .screen .panel { animation:pop .22s cubic-bezier(.2,.8,.2,1); }
-  @keyframes pop { from { transform:translateY(14px) scale(.97); } to { transform:none; } }
-  .panel.credits .keys { font-size:15px; }
-  #settings .panel { width:min(820px, 94vw); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; }
-  .setCols { display:grid; grid-template-columns:1fr 1fr; gap:0 28px; }
-  .setCols > div > h3:first-child { margin-top:0; }
-  #settings .seg { margin-bottom:4px; }
-  .opt { display:grid; grid-template-columns:9em 1fr; align-items:center; gap:10px; margin-bottom:6px; font-size:13px; font-weight:800; }
-  #settings .opt .seg { margin:0; } .opt .seg button { height:36px; font-size:13px; padding:0 6px; }
-  .opt .seg button.sw { display:flex; align-items:center; justify-content:center; gap:6px; }
-  .sw i { width:16px; height:8px; border-radius:2px; flex:none; }
-  .sw i.gr { background:linear-gradient(90deg, #33d940 0 33%, #ffd919 33% 66%, #ff1f0d 66%); }
-  .sw i.bo { background:linear-gradient(90deg, #45a6f2 0 33%, #f2e042 33% 66%, #f26b0d 66%); }
-  #clock small { font-size:.55em; margin-left:3px; }
-  .opt .seg button { white-space:nowrap; }
-  @media (max-width:900px) {
-    .setCols { grid-template-columns:1fr; }
-    .setCols > div + div > h3:first-child { margin-top:16px; }
-    #settings .panel { width:min(460px, 94vw); }
-  }
-  @media (max-width:760px) { #settings .panel { padding:20px 18px 18px; } }
-  @media (max-width:480px) { .opt { grid-template-columns:1fr; gap:4px; margin-bottom:8px; } }
-  .vols { display:grid; gap:8px; margin-top:8px; }
-  .vols label { display:grid; grid-template-columns:9em 1fr; align-items:center; gap:10px; font-size:13px; font-weight:800; }
-  .vols input { -webkit-appearance:none; appearance:none; height:14px; border-radius:7px; background:var(--tile); margin:0; }
-  .vols input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
-  .vols input::-moz-range-thumb { width:24px; height:24px; border-radius:6px; background:var(--yellow); border:0; }
-  @media (max-width:760px) {
-    .titleCol { width:auto; padding:max(28px, env(safe-area-inset-top)) 18px max(22px, env(safe-area-inset-bottom)); align-items:stretch; }
-    #title .logo { align-self:center; }
-    .titleCol .tbtns { margin-top:auto; }
-    .logo .lg { font-size:42px; }
-    #title.leaving .titleCol { transform:translateY(120%); }
-  }
-
-  /* coins and goal on the guide sign */
-  #coins { display:flex; align-items:center; gap:9px; margin-top:8px; }
-  #coins b { font-size:30px; font-weight:900; line-height:1; padding-top:3px; }
+  #hud .top { display:flex; align-items:center; gap:var(--s4); }
+  #clock { font-size:var(--fs-6); font-weight:var(--w-num); line-height:1; }
+  #clock small { font-size:.5em; font-weight:var(--w-bold); margin-left:var(--s1); }
+  #day { background:var(--white); color:var(--green); }
+  #coins { display:flex; align-items:center; gap:var(--s4); margin-top:var(--s4); }
+  #coins b { display:inline-block; font-size:var(--fs-5); font-weight:var(--w-num); line-height:1; transform-origin:left center; }
   #coins.spent b { animation:spent .5s ease; } #coins.gain b { animation:gain .5s ease; }
   @keyframes spent { 0% { color:#ff8a80; transform:translateY(2px); } 100% { color:inherit; transform:none; } }
   @keyframes gain { 0% { color:var(--yellow); transform:scale(1.12); } 100% { color:inherit; transform:none; } }
-  #coins b { display:inline-block; transform-origin:left center; }
-  .coin { display:inline-block; width:22px; height:22px; border-radius:50%; background:var(--yellow); box-shadow:inset 0 0 0 3px #b38a00, inset 0 0 0 6px var(--yellow), inset 0 0 0 8px #b38a00; flex:none; }
-  #goal { margin-top:10px; padding-top:9px; border-top:2px solid rgba(246,246,241,.85); font-size:12.5px; display:flex; align-items:center; gap:8px; }
-  #goal .gl { background:var(--white); color:var(--green); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; }
-  #goal #goalTxt { flex:1; font-weight:800; }
-  #next { margin-top:6px; font-size:12.5px; display:flex; align-items:center; gap:8px; }
-  #next .gl { background:var(--yellow); color:var(--ink); font-weight:900; font-size:11px; padding:3px 6px 1px; border-radius:4px; }
-  #nextTxt { flex:1; font-weight:800; }
+  .coin { --c:20px; display:inline-block; width:var(--c); height:var(--c); border-radius:50%; background:var(--yellow); box-shadow:inset 0 0 0 calc(var(--c) * .14) #b38a00, inset 0 0 0 calc(var(--c) * .28) var(--yellow), inset 0 0 0 calc(var(--c) * .37) #b38a00; flex:none; }
+  #stats { margin-top:var(--s4); display:grid; grid-template-columns:repeat(5, auto); gap:0 var(--s5); font-size:var(--fs-1); color:var(--mute-g); }
+  #stats b { display:block; font-size:var(--fs-4); font-weight:var(--w-num); line-height:1.1; color:var(--white); }
+  #goal, #next { display:flex; align-items:center; gap:var(--s4); font-size:var(--fs-2); }
+  #goal { margin-top:var(--s4); padding-top:var(--s4); border-top:var(--bw) solid var(--white); }
+  #next { margin-top:var(--s3); }
+  #goal .gl { background:var(--white); color:var(--green); }
+  #next .gl { background:var(--yellow); color:var(--ink); }
+  #goalTxt, #nextTxt { flex:1; min-width:0; font-weight:var(--w-bold); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #goalPay { font-weight:var(--w-num); color:var(--yellow); }
   #next.done { display:none; }
-  #goalPay { font-weight:900; color:var(--yellow); }
-  /* info card: a white sign */
-  #card { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:max(14px, env(safe-area-inset-left)); bottom:calc(max(12px, env(safe-area-inset-bottom)) + 84px); width:330px; padding:14px 16px 14px; display:none; pointer-events:auto; }
-  #card.show { display:block; animation:pop .2s cubic-bezier(.2,.8,.2,1); }
-  #card .ch { display:flex; align-items:flex-start; gap:10px; }
-  #card .ch h4 { margin:0; font-size:21px; font-weight:900; line-height:1.05; }
-  #card .ch > div { flex:1; min-width:0; }   /* (the close button sits at the right edge, whatever the name) */
-  #card .sub { font-size:12.5px; font-weight:800; opacity:.65; margin-top:3px; }
-  #card .x, .pickHead .x { width:34px; height:34px; border:0; border-radius:8px; background:var(--ink); color:var(--white); padding:8px; cursor:pointer; flex:none; }
-  .pickHead .x { background:var(--tile); }
-  #card .x svg, .pickHead .x svg { width:100%; height:100%; display:block; }
-  #card .rows, .rows { display:grid; grid-template-columns:auto 1fr; gap:5px 14px; margin-top:11px; font-size:13.5px; }
-  #card .rows span, .rows span { opacity:.62; font-weight:800; }
-  #card .rows b, .rows b { font-weight:800; }
-  #card .rows b.link { text-decoration:underline; cursor:pointer; }
-  #card .doing { margin-top:10px; background:var(--ink); color:var(--white); border-radius:7px; padding:7px 10px 5px; font-size:13.5px; font-weight:800; }
-  #card .lvl { display:flex; gap:4px; margin-top:8px; }
-  #card .lvl i { flex:1; height:7px; border-radius:2px; background:rgba(18,19,20,.15); }
-  #card .lvl i.on { background:var(--green); }
-  #card .cb { display:flex; gap:7px; margin-top:12px; }
-  #card .cb button { flex:1; height:42px; border:0; border-radius:9px; background:var(--ink); color:var(--white); font-size:14px; font-weight:900; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:7px; }
-  #card .cb button.y { background:var(--yellow); color:var(--ink); box-shadow:inset 0 0 0 2px var(--ink); }
-  #card .cb button:disabled { opacity:.35; cursor:default; }
-  #card .cb .coin { width:16px; height:16px; box-shadow:inset 0 0 0 2px #b38a00, inset 0 0 0 4px var(--yellow), inset 0 0 0 5px #b38a00; }
-  #card .staff { margin-top:10px; max-height:150px; overflow:auto; border-top:2px solid rgba(18,19,20,.12); padding-top:7px; font-size:13px; }
-  #card .staff div { display:flex; justify-content:space-between; padding:4px 0; cursor:pointer; gap:8px; }
-  #card .staff div span { opacity:.6; font-weight:800; }
-  #card .staff div i { width:8px; height:8px; border-radius:50%; background:rgba(18,19,20,.2); align-self:center; flex:none; }
-  #card .staff div i.in { background:var(--green); }
-  /* build picker */
-  .pickP { width:min(560px, 94vw); max-height:84vh; overflow:auto; }
-  .pickHead { display:flex; align-items:center; justify-content:space-between; }
-  .pickHead h3 { margin:0 !important; }
-  #pickList { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-top:12px; }
-  #pickList button { height:74px; border:0; border-radius:10px; background:var(--tile); color:var(--white); text-align:left; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; font-size:15px; font-weight:900; }
-  #pickList button:hover { background:var(--tile2); }
-  #pickList button small { font-size:12px; font-weight:800; display:flex; align-items:center; gap:6px; opacity:.85; }
-  #pickList button small .coin { width:14px; height:14px; box-shadow:inset 0 0 0 2px #b38a00, inset 0 0 0 4px var(--yellow), inset 0 0 0 5px #b38a00; }
-  #pickList button.svc { background:#24364a; }
-  #pickList button:disabled { opacity:.38; cursor:default; }
-  #pickList button.land { grid-column:1/-1; background:var(--green); }
-  #daySum .rows { font-size:16px; gap:7px 22px; }
-  #daySum .rows span { opacity:.85; }
-  #daySum .rows b { text-align:right; }
-  #daySum .rows .tot { border-top:2px solid #e6e8df; padding-top:6px; font-size:19px; font-weight:900; opacity:1; }
-  #daySum .rows .gripe { grid-column:1 / -1; border-top:2px solid #e6e8df; padding-top:7px; margin-top:2px; }
-  #daySum .rows .gripe b { display:block; text-align:left; font-size:16px; }
-  #daySum .rows .gripe small { display:block; font-size:13px; font-weight:800; opacity:.85; margin-top:3px; }
-  #card .say { margin-top:9px; font-size:13.5px; font-weight:800; }
-  #daySum .rows { column-gap:0; } #daySum .rows span { padding-right:14px; }   /* (the line over the total runs straight across, no gap between the columns) */
-  @media (max-width:760px) {
-    #card { left:8px; right:8px; width:auto; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 80px); padding:12px 13px; }
-    #card .staff { max-height:96px; }
-    #coins b { font-size:24px; }
-    #goal { font-size:11px; }
-  }
 
-  /* police scanner: the latest calls under the gridlock sign */
-  #scan { --bg:var(--asphalt); --line:#3a3d42; position:fixed; right:max(14px, env(safe-area-inset-right)); top:calc(max(12px, env(safe-area-inset-top)) + 96px); width:300px; padding:10px 12px 8px; display:none; }
+  /* ============ gridlock: yellow warning sign ============ */
+  #topr { position:fixed; right:var(--safe-r); top:var(--safe-t); display:flex; gap:var(--s4); align-items:flex-start; }
+  #jam { --bg:var(--yellow); --line:var(--ink); color:var(--ink); width:200px; padding:var(--s5) var(--s6); pointer-events:none; }
+  #jamLbl { display:flex; gap:var(--s4); justify-content:space-between; align-items:center; font-size:var(--fs-2); font-weight:var(--w-num); line-height:1; }
+  #jamLbl b { font-size:var(--fs-5); font-weight:var(--w-num); }
+  #jamBar { position:relative; height:var(--s4); margin-top:var(--s3); background:#d4a800; border-radius:var(--r-s); overflow:hidden; }
+  #jamBar i { display:block; height:100%; width:0; background:var(--ink); }
+  #jamBar.warn i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, var(--orange) 7px 14px); }
+  #jamBar.bad i { background:repeating-linear-gradient(-45deg, var(--ink) 0 7px, var(--red) 7px 14px); }
+  /* an event on: its line on the bar (stay left of it for the bonus), its name and the line or the time it starts */
+  #jamMark { position:absolute; top:0; bottom:0; width:3px; margin-left:-1px; background:var(--red); display:none; }
+  #jamEv { display:none; margin-top:var(--s3); align-items:center; gap:var(--s3); font-size:var(--fs-2); }
+  #jamEv.show { display:flex; }
+  #jamEv .gl { background:var(--orange); color:var(--ink); }
+  #jamEv b { font-weight:var(--w-num); white-space:nowrap; }
+  #jamEv.miss .gl { background:var(--ink); color:var(--yellow); }
+  #jamEv.miss b { text-decoration:line-through; }
+
+  /* ============ round buttons on the map: black plates ============ */
+  .tileBtn { width:var(--h-l); height:var(--h-l); border:0; border-radius:var(--r); background:var(--asphalt); color:var(--white); cursor:pointer; padding:14px; box-shadow:var(--drop); }
+  .tileBtn:hover { background:var(--tile2); }
+  .tileBtn svg { width:100%; height:100%; display:block; }
+  #scanBtn { display:none; position:relative; } #scanBtn.show { display:block; }
+  #scanBtn i { position:absolute; right:var(--s2); top:var(--s2); width:10px; height:10px; border-radius:50%; background:var(--red); display:none; box-shadow:0 0 0 var(--bw) var(--asphalt); }
+  #scanBtn.ping i { display:block; }
+
+  /* ============ dock: tools and speed on an asphalt strip ============ */
+  #bar { position:fixed; left:50%; bottom:var(--safe-b); transform:translateX(-50%); display:flex; gap:var(--s3); align-items:stretch; padding:var(--s3); background:var(--asphalt); border-radius:var(--r-l); box-shadow:var(--drop); }
+  #tools, #speed { display:flex; gap:var(--s3); }
+  .sep { width:var(--bw); background:var(--tile2); margin:var(--s3) var(--s1); }
+  #tools button, #viewBtn, #speed button { position:relative; height:56px; min-width:66px; padding:var(--s3) var(--s4); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--s2); font-size:var(--fs-1); font-weight:var(--w-bold); white-space:nowrap; }
+  #tools button:hover, #viewBtn:hover, #speed button:hover { background:var(--tile2); }
+  #tools button svg, #viewBtn svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  #tools button.on, #viewBtn.on, #speed button.on, #lvl button.on, .seg button.on, #spdCol .tileBtn.on { background:var(--yellow); color:var(--ink); box-shadow:inset 0 0 0 var(--gap) var(--yellow), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  #tools button.lock, #lvl button.lock { color:var(--off); }   /* (not unlocked yet: a tap says what unlocks it) */
+  #tools button.lock::after { content:''; position:absolute; right:var(--s3); top:var(--s3); width:11px; height:13px; background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 13'%3E%3Cpath d='M3 6V4a2.5 2.5 0 0 1 5 0v2' fill='none' stroke='%236f7378' stroke-width='1.8'/%3E%3Crect x='1' y='6' width='9' height='6.5' rx='1.2' fill='%236f7378'/%3E%3C/svg%3E") no-repeat; }
+  #tools button .sh { display:none; }
+  #tools button kbd { position:absolute; left:var(--s3); top:var(--s2); font:var(--w-bold) var(--fs-0) var(--font); color:var(--off); }
+  #tools button.on kbd { color:#7a6000; }
+  #speed button { min-width:48px; font-size:var(--fs-3); font-weight:var(--w-num); }
+  #speed button svg { width:16px; height:16px; }
+  #tools button.fresh { animation:tut 1s steps(1) 8; }   /* (just unlocked; the scanner's own .fresh means it has new calls) */
+
+  /* Road / Curve: street level, over or under */
+  #lvl { position:fixed; left:50%; bottom:calc(var(--safe-b) + 116px); transform:translateX(-50%); display:none; gap:var(--s2); padding:var(--s2); background:var(--asphalt); border-radius:var(--r-l); box-shadow:var(--drop); }
+  #lvl.show { display:flex; }
+  #lvl button { height:var(--h-s); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); font-size:var(--fs-2); padding:0 var(--s5); cursor:pointer; }
+  #lvl button:hover { background:var(--tile2); }
+  /* one line of help over the dock */
+  #hint { position:fixed; left:50%; bottom:calc(var(--safe-b) + 80px); transform:translateX(-50%); background:var(--asphalt); color:var(--white); font-size:var(--fs-2); font-weight:var(--w-bold); padding:var(--s3) var(--s5); border-radius:var(--r); white-space:nowrap; pointer-events:none; box-shadow:var(--drop); }
+  #hint:empty { display:none; }
+  #hint.bad { background:var(--red); }
+  /* news: a white sign (red when it's bad) */
+  #toast { --bg:var(--white); --line:var(--ink); position:fixed; left:50%; top:18%; transform:translateX(-50%); color:var(--ink); font-size:var(--fs-4); font-weight:var(--w-num); text-transform:uppercase; padding:var(--s5) var(--s7); display:none; pointer-events:none; width:max-content; max-width:calc(100vw - 24px); text-align:center; }
+  #toast.show { display:block; animation:pop .2s var(--ease); }
+  #toast.bad { --bg:var(--red); --line:var(--white); color:var(--white); }
+
+  /* ============ screens and panels ============ */
+  .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(10,11,12,.6); }
+  .screen.show { display:flex; }
+  .screen .panel { animation:pop .22s var(--ease); }
+  @keyframes pop { from { transform:translateY(14px) scale(.97); } to { transform:none; } }
+  .panel { width:min(420px, 92vw); padding:var(--s7); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--tile3) transparent; }
+  .panel.guide { --bg:var(--green); --line:var(--white); }
+  .panel.stop { --bg:var(--red); --line:var(--white); }
+  .panel.dark { --bg:var(--asphalt); --line:var(--white); }
+  .panel h1 { margin:0; font-size:var(--fs-7); font-weight:var(--w-num); line-height:1; }
+  .panel h2 { margin:var(--s3) 0 var(--s6); font-size:var(--fs-4); font-weight:var(--w-bold); color:var(--mute-g); }
+  .panel h3 { margin:var(--s6) 0 var(--s4); font-size:var(--fs-2); font-weight:var(--w-bold); color:var(--mute); }
+  .panel.guide h3 { color:var(--mute-g); }
+  /* a panel's own name, at the top: big and white */
+  .panel > h3:first-child, .pickHead h3 { margin:0 0 var(--s6); font-size:var(--fs-5); font-weight:var(--w-num); color:var(--white) !important; line-height:1.1; }
+  .btns { display:flex; flex-direction:column; gap:var(--s4); margin-top:var(--s7); }
+  .btns button { height:var(--h-l); border:0; border-radius:var(--r); background:var(--green-d); color:var(--white); font-size:var(--fs-3); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:var(--s4); }
+  .btns button:hover { background:#0a5d34; }
+  .dark .btns button { background:var(--tile); } .dark .btns button:hover { background:var(--tile2); }
+  .btns button.main, .dark .btns button.main { background:var(--yellow); color:var(--ink); font-weight:var(--w-num); font-size:var(--fs-4); box-shadow:inset 0 0 0 var(--gap) var(--yellow), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  .btns button.main:hover { background:var(--yellow-h); box-shadow:inset 0 0 0 var(--gap) var(--yellow-h), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  .btns button.main svg { width:20px; height:20px; }
+  .seg { display:flex; gap:var(--s3); }
+  .seg button { flex:1; height:var(--h-m); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); font-size:var(--fs-2); cursor:pointer; padding:0 var(--s3); white-space:nowrap; }
+  .seg button:hover { background:var(--tile2); }
+  .keys { display:grid; grid-template-columns:auto 1fr; gap:var(--s4) var(--s6); font-size:var(--fs-2); }
+  .keys b { font-weight:var(--w-bold); }
+  .keys span { color:var(--mute); }
+  .panel.credits .keys { font-size:var(--fs-3); }
+  /* label + value rows (cards, the day's books, challenge results) */
+  .rows { display:grid; grid-template-columns:auto 1fr; gap:var(--s2) var(--s5); margin-top:var(--s5); font-size:var(--fs-2); }
+  .rows span { color:var(--mute-w); }
+  .rows b { font-weight:var(--w-bold); }
+
+  /* ============ boot and title: the town itself is the background ============ */
+  #boot { background:#101214; z-index:20; transition:opacity .6s ease; }
+  #boot.gone { opacity:0; pointer-events:none; }
+  .bootIn { display:flex; flex-direction:column; align-items:center; gap:var(--s7); }
+  #loadBar { width:220px; height:var(--s4); background:var(--tile); border-radius:var(--r-s); overflow:hidden; }
+  #loadBar i { display:block; height:100%; width:0; background:var(--yellow); transition:width .25s ease; }
+  /* the city limit sign, like the real ones on a Texas highway: a flat green plate, a thin white border, plain white letters, on two posts */
+  .logo { --bg:#0f6b3c; --line:#f2f2ea; position:relative; align-self:flex-start; display:flex; flex-direction:column; align-items:center; padding:var(--s5) var(--s8); margin-bottom:var(--s8); border-radius:var(--r-l); background:var(--bg); color:var(--line); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), var(--drop); }
+  .logo::before, .logo::after { content:''; position:absolute; top:100%; width:8px; height:var(--s8); background:#8d9196; box-shadow:inset -2px 0 0 #6e7277; }
+  .logo::before { left:22%; } .logo::after { right:22%; }
+  .logo .lg { font-weight:var(--w-bold); font-size:52px; line-height:1; }
+  .logo .lt, .logo .lp { font-weight:var(--w-bold); font-size:var(--fs-4); line-height:1.2; }
+  .logo .lt { margin-top:var(--s2); }
+  #title { background:none; justify-content:flex-start; align-items:stretch; }
+  .titleCol { display:flex; flex-direction:column; gap:var(--s7); padding:max(32px, env(safe-area-inset-top)) 0 var(--s8) max(40px, env(safe-area-inset-left)); width:400px; transform:translateX(0); transition:transform .5s var(--ease); overflow-y:auto; touch-action:pan-y; scrollbar-width:none; }
+  #title.leaving .titleCol { transform:translateX(-120%); }
+  .tbtns { display:flex; flex-direction:column; gap:var(--s4); margin-top:auto; }
+  /* title buttons: a stack of black signs with white borders; the one to press is the yellow one */
+  .tb { --bg:var(--asphalt); --line:var(--white); height:56px; border:0; border-radius:var(--r-l); background:var(--bg); color:var(--white); font-size:var(--fs-4); font-weight:var(--w-num); cursor:pointer; display:flex; align-items:center; justify-content:space-between; padding:0 var(--s7); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), var(--drop); transition:transform .12s ease, background .12s ease; }
+  .tb:hover { --bg:var(--tile); transform:translateX(6px); }
+  .tb:active { transform:translateX(6px) translateY(1px); }
+  .tb.main { --bg:var(--yellow); --line:var(--ink); color:var(--ink); height:64px; font-size:var(--fs-5); }
+  .tb.main:hover { --bg:var(--yellow-h); }
+  .tb svg { width:24px; height:24px; }
+  .trow { display:flex; gap:var(--s4); } .trow .tb { flex:1; justify-content:center; padding:0 var(--s4); font-size:var(--fs-3); }
+  .trow .tb:hover, .trow .tb:active { transform:translateY(-2px); }
+  #instBtn { display:none; } #instBtn.show { display:flex; }
+  /* save slots: three towns, each a black sign with a picture of it; the chosen one has a yellow border */
+  .slotHead { display:flex; align-items:center; justify-content:space-between; }
+  .slotHead span { background:var(--asphalt); font-size:var(--fs-2); font-weight:var(--w-bold); padding:var(--s3) var(--s5); border-radius:var(--r); box-shadow:var(--drop); }
+  .slotHead button { height:32px; border:0; border-radius:var(--r); background:var(--asphalt); color:var(--white); font-size:var(--fs-2); padding:0 var(--s5); cursor:pointer; box-shadow:var(--drop); }
+  .slotHead button:hover { background:var(--tile2); }
+  #slots { display:flex; flex-direction:column; gap:var(--s4); margin-bottom:var(--s4); }
+  .slot { --bg:var(--asphalt); --line:var(--tile3); display:flex; align-items:center; gap:var(--s5); padding:var(--s4) var(--s5) var(--s4) var(--s4); border-radius:var(--r-l); background:var(--bg); box-shadow:inset 0 0 0 var(--gap) var(--bg), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--line), var(--drop); cursor:pointer; transition:transform .12s ease, background .12s ease; }
+  .slot:hover { --bg:var(--tile); transform:translateX(6px); }
+  .slot.on { --line:var(--yellow); }
+  #slots.pick .slot { --line:var(--white); }
+  .slot .th { width:96px; height:54px; flex:none; border-radius:var(--r-s); background:var(--tile) center/cover no-repeat; display:flex; align-items:center; justify-content:center; color:var(--off); }
+  .slot .th svg { width:24px; height:24px; }
+  .slot .si { flex:1; min-width:0; display:flex; flex-direction:column; gap:var(--s2); }
+  .slot .si b { font-size:var(--fs-4); font-weight:var(--w-num); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.25; }
+  .slot .si span { font-size:var(--fs-2); color:var(--mute); }
+  .slot .si span em { font-style:normal; margin-left:var(--s5); }
+  .slot.empty .si b { color:var(--mute); font-weight:var(--w-bold); }
+  .slot .sa { display:flex; gap:var(--s3); }
+  .slot .sa button { width:var(--h-s); height:var(--h-s); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); padding:var(--s4); cursor:pointer; }
+  .slot .sa button:hover { background:var(--tile3); }
+  .slot .sa svg { width:100%; height:100%; display:block; }
+  .ver { position:fixed; right:var(--safe-r); bottom:var(--safe-b); font-size:var(--fs-1); font-weight:var(--w-bold); color:var(--mute); background:var(--asphalt); padding:var(--s1) var(--s4); border-radius:var(--r-s); }
+  /* naming a new town: a white field on the green sign */
+  .nameRow { display:flex; gap:var(--s4); }
+  #townIn { flex:1; min-width:0; height:56px; border:0; border-radius:var(--r); background:var(--white); color:var(--green); font:var(--w-num) var(--fs-5) var(--font); padding:0 var(--s5); outline:none; -webkit-user-select:text; user-select:text; touch-action:manipulation; }
+  #townIn::placeholder { color:#7a9c88; }
+  #nameDice { width:56px; height:56px; flex:none; border:0; border-radius:var(--r); background:var(--green-d); color:var(--white); padding:14px; cursor:pointer; }
+  #nameDice:hover { background:#0a5d34; }
+  #nameDice svg { width:100%; height:100%; display:block; }
+  /* the game slides in under the title */
+  body.titleUp #hud, body.titleUp #topr { transform:translateY(-160%); pointer-events:none; }
+  body.titleUp #hint, body.titleUp #toast, body.titleUp #lvl, body.titleUp #scan, body.titleUp #scanBtn, body.titleUp #undoBtn, body.titleUp #coach, body.titleUp #coachArrow { display:none; }
+  body.titleUp #bar { transform:translate(-50%, 160%); pointer-events:none; }
+  body.titleUp #spdCol { transform:translateX(160%); pointer-events:none; }
+  #hud, #topr, #bar { transition:transform .45s var(--ease); }
+
+  /* ============ settings ============ */
+  #settings .panel { width:min(820px, 94vw); }
+  .setCols { display:grid; grid-template-columns:1fr 1fr; gap:0 var(--s8); }
+  .setCols > div > h3:first-child { margin-top:0; }
+  .opt, .vols label { display:grid; grid-template-columns:9em 1fr; align-items:center; gap:var(--s5); font-size:var(--fs-2); }
+  .opt { margin-bottom:var(--s3); }
+  .opt .seg button, #qRow button { height:var(--h-s); }
+  .opt .seg button.sw { display:flex; align-items:center; justify-content:center; gap:var(--s3); }
+  .sw i { width:16px; height:var(--s4); border-radius:var(--r-s); flex:none; }
+  .sw i.gr { background:linear-gradient(90deg, #33d940 0 33%, #ffd919 33% 66%, #ff1f0d 66%); }
+  .sw i.bo { background:linear-gradient(90deg, #45a6f2 0 33%, #f2e042 33% 66%, #f26b0d 66%); }
+  .vols { display:grid; gap:var(--s4); margin-top:var(--s4); }
+  .vols input { -webkit-appearance:none; appearance:none; height:var(--s5); border-radius:var(--r-s); background:var(--tile); margin:0; }
+  .vols input::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
+  .vols input::-moz-range-thumb { width:24px; height:24px; border-radius:var(--r); background:var(--yellow); border:0; box-shadow:inset 0 0 0 var(--bw) var(--ink); }
+
+  /* ============ info card: a white sign ============ */
+  #card { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:var(--safe-l); bottom:calc(var(--safe-b) + 84px); width:340px; max-height:calc(100vh - 200px); overflow-y:auto; padding:var(--s6); display:none; pointer-events:auto; }
+  #card.show { display:block; animation:pop .2s var(--ease); }
+  #card .ch { display:flex; align-items:flex-start; gap:var(--s5); }
+  #card .ch > div { flex:1; min-width:0; }   /* (the close button sits at the right edge, whatever the name) */
+  #card .ch h4 { margin:0; font-size:var(--fs-5); font-weight:var(--w-num); line-height:1.1; }
+  #card .sub { font-size:var(--fs-2); color:var(--mute-w); margin-top:var(--s2); }
+  #card .x, .pickHead .x { width:var(--h-s); height:var(--h-s); border:0; border-radius:var(--r); background:var(--ink); color:var(--white); padding:10px; cursor:pointer; flex:none; }
+  .pickHead .x { background:var(--tile); } .pickHead .x:hover { background:var(--tile2); }
+  #card .x svg, .pickHead .x svg { width:100%; height:100%; display:block; }
+  #card .rows b.link { text-decoration:underline; text-decoration-thickness:var(--bw); text-underline-offset:2px; cursor:pointer; }
+  #card .doing { margin-top:var(--s5); background:var(--ink); color:var(--white); border-radius:var(--r); padding:var(--s3) var(--s4); font-size:var(--fs-2); font-weight:var(--w-bold); }
+  #card .say { margin-top:var(--s4); font-size:var(--fs-2); font-weight:var(--w-bold); }
+  #card .lvl { display:flex; gap:var(--s2); margin-top:var(--s4); }
+  #card .lvl i { flex:1; height:var(--s3); border-radius:var(--r-s); background:#d5d6cf; }
+  #card .lvl i.on { background:var(--green); }
+  #card .cb { display:flex; gap:var(--s3); margin-top:var(--s5); }
+  #card .cb button { flex:1; height:var(--h-m); border:0; border-radius:var(--r); background:var(--ink); color:var(--white); font-size:var(--fs-2); font-weight:var(--w-num); cursor:pointer; display:flex; align-items:center; justify-content:center; gap:var(--s3); }
+  #card .cb button:hover { background:var(--tile); }
+  #card .cb button.y { background:var(--yellow); color:var(--ink); box-shadow:inset 0 0 0 var(--gap) var(--yellow), inset 0 0 0 calc(var(--gap) + var(--bw)) var(--ink); }
+  #card .cb button.rep { background:var(--blue); }
+  #card .cb button:disabled { background:#d5d6cf; color:#8a8d90; cursor:default; transform:none; box-shadow:none; }
+  #card .cb button:disabled .coin { filter:saturate(0) brightness(.75); }
+  #card .cb .coin, #pickList button small .coin { --c:16px; }
+  #card .staff { margin-top:var(--s5); max-height:150px; overflow:auto; border-top:var(--bw) solid #d5d6cf; padding-top:var(--s3); font-size:var(--fs-2); }
+  #card .staff div { display:flex; justify-content:space-between; align-items:center; padding:var(--s2) 0; cursor:pointer; gap:var(--s4); }
+  #card .staff div b { font-weight:var(--w-bold); }
+  #card .staff div span { color:var(--mute-w); margin-left:auto; }
+  #card .staff div i { width:var(--s4); height:var(--s4); border-radius:50%; background:#c5c6bf; flex:none; }
+  #card .staff div i.in { background:var(--green); }
+  /* while following someone: just who and what, out of the way */
+  #card.mini .rows, #card.mini .say, #card.mini .staff, #card.mini .sub, #card.mini .lvl { display:none; }
+  #card.mini { padding:var(--s5); width:300px; }
+  #card.mini .ch h4 { font-size:var(--fs-4); }
+  #card.mini .doing { margin-top:var(--s3); }
+  #card.mini .cb { margin-top:var(--s4); } #card.mini .cb button { height:var(--h-s); }
+  #card.show ~ #undoBtn { display:none; }
+  #card.show ~ #lvl, #card.show ~ #hint { visibility:hidden; }   /* (an open card: the road level buttons and the hint wait behind it) */
+
+  /* ============ build picker: a black sign of tiles ============ */
+  .pickP { width:min(560px, 94vw); max-height:84vh; }
+  .pickHead { display:flex; align-items:center; justify-content:space-between; gap:var(--s5); margin-bottom:var(--s6); }
+  .pickHead h3 { margin:0 !important; }
+  #pickList { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:var(--s4); }
+  #pickList button { height:72px; border:0; border-radius:var(--r); background:var(--tile); color:var(--white); text-align:left; padding:var(--s4) var(--s5); cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; font-size:var(--fs-3); font-weight:var(--w-bold); line-height:1.15; }
+  #pickList button:hover { background:var(--tile2); }
+  #pickList button small { font-size:var(--fs-2); font-weight:var(--w-num); display:flex; align-items:center; gap:var(--s3); }
+  #pickList button.svc { background:var(--blue); } #pickList button.svc:not(:disabled):hover { background:#245ea8; }
+  #pickList button.land { grid-column:1/-1; background:var(--green); } #pickList button.land:not(:disabled):hover { background:#0e7a46; }
+  #pickList button:disabled { background:var(--tile); color:var(--off); cursor:default; transform:none; }
+  #pickList button:disabled small { font-weight:var(--w-reg); }
+  #pickList button:disabled .coin { filter:saturate(0) brightness(.6); }
+
+  /* ============ the end of the day: the green sign with the books ============ */
+  #daySum .rows, #chalEnd .rows { font-size:var(--fs-3); gap:var(--s4) 0; margin-top:0; }
+  #daySum .rows span, #chalEnd .rows span { color:var(--white); padding-right:var(--s5); }
+  #daySum .rows b, #chalEnd .rows b { text-align:right; font-weight:var(--w-num); }
+  #daySum .rows .tot, #chalEnd .rows .tot { font-size:var(--fs-5); font-weight:var(--w-num); line-height:1.1; }
+  #daySum .rows .tot { border-top:var(--bw) solid var(--white); padding-top:var(--s4); }
+  #daySum .rows .gripe { grid-column:1 / -1; border-top:var(--bw) solid var(--white); padding-top:var(--s4); margin-top:var(--s1); }
+  #daySum .rows .gripe b { display:block; text-align:left; font-size:var(--fs-3); font-weight:var(--w-bold); }
+  #daySum .rows .gripe small { display:block; font-size:var(--fs-2); color:var(--mute-g); margin-top:var(--s2); }
+
+  /* ============ police scanner: a black sign under the gridlock sign ============ */
+  #scan { --bg:var(--asphalt); --line:var(--tile3); position:fixed; right:var(--safe-r); top:calc(var(--safe-t) + 84px); width:300px; padding:var(--s4) var(--s5) var(--s4); display:none; }
   #scan.show { display:block; }
-  #scan .sh { font-weight:900; font-size:12px; color:var(--yellow); display:flex; align-items:center; gap:7px; margin-bottom:4px; }
-  #scan .sh i { width:8px; height:8px; border-radius:50%; background:var(--red); }
+  #scan .sh { font-weight:var(--w-num); font-size:var(--fs-1); color:var(--yellow); display:flex; align-items:center; gap:var(--s3); margin-bottom:var(--s2); }
+  #scan .sh span { flex:1; }
+  #scan .sh i { width:var(--s4); height:var(--s4); border-radius:50%; background:var(--red); }
   #scan.ping .sh i { animation:ping 1s ease 3; }
   @keyframes ping { 50% { background:#4a8cff; } }
-  #scanList .srow { display:flex; gap:8px; align-items:flex-start; padding:5px 0; border-top:1px solid #2e3136; cursor:pointer; font-size:12.5px; line-height:1.25; }
+  #scanX { width:32px; height:32px; border:0; border-radius:var(--r); background:var(--tile); color:var(--white); padding:var(--s4); cursor:pointer; flex:none; }
+  #scanX:hover { background:var(--tile2); }
+  #scanX svg { width:100%; height:100%; display:block; }
+  #scanList .srow { display:flex; gap:var(--s4); align-items:flex-start; padding:var(--s3) 0; border-top:1px solid var(--tile); cursor:pointer; font-size:var(--fs-2); line-height:1.3; }
   #scanList .srow:first-child { border-top:0; }
-  #scanList .srow b { flex:none; background:var(--white); color:var(--ink); font-size:10.5px; font-weight:900; padding:2px 5px 0; border-radius:3px; min-width:44px; text-align:center; }
+  #scanList .srow b { flex:none; background:var(--white); color:var(--ink); font-size:var(--fs-1); font-weight:var(--w-num); line-height:1.25; padding:var(--s1) var(--s2); border-radius:var(--r-s); min-width:48px; text-align:center; }
   #scanList .srow.c1050 b, #scanList .srow.c1080 b, #scanList .srow.c1031 b, #scanList .srow.c1052 b, #scanList .srow.c1057 b { background:var(--red); color:var(--white); }
   #scanList .srow.cTICKET b, #scanList .srow.cSTOP b { background:var(--yellow); }
   #scanList .srow.cCLEAR b { background:var(--green); color:var(--white); }
-  #scanList .srow.cGAME b, #scanList .srow.cOPENING b, #scanList .srow.cWORK b, #scanList .srow.cSIGNAL b, #scanList .srow.cCATTLE b, #scanList .srow.cPARADE b { background:#e0700c; color:var(--ink); }
+  #scanList .srow.cGAME b, #scanList .srow.cOPENING b, #scanList .srow.cWORK b, #scanList .srow.cSIGNAL b, #scanList .srow.cCATTLE b, #scanList .srow.cPARADE b { background:var(--orange); color:var(--ink); }
   #scanList .srow:hover span { text-decoration:underline; }
-  body.titleUp #scan { display:none; }
+
   /* undo: shows for a few seconds after a road edit */
-  #undoBtn { position:fixed; left:max(14px, env(safe-area-inset-left)); bottom:calc(max(12px, env(safe-area-inset-bottom)) + 84px); height:44px; padding:0 14px 0 11px; border:0; border-radius:10px; background:var(--asphalt); color:var(--white); font:800 14px var(--font); display:flex; align-items:center; gap:7px; box-shadow:var(--drop); cursor:pointer; transform:scale(.5); visibility:hidden; pointer-events:none; transition:transform .16s cubic-bezier(.2,.8,.2,1), visibility 0s linear .16s; }
-  #undoBtn svg { width:19px; height:19px; } #undoBtn.show { transform:none; visibility:visible; pointer-events:auto; transition:transform .16s cubic-bezier(.2,.8,.2,1); } #undoBtn:active { background:var(--tile2); }
-  #card.show ~ #undoBtn, body.titleUp #undoBtn { display:none; }
-  #card.show ~ #lvl, #card.show ~ #hint { visibility:hidden; }   /* (an open card: the road level buttons and the hint wait behind it) */
-  @media (max-width:760px) and (max-height:500px) { #card { right:auto; width:330px; } }
-  /* phones: pause and speed as two tiles in a column under the menu button (the speed row at the bottom sat right on the browser's own toolbar) */
-  #spdCol { position:fixed; right:max(8px, env(safe-area-inset-right)); top:calc(max(12px, env(safe-area-inset-top)) + 52px); display:none; flex-direction:column; gap:8px; transition:transform .45s cubic-bezier(.2,.8,.2,1); }
-  #spdCol .tileBtn { width:44px; height:44px; padding:12px; font:900 15px var(--font); display:flex; align-items:center; justify-content:center; }
-  #spdCol .tileBtn.on { background:var(--yellow); color:var(--ink); }
-  #spdCol .tileBtn:active { transform:translateY(1px); }
-  body.titleUp #spdCol { transform:translateX(160%); pointer-events:none; }
-  @media (max-width:760px) {
-    #spdCol { display:flex; } #bar #speed { display:none; }
-    #undoBtn { left:8px; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 76px); }
-    #scan { top:auto; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 76px); right:8px; left:auto; width:min(300px, 62vw); padding:7px 9px 5px; }
-    #scanList .srow:nth-child(n+3) { display:none; }
-    #scan:not(.fresh) #scanList { display:none; } #scan:not(.fresh) { width:auto; } #scan .sh { margin:0; cursor:pointer; }
-    #card.show ~ #scan { display:none; }
-  }
-  @media (max-width:760px) {
-    #hud { min-width:0; padding:9px 12px 10px; }
-    #clock { font-size:26px; }
-    #stats { gap:2px 11px; font-size:10px; } #stats b { font-size:15px; }
-    #grow { font-size:10.5px; }
-    #jam { width:150px; padding:9px 12px 11px; } #jamLbl { font-size:12px; } #jamLbl b { font-size:17px; }
-    .tileBtn { width:44px; height:44px; padding:11px; }
-    #bar { flex-wrap:wrap; justify-content:center; width:calc(100vw - 8px); gap:3px; padding:5px; }
-    #tools { gap:3px; } .sep { display:none; }
-    #tools button { min-width:0; width:calc((100vw - 8px - 10px - 21px) / 8); height:54px; font-size:10px; padding:6px 2px 4px; }
-    #bar #viewBtn { display:none; }   /* (the traffic view is a tile in the column on the right, so each tool gets a 44 px button) */
-    #speed { width:100%; } #speed button { flex:1; height:36px; }
-    #tools button kbd { display:none; }
-    #tools button .lg { display:none; } #tools button .sh { display:inline; }
-    #hint { bottom:calc(max(12px, env(safe-area-inset-bottom)) + 72px); font-size:12px; }
-    #lvl { bottom:calc(max(12px, env(safe-area-inset-bottom)) + 106px); }
-    .panel h1 { font-size:42px; }
-  }
-  @media (max-width:420px) { #stats { gap:2px 9px; } #stats b { font-size:14px; } #clock { font-size:24px; } #jam { width:126px; padding:8px 10px 10px; } #jamLbl { font-size:11px; } #jamLbl b { font-size:15px; } }
+  #undoBtn { position:fixed; left:var(--safe-l); bottom:calc(var(--safe-b) + 84px); height:var(--h-m); padding:0 var(--s5); border:0; border-radius:var(--r); background:var(--asphalt); color:var(--white); font-size:var(--fs-2); display:flex; align-items:center; gap:var(--s3); box-shadow:var(--drop); cursor:pointer; transform:scale(.5); visibility:hidden; pointer-events:none; transition:transform .16s var(--ease), visibility 0s linear .16s; }
+  #undoBtn svg { width:20px; height:20px; } #undoBtn.show { transform:none; visibility:visible; pointer-events:auto; transition:transform .16s var(--ease); } #undoBtn:hover { background:var(--tile2); }
 
-  /* round 11: smaller signs everywhere; on phones a slim top bar (tap it for the numbers) */
-  #hud { min-width:224px; padding:10px 13px 10px; }
-  #clock { font-size:27px; } #coins b { font-size:24px; } #coins { margin-top:6px; }
-  #stats b { font-size:16px; } #stats { margin-top:7px; font-size:10.5px; }
-  #goal { margin-top:8px; padding-top:7px; font-size:11.5px; }
-  #goalTxt, #nextTxt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-  #next { font-size:11.5px; }
-  #jam { width:190px; padding:9px 13px 11px; } #jamLbl { font-size:13px; } #jamLbl b { font-size:18px; } #jamBar { height:9px; margin-top:6px; }
-  #scan { top:calc(max(12px, env(safe-area-inset-top)) + 78px); }
-  /* the card while following someone: just who and what, out of the way */
-  #card.mini .rows, #card.mini .say, #card.mini .staff, #card.mini .sub, #card.mini .lvl { display:none; }
-  #card.mini { padding:9px 11px 9px; width:300px; }
-  #card.mini .ch h4 { font-size:16px; }
-  #card.mini .doing { margin-top:6px; padding:5px 8px 3px; font-size:12.5px; }
-  #card.mini .cb { margin-top:7px; } #card.mini .cb button { height:34px; font-size:13px; }
-  #card.mini .x { width:36px; height:36px; padding:9px; }
-  #card { max-height:calc(100vh - 200px); overflow-y:auto; }
-  #card .x { width:40px; height:40px; padding:10px; }
-  /* phones on their side (short screens): the card goes on the right, under the sign and the menu */
-  @media (max-height:500px) and (min-width:761px) {
-    #card { left:auto; right:max(14px, env(safe-area-inset-right)); top:calc(max(12px, env(safe-area-inset-top)) + 70px); bottom:auto; max-height:calc(100vh - 70px - 96px); width:300px; }
-  }
-  #card .cb button.rep { background:#10244a; }
-  @media (max-width:760px) {
-    #hud { pointer-events:auto; cursor:pointer; min-width:0; max-width:calc(100vw - 16px - 104px - 54px); padding:7px 10px 7px; }
-    #hud .top { gap:6px; } #clock { font-size:18px; } #day { font-size:9.5px; padding:3px 5px 1px; }
-    #coins { margin-top:4px; gap:6px; } #coins b { font-size:18px; } #hud .coin { width:15px; height:15px; box-shadow:inset 0 0 0 2px #b38a00, inset 0 0 0 4px var(--yellow), inset 0 0 0 5px #b38a00; }
-    #stats { display:none; } #hud.open #stats { display:grid; }
-    #hud:not(.open) #town { display:none; } #town { font-size:13px; margin:0 0 4px; max-width:none; }
-    #goal { margin-top:5px; padding-top:5px; font-size:10px; border-top-width:1px; gap:5px; } #goal .gl { font-size:8.5px; padding:2px 4px 0; }
-    #next { margin-top:4px; font-size:10px; gap:5px; } #next .gl { font-size:8.5px; padding:2px 4px 0; }
-    #hud:not(.open) #goalPay { display:none; }
-    #topr { gap:6px; }
-    #jam { width:96px; padding:6px 8px 7px; } #jamLbl { font-size:9.5px; gap:4px; } #jamLbl b { font-size:13px; } #jamBar { height:6px; margin-top:4px; }
-    #jamEv { margin-top:4px; gap:3px; font-size:9px; flex-wrap:wrap; } #jamEv .gl { font-size:8px; padding:2px 3px 0; }
-    .tileBtn { width:44px; height:44px; padding:11px; }
-    #card { padding:10px 11px; bottom:calc(max(12px, env(safe-area-inset-bottom)) + 76px); max-height:calc(100vh - 210px); }
-    #card .ch h4 { font-size:17px; } #card .rows { font-size:12px; gap:3px 10px; margin-top:8px; } #card .doing { font-size:12px; padding:5px 8px 3px; margin-top:7px; }
-    #card .cb { margin-top:8px; } #card .cb button { height:36px; font-size:12.5px; } #card .staff { max-height:84px; }
-    #card.mini { left:8px; right:8px; width:auto; }
-    body.carded #scan { display:none; }
-  }
+  /* phones: pause, speed and traffic view as tiles in a column under the menu button */
+  #spdCol { position:fixed; right:var(--safe-r); top:calc(var(--safe-t) + 52px); display:none; flex-direction:column; gap:var(--s4); transition:transform .45s var(--ease); }
+  #spdCol .tileBtn { width:var(--h-m); height:var(--h-m); padding:var(--s5); font:var(--w-num) var(--fs-3) var(--font); display:flex; align-items:center; justify-content:center; }
 
-  /* round 14: the scanner has a close button; closed, a small radio button brings it back (a dot when there's a new call) */
-  #scan .sh span { flex:1; }
-  #scanX { width:30px; height:30px; border:0; border-radius:7px; background:var(--white); color:var(--ink); padding:6px; cursor:pointer; flex:none; }
-  #scanX svg { width:100%; height:100%; display:block; }
-  #scanBtn { display:none; position:relative; }
-  #scanBtn.show { display:block; }
-  #scanBtn i { position:absolute; right:5px; top:5px; width:9px; height:9px; border-radius:50%; background:var(--red); display:none; box-shadow:0 0 0 2px var(--asphalt); }
-  #scanBtn.ping i { display:block; }
-  body.titleUp #scanBtn { display:none; }
-  @media (max-width:760px) {
-    #scan { top:auto !important; height:auto; max-height:40vh; overflow:hidden; }
-    #scanX { width:34px; height:34px; padding:8px; }
-    #scan:not(.fresh) { width:auto; }
-  }
-  /* first play: one short instruction on a white sign, a blinking ring round the button to press, an arrow over the shop */
-  #coach { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:50%; top:max(12px, env(safe-area-inset-top)); transform:translateX(-50%); display:none; align-items:center; gap:12px; padding:9px 9px 9px 16px; font-size:16px; font-weight:900; white-space:nowrap; }
+  /* ============ first play: one short line on a white sign, a blinking ring round the button to press, an arrow over the shop ============ */
+  #coach { --bg:var(--white); --line:var(--ink); color:var(--ink); position:fixed; left:50%; top:var(--safe-t); transform:translateX(-50%); display:none; align-items:center; gap:var(--s5); padding:var(--s4) var(--s4) var(--s4) var(--s6); font-size:var(--fs-3); font-weight:var(--w-num); white-space:nowrap; }
   #coach.show { display:flex; }
-  #coachSkip { border:0; border-radius:7px; background:var(--ink); color:var(--white); font:800 13px var(--font); padding:8px 11px 6px; cursor:pointer; }
-  body.titleUp #coach, body.titleUp #coachArrow { display:none; }
+  #coachSkip { height:var(--h-s); border:0; border-radius:var(--r); background:var(--ink); color:var(--white); font-size:var(--fs-2); padding:0 var(--s5); cursor:pointer; }
   .tut { animation:tut 1s steps(1) infinite; }
   @keyframes tut { 0% { box-shadow:0 0 0 3px var(--ink), 0 0 0 6px var(--yellow); } 50% { box-shadow:none; } }
   #coachArrow { position:fixed; width:34px; height:34px; margin:-40px 0 0 -17px; display:none; pointer-events:none; animation:bob .8s ease-in-out infinite alternate; }
   #coachArrow.show { display:block; }
   @keyframes bob { to { transform:translateY(-8px); } }
-  @media (max-width:760px) {
-    #coach { left:8px; right:58px; transform:none; top:calc(max(12px, env(safe-area-inset-top)) + 58px); font-size:14px; white-space:normal; padding:7px 7px 7px 12px; justify-content:space-between; }
-    #hud.open ~ #coach { display:none; }
-  }
-  /* challenges (round 45): the list on the title, the result sign */
-  .stars { display:flex; gap:2px; }
-  .stars i { width:18px; height:18px; display:block; color:#4a4f57; }
+
+  /* ============ challenges: the list on the title, the result sign ============ */
+  .stars { display:flex; gap:var(--s1); }
+  .stars i { width:18px; height:18px; display:block; color:var(--tile3); }
   .stars i.on { color:var(--yellow); }
   .stars svg { width:100%; height:100%; display:block; fill:currentColor; }
-  .stars.big { justify-content:center; gap:10px; margin:8px 0 4px; }
-  .stars.big i { width:54px; height:54px; color:rgba(0,0,0,.28); }
+  .stars.big { justify-content:center; gap:var(--s5); margin:var(--s4) 0 var(--s6); }
+  .stars.big i { width:56px; height:56px; color:var(--green-d); }
   .stars.big i.on { color:var(--yellow); }
-  .chalP { width:min(520px, 94vw); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; }
-  #chalList { display:flex; flex-direction:column; gap:8px; }
-  #chalList .ch { display:flex; align-items:center; gap:12px; width:100%; padding:10px 12px; border:0; border-radius:10px; background:var(--tile); color:var(--white); font:inherit; text-align:left; cursor:pointer; }
+  .chalP { width:min(520px, 94vw); }
+  #chalList { display:flex; flex-direction:column; gap:var(--s4); }
+  #chalList .ch { display:flex; align-items:center; gap:var(--s5); width:100%; padding:var(--s5); border:0; border-radius:var(--r); background:var(--tile); color:var(--white); font:inherit; text-align:left; cursor:pointer; }
   #chalList .ch:hover { background:var(--tile2); }
-  #chalList .ci { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
-  #chalList .ci b { font-size:16px; font-weight:900; }
-  #chalList .ci span { font-size:12.5px; opacity:.72; }
-  #chalList .cs { display:flex; flex-direction:column; align-items:flex-end; gap:4px; flex:none; }
-  #chalList .cs em { font-style:normal; font-size:12.5px; font-weight:800; opacity:.85; }
-  #chalEnd h2 { margin:0; text-align:center; font-size:24px; }
-  #chalEnd .rows { font-size:16px; gap:7px 0; }
-  #chalEnd .rows span { opacity:.85; padding-right:14px; }
-  #chalEnd .rows b { text-align:right; }
-  #chalEnd .rows .tot { font-size:20px; font-weight:900; opacity:1; }
+  #chalList .ci { flex:1; min-width:0; display:flex; flex-direction:column; gap:var(--s2); }
+  #chalList .ci b { font-size:var(--fs-3); font-weight:var(--w-num); }
+  #chalList .ci span { font-size:var(--fs-2); color:var(--mute); }
+  #chalList .cs { display:flex; flex-direction:column; align-items:flex-end; gap:var(--s2); flex:none; }
+  #chalList .cs em { font-style:normal; font-size:var(--fs-2); font-weight:var(--w-num); }
+  #chalEnd h2 { margin:0; text-align:center; font-size:var(--fs-5); font-weight:var(--w-num); color:var(--white); }
   #menuRestart:not(.on) { display:none; }
-  @media (max-width:760px) { #chalList .ch { padding:8px 10px; } #chalList .ci b { font-size:15px; } #chalList .ci span { font-size:11.5px; } .stars i { width:15px; height:15px; } .stars.big i { width:44px; height:44px; } }
+
+  /* ============ short screens (phones on their side, small laptops) ============ */
+  @media (max-height:640px) {
+    .titleCol { gap:var(--s6); padding-top:max(16px, env(safe-area-inset-top)); padding-bottom:var(--s6); }
+    .logo { margin-bottom:var(--s7); padding:var(--s4) var(--s7); } .logo .lg { font-size:40px; } .logo .lt, .logo .lp { font-size:var(--fs-2); }
+    .slot { padding:var(--s3) var(--s4) var(--s3) var(--s3); } .slot .th { width:72px; height:40px; } .slot .si b { font-size:var(--fs-3); }
+    .tb { height:48px; } .tb.main { height:52px; font-size:var(--fs-4); }
+  }
+  @media (max-height:460px) {
+    .titleCol { gap:var(--s4); padding-top:max(12px, env(safe-area-inset-top)); padding-bottom:var(--s5); }
+    .logo { margin-bottom:var(--s6); padding:var(--s3) var(--s6); } .logo .lg { font-size:32px; } .logo .lt, .logo .lp { display:none; } .logo::before, .logo::after { height:var(--s6); }
+    .tbtns { gap:var(--s3); } #slots { gap:var(--s3); margin-bottom:var(--s2); } .slotHead button { height:28px; }
+    .slot { padding:var(--s2) var(--s4) var(--s2) var(--s2); gap:var(--s4); --gap:2px; } .slot .th { width:56px; height:32px; } .slot .si { gap:0; } .slot .si b { font-size:var(--fs-3); } .slot .si span { font-size:var(--fs-1); } .slot .sa button { width:30px; height:30px; padding:var(--s3); }
+    .tb { height:40px; font-size:var(--fs-3); } .tb.main { height:44px; font-size:var(--fs-4); }
+  }
+  @media (max-height:500px) and (min-width:761px) {
+    #card { left:auto; right:var(--safe-r); top:calc(var(--safe-t) + 70px); bottom:auto; max-height:calc(100vh - 70px - 96px); width:300px; }
+  }
+  @media (max-width:900px) {
+    .setCols { grid-template-columns:1fr; }
+    .setCols > div + div > h3:first-child { margin-top:var(--s6); }
+    #settings .panel { width:min(460px, 94vw); }
+  }
+  @media (max-width:480px) { .opt { grid-template-columns:1fr; gap:var(--s2); margin-bottom:var(--s4); } }
+
+  /* ============ phones ============ */
+  @media (max-width:760px) {
+    /* the guide sign shrinks to a slim strip (tap it for the numbers) */
+    #hud { pointer-events:auto; cursor:pointer; min-width:0; max-width:calc(100vw - 16px - 112px - 52px); padding:var(--s4) var(--s5); }
+    #hud .top { gap:var(--s3); } #clock { font-size:var(--fs-4); } #day { font-size:var(--fs-0); padding:0 var(--s2); }
+    #coins { margin-top:var(--s2); gap:var(--s3); } #coins b { font-size:var(--fs-4); } #hud .coin { --c:16px; }
+    #stats { display:none; grid-template-columns:repeat(3, auto); justify-content:start; gap:var(--s2) var(--s5); font-size:var(--fs-0); margin-top:var(--s3); } #hud.open #stats { display:grid; } #stats b { font-size:var(--fs-3); }
+    #hud:not(.open) #town { display:none; } #town { font-size:var(--fs-2); max-width:none; }
+    #goal, #next { font-size:var(--fs-1); gap:var(--s2); } #goal { margin-top:var(--s3); padding-top:var(--s3); } #next { margin-top:var(--s2); }
+    #goal .gl, #next .gl { font-size:var(--fs-0); padding:0 var(--s2); }
+    #hud:not(.open) #goalPay { display:none; }
+    #topr { gap:var(--s3); }
+    #jam { width:106px; padding:var(--s4) var(--s4) var(--s4); --gap:2px; } #jamLbl { font-size:var(--fs-0); gap:var(--s1); } #jamLbl b { font-size:var(--fs-3); } #jamBar { height:var(--s3); margin-top:var(--s2); }
+    #jamEv { margin-top:var(--s2); gap:var(--s2); font-size:var(--fs-0); flex-wrap:wrap; } #jamEv .gl { font-size:var(--fs-0); padding:0 var(--s1); }
+    .tileBtn { width:var(--h-m); height:var(--h-m); padding:var(--s5); }
+    #spdCol { display:flex; } #bar #speed { display:none; }
+    /* the dock: 8 tools across the bottom */
+    #bar { flex-wrap:wrap; justify-content:center; width:calc(100vw - 8px); gap:var(--s1); padding:var(--s2); }
+    #tools { gap:var(--s1); } .sep { display:none; }
+    #tools button { min-width:0; width:calc((100vw - 8px - 8px - 14px) / 8); height:54px; font-size:var(--fs-0); padding:var(--s3) var(--s1) var(--s2); }
+    #bar #viewBtn { display:none; }   /* (the traffic view is a tile in the column on the right, so each tool gets a wider button) */
+    #tools button kbd { display:none; }
+    #tools button .lg { display:none; } #tools button .sh { display:inline; }
+    #tools button.lock::after { right:var(--s2); top:var(--s2); }
+    #hint { bottom:calc(var(--safe-b) + 70px); font-size:var(--fs-1); max-width:calc(100vw - 16px); white-space:normal; text-align:center; }
+    #lvl { bottom:calc(var(--safe-b) + 104px); }
+    #toast { font-size:var(--fs-3); padding:var(--s4) var(--s6); }
+    .panel { padding:var(--s6); }
+    .panel h1 { font-size:40px; }
+    #settings .panel { padding:var(--s6); }
+    /* the card fills the width over the dock */
+    #card { left:var(--safe-l); right:var(--safe-r); width:auto; bottom:calc(var(--safe-b) + 76px); padding:var(--s5); max-height:calc(100vh - 210px); }
+    #card .ch h4 { font-size:var(--fs-4); } #card .rows { font-size:var(--fs-1); gap:var(--s1) var(--s4); margin-top:var(--s4); } #card .doing { font-size:var(--fs-1); margin-top:var(--s4); }
+    #card .cb { margin-top:var(--s4); } #card .cb button { height:var(--h-s); } #card .staff { max-height:84px; }
+    #card.mini { left:var(--safe-l); right:var(--safe-r); width:auto; }
+    #card.show ~ #scan, body.carded #scan, body:has(#lvl.show) #scan { display:none; }   /* (drawing a road: the scanner waits) */
+    #undoBtn { bottom:calc(var(--safe-b) + 76px); }
+    /* the scanner folds down to its header in the bottom corner */
+    #scan { top:auto; bottom:calc(var(--safe-b) + 76px); width:min(300px, 62vw); padding:var(--s3) var(--s4); max-height:40vh; overflow:hidden; --gap:2px; }
+    #scanList .srow:nth-child(n+3) { display:none; }
+    #scan:not(.fresh) #scanList { display:none; } #scan:not(.fresh) { width:auto; } #scan .sh { margin:0; cursor:pointer; }
+    #scanX { width:var(--h-s); height:var(--h-s); padding:10px; }
+    /* the first-play line sits under the guide sign */
+    #coach { left:var(--safe-l); right:58px; transform:none; top:calc(var(--safe-t) + 60px); font-size:var(--fs-2); white-space:normal; padding:var(--s3) var(--s3) var(--s3) var(--s5); justify-content:space-between; }
+    #hud.open ~ #coach { display:none; }
+    /* title: centred column */
+    .titleCol { width:auto; padding:max(28px, env(safe-area-inset-top)) var(--s6) max(24px, env(safe-area-inset-bottom)); align-items:stretch; }
+    #title .logo { align-self:center; }
+    .logo .lg { font-size:44px; }
+    #title.leaving .titleCol { transform:translateY(120%); }
+    #chalList .ch { padding:var(--s4) var(--s5); } #chalList .ci b { font-size:var(--fs-3); } #chalList .ci span { font-size:var(--fs-1); }
+    .stars i { width:16px; height:16px; } .stars.big i { width:44px; height:44px; }
+  }
+  @media (max-width:760px) and (max-height:500px) { #card, #card.mini { right:auto; width:330px; } }
+  /* touch screens: no hover (a tapped button would stay lit or pushed aside) */
+  @media (hover:none) {
+    .tb:hover, .slot:hover, .trow .tb:hover { transform:none; } .tb:hover { --bg:var(--asphalt); } .tb.main:hover { --bg:var(--yellow); } .slot:hover { --bg:var(--asphalt); }
+    .tileBtn:not(.on):hover, #tools button:not(.on):hover, #speed button:not(.on):hover, #lvl button:not(.on):hover, .seg button:not(.on):hover, .dark .btns button:hover, #pickList button:hover, #chalList .ch:hover, .slot .sa button:hover, .slotHead button:hover, #undoBtn:hover, #scanX:hover, .pickHead .x:hover { background:var(--tile); }
+    .tileBtn:not(.on):hover, .slotHead button:hover, #undoBtn:hover { background:var(--asphalt); }
+    #pickList button.svc:hover { background:var(--blue); } #pickList button.land:hover { background:var(--green); } #card .cb button:not(.y):not(.rep):hover { background:var(--ink); } .btns button:not(.main):hover { background:var(--green-d); } .dark .btns button:not(.main):hover { background:var(--tile); }
+  }
 </style>
 </head>
 <body class="titleUp">
@@ -511,7 +527,7 @@
 </div>
 
 <button id="undoBtn" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 4 11l5 5"/><path d="M4 11h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
-<div id="pick" class="screen"><div class="panel dark pickP"><div class="pickHead"><h3>Build here</h3><button id="pickX" class="x" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="pickList"></div></div></div>
+<div id="pick" class="screen"><div class="panel sign dark pickP"><div class="pickHead"><h3>Build here</h3><button id="pickX" class="x" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="pickList"></div></div></div>
 <div id="daySum" class="screen"><div class="panel guide sign"><h1 id="dsTitle">DAY 1</h1><h2>Closing time</h2><div id="dsRows" class="rows"></div><div class="btns"><button id="dsGo" class="main">Start the next day</button></div></div></div>
 
 <div id="boot" class="screen show">
@@ -545,7 +561,7 @@
 </div>
 
 <div id="menu" class="screen">
-  <div class="panel dark">
+  <div class="panel sign dark">
     <h3>Paused</h3>
     <div class="btns">
       <button id="closeBtn" class="main">Resume</button>
@@ -557,7 +573,7 @@
 </div>
 
 <div id="settings" class="screen">
-  <div class="panel dark">
+  <div class="panel sign dark">
     <div class="setCols">
       <div>
         <h3>Graphics</h3>
@@ -601,7 +617,7 @@
 </div>
 
 <div id="chal" class="screen">
-  <div class="panel dark chalP">
+  <div class="panel sign dark chalP">
     <h3>Challenges</h3>
     <div id="chalList"></div>
     <div class="btns"><button id="chalBack" class="main">Back</button></div>
@@ -618,7 +634,7 @@
 </div>
 
 <div id="credits" class="screen">
-  <div class="panel dark credits">
+  <div class="panel sign dark credits">
     <h3>Credits</h3>
     <div class="keys">
       <b>Engine</b><span>three.js (MIT)</span>
@@ -630,6 +646,6 @@
 </div>
 
 
-<script type="module" src="game.js?v=77"></script>
+<script type="module" src="game.js?v=78"></script>
 </body>
 </html>

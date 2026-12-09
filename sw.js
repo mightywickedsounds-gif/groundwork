@@ -24,7 +24,7 @@ const FILES = [
   'lib/three/addons/shaders/CopyShader.js', 'lib/three/addons/shaders/GTAOShader.js', 'lib/three/addons/shaders/LuminosityHighPassShader.js',
   'lib/three/addons/shaders/OutputShader.js', 'lib/three/addons/shaders/PoissonDenoiseShader.js',
   'lib/three/addons/utils/BufferGeometryUtils.js',
-  'assets/fonts/overpass-600.woff2', 'assets/fonts/overpass-800.woff2', 'assets/fonts/overpass-900.woff2',
+  'assets/fonts/overpass-400.woff2', 'assets/fonts/overpass-800.woff2', 'assets/fonts/overpass-900.woff2',
   'assets/grass.jpg',
   'assets/tex/asphalt.jpg', 'assets/tex/brick.jpg', 'assets/tex/gravel.jpg', 'assets/tex/lawn.jpg', 'assets/tex/shingle.jpg', 'assets/tex/stone.jpg', 'assets/tex/stucco.jpg',
 ];

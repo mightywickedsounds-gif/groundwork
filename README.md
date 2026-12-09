@@ -84,6 +84,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `node tests/cars.mjs [days] [seed]` watches every car and person on foot, step by step, and counts what would look wrong: cars driving through each other or through parked cars, cars disappearing while still moving, cars appearing or disappearing at the kerb, sudden jumps and snaps, people walking into cars or buildings, people out in the road away from a crossing. It also counts cars turning into and backing out of home driveways.
 - `node tests/rain.mjs` runs the same morning rush dry and in a thunderstorm and checks the storm slows traffic, lengthens the gaps and trips, makes more queues, and that cars can spin out on wet bends (but never on a dry day). `RAIN=1 node tests/cars.mjs` watches the cars through a storm all day.
 - `node tests/play.cjs [folder]` opens the game in a hidden browser, checks the tools work and saves screenshots.
+- `node tests/ui-shots.cjs [folder] [older copy of the game]` opens every screen and panel at desktop and phone size and saves a picture of each (checks nothing runs off the screen and numbers don't jitter).
 
 ## History
 
@@ -890,6 +891,23 @@ When a police car, ambulance or fire truck comes through with lights and siren, 
 New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
+
+### Round 50: one look for every sign and panel
+
+A clean-up of the whole screen design, so every panel looks like it came from the same hand, ready for Steam and phones.
+
+- **One style sheet at the top of index.html** holds every colour, text size, spacing step, corner size and border width as a named setting. Every panel now uses those settings instead of its own numbers, so a change in one place changes the whole game. Before, the HUD alone had been resized three times over the rounds, with later rules overriding earlier ones.
+- **Everything is a road sign.** The town panel is a green guide sign, gridlock is the yellow warning sign, people and buildings show on a white sign, and the menus, settings, build list and title buttons are black signs with a white border, like ONE WAY signs. Every sign has the same thin border line just inside its edge and the same small, sign-like rounded corners (3, 5 or 8 pixels).
+- **Chosen = yellow sign.** Anything picked or pressed (the tool in use, the speed, a setting, the save slot you're on, the main button on each panel) is yellow with a black line inside, like a warning sign. The save slot you're on gets a yellow border.
+- **Type with a job for each weight.** Regular for labels and captions ("People", "Job", "New town"), bold for names, buttons and headings, extra bold for numbers and big titles. Each panel's name now sits at the top in big white letters ("Paused", "Challenges", "Build on Main St").
+- **Numbers don't jitter.** Every number in the game (clock, coins, counts, gridlock percent, prices) uses same-width digits, so the clock and the coin count no longer wobble as they tick.
+- **Text sits in the middle of its button.** The font drew capital letters a little high, so the old style sheet padded the top of nearly every label by hand. The font files now have that fixed (`tools/fonts/center_caps.py`), and the padding is the same top and bottom everywhere. The same script fixes a font bug that squeezed the dot in "63 · Clerk" against the next word.
+- **No more see-through text:** grey captions are solid colours now, not faded white.
+- **Small fixes:** taps on a phone no longer leave buttons stuck lit or pushed sideways; build choices you can't afford no longer light up under the mouse; the scanner no longer blinks yellow when a call comes in or covers the Street/Overpass buttons on a phone while you draw a road; the phone town sign shows its five numbers in two rows when opened, so "Happy" isn't cut off.
+
+New test `node tests/ui-shots.cjs [folder] [older copy of the game]` opens every screen and panel at desktop and phone size and saves a picture of each. It checks that no panel runs off the screen, that numbers use same-width digits and that nothing throws an error. Pointed at an older copy of the game, it takes the "before" pictures.
+
+Tests after round 50: `ui-shots` (every panel at both sizes), `offline`, `settings`, `challenges` (browser), `play` and `soak` pass.
 
 ### Round 49: cars stuck pulling out of shop lots
 
