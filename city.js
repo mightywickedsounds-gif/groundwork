@@ -64,6 +64,31 @@ export function createCity(net, seed = 7, plan = 2) {
     }
     return false;
   }
+  // the main roads of the land next door that isn't bought yet (street plan 2): buildings keep clear of them too, so buying
+  // that land never knocks down what's already there (a long apartment block or a shop by the town's edge used to go)
+  let resKey = '', resv = [];
+  function planned() {
+    const key = C.plan + ':' + C.unlocked.map(u => u[0] + ',' + u[1]).join(';'); if (key === resKey) return resv;
+    resKey = key; resv = []; if (C.plan !== 2) return resv;
+    const P = plan2(), own = new Set(C.unlocked.map(u => u[0] + ',' + u[1])), seen = new Set();
+    for (const [i, j] of C.unlocked) for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) {
+      const k = a + ',' + b; if (own.has(k) || seen.has(k)) continue; seen.add(k);
+      for (const r of P.district(a, b).arterials) {
+        const pts = sample(pieces(r.poly), 3), xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
+        resv.push({ pts, xw: Math.max(0, halfW(r.o) - ROAD_W / 2), bb: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)] });
+      }
+    }
+    return resv;
+  }
+  function hitsPlanned(x, z, hw, hd, rot, pad = ROAD_CLEAR) {
+    const c = Math.cos(rot), s = Math.sin(rot), R0 = Math.hypot(hw, hd) + pad + 3;
+    for (const r of planned()) {
+      const R = R0 + r.xw, pd = pad + r.xw;
+      if (r.bb[0] - R > x || r.bb[1] + R < x || r.bb[2] - R > z || r.bb[3] + R < z) continue;
+      for (const p of r.pts) { const dx = p[0] - x, dz = p[1] - z, lx = dx * c + dz * s, lz = -dx * s + dz * c; if (Math.abs(lx) < hw + pd && Math.abs(lz) < hd + pd) return true; }
+    }
+    return false;
+  }
 
   // how far each side of a rectangle must move in so no road comes closer than pad: [+x, -x, +z, -z] in its own frame
   function cutsFor(x, z, hw, hd, rot, pad) {
@@ -310,6 +335,7 @@ export function createCity(net, seed = 7, plan = 2) {
       if (!fits(pts)) { if (C.dbg) C.dbg('fits', spec.name, fits.why); return []; }
       const on = p => { const h = net.nearestEdge(p[0], p[1], 4); return !!h; };   // (a street joins the roads there already: never one on its own)
       if (!on(pts[0]) && !on(pts[pts.length - 1]) && !spec.loop) { if (C.dbg) C.dbg('alone', spec.name); return []; }
+      if (C.inTheWay(pts, halfW(spec.o || {})).some(b => b.res || b.biz)) { if (C.dbg) C.dbg('in the way', spec.name); return []; }   // (never through a home or a business already there)
     }
     const before = new Set(net.edges.keys()), snap = check ? net.serialize() : null;
     for (const [a, c, b] of pcs) { const r = net.addRoad(a, b, c, spec.o); if (r.reason && snap) { if (C.dbg) C.dbg('refused', spec.name, r.reason); net.restore(snap); return []; } }   // (all of it or none)
@@ -550,7 +576,7 @@ export function createCity(net, seed = 7, plan = 2) {
       const off = front + fd / 2, x = p[0] + r[0] * off, z = p[1] + r[1] * off;
       if (!inCity(x, z)) continue;
       const me = { x, z, hw: fd / 2, hd: fw / 2, r: rot };
-      if (hitsRoad(x, z, fd / 2, fw / 2, rot, ROAD_CLEAR + .3)) continue;
+      if (hitsRoad(x, z, fd / 2, fw / 2, rot, ROAD_CLEAR + .3) || hitsPlanned(x, z, fd / 2, fw / 2, rot, ROAD_CLEAR + .3)) continue;
       if (near.some(o => overlap(me, o, kind === 'house' ? 4.4 : 2)) || lots.some(o => overlap(me, o, .5))) continue;
       const floors = Math.max(1, Math.round(h / 3.4)), area = fw * fd;
       let res = 0, jobs = 0;
