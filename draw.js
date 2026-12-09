@@ -1083,6 +1083,40 @@ function stadium(par, boxesC, b, at, ry) {
     boxesC.push([p[0], 0, p[1], .9, th, .9, ry, .5, .5, .5], [p[0], th, p[1], 4.2, 2.4, .7, ry + Math.atan2(sz, sx) + Math.PI / 2, .85, .86, .82]);
   }
 }
+// a town park (round 47): the building is only where it stands; drawn as a mown lawn with a path round it, a picnic
+// pavilion in the middle, a playground on mulch, swings, picnic tables and benches (the trees were planted when it was built)
+function parkKit(b, at, ry, boxesC, mulch, yard) {
+  const hw = b.w / 2, hd = b.d / 2, h = k => ((b.id * 2654435761 + k * 40503) >>> 0) % 1000 / 1000, side = h(1) < .5 ? 1 : -1;
+  // the pavilion: a slab, posts and a hip of metal roof; picnic tables under it
+  const pw = Math.min(3.8, hd * .25), pd = Math.min(2.8, hw * .2), roof = [[.42, .14, .1], [.18, .3, .22], [.5, .46, .4]][Math.floor(h(2) * 3)];
+  for (const [x, z] of [[-pd, -pw], [pd, -pw], [pd, pw], [-pd, pw]]) { const q = at(x * .9, z * .9); boxesC.push([q[0], 0, q[1], .22, 2.7, .22, ry, .9, .89, .86]); }
+  { const q = at(0, 0); boxesC.push([q[0], 2.7, q[1], pd * 2 + .6, .16, pw * 2 + .6, ry, roof[0], roof[1], roof[2]], [q[0], 2.86, q[1], pd * 1.2, .3, pw * 1.5, ry, roof[0] * .9, roof[1] * .9, roof[2] * .9]); }
+  for (const z of [-pw * .45, pw * .45]) { const q = at(0, z); yard.table.push([q[0], q[1], ry, 1]); }
+  // the playground: a mulch pad, a play tower with a slide, a swing set
+  const px = hw * .45, pz = side * hd * .55, mw = Math.min(6, hw * .28), md = Math.min(7, hd * .3);
+  mulch.flat(at(px - mw, pz - md), at(px + mw, pz - md), at(px + mw, pz + md), at(px - mw, pz + md), .075);   // (above the park's lawn)
+  { const t = at(px - mw * .3, pz), c = [[.85, .2, .12], [.15, .35, .75], [.1, .55, .3]][Math.floor(h(3) * 3)];
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const q = at(px - mw * .3 + x * .9, pz + z * .9); boxesC.push([q[0], 0, q[1], .14, 2.6, .14, ry, .85, .85, .82]); }
+    boxesC.push([t[0], 1.3, t[1], 2, .12, 2, ry, .55, .42, .3], [t[0], 2.6, t[1], 2.3, .5, 2.3, ry, c[0], c[1], c[2]]);
+    for (let k = 0; k < 4; k++) { const q = at(px - mw * .3 + 1.3 + k * .55, pz); boxesC.push([q[0], 1.05 - k * .3, q[1], .6, .08, .7, ry, .95, .75, .1]); } }
+  { const q = at(px + mw * .55, pz - side * md * .45); yard.swing.push([q[0], q[1], ry, 1]); }
+  // more picnic tables and a grill out on the grass, benches along the path
+  { const q = at(-hw * .4, -side * hd * .55); yard.table.push([q[0], q[1], ry + .4, 1]); const g = at(-hw * .4 + 2, -side * hd * .55 + 2.2); yard.grill.push([g[0], g[1], ry, 1]); }
+  const ix = hw - 5, iz = hd - 5;
+  for (const [x, z, a] of [[-ix + 1.6, hd * .3, 0], [ix - 1.6, -hd * .2, Math.PI], [hw * .1, -iz + 1.6, Math.PI / 2], [-hw * .2, iz - 1.6, -Math.PI / 2]]) {
+    const q = at(x, z); boxesC.push([q[0], .42, q[1], .45, .06, 1.7, ry + a, .42, .3, .2], [q[0], .1, q[1], .35, .32, 1.5, ry + a, .22, .22, .23]);
+  }
+}
+// its lawn and paths (the lawn mesh and the concrete are built with the lots)
+function parkGround(b, lawn, drive) {
+  const c = Math.cos(b.rot || 0), s = Math.sin(b.rot || 0), at = (x, z) => [b.x + x * c - z * s, b.z + x * s + z * c], hw = b.w / 2, hd = b.d / 2;
+  lawn.flat(at(-hw, -hd), at(hw, -hd), at(hw, hd), at(-hw, hd), .03, [1.04, 1.06, .95]);   // (watered and mown like the yards)
+  const ix = hw - 5, iz = hd - 5, w = .9, R = (x0, z0, x1, z1) => drive.flat(at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1), .07);   // (clear of the lawn, which is drawn pulled forward)
+  R(-ix - w, -iz - w, ix + w, -iz + w); R(-ix - w, iz - w, ix + w, iz + w); R(-ix - w, -iz + w, -ix + w, iz - w); R(ix - w, -iz + w, ix + w, iz - w);   // the loop
+  R(-hw, -w, -ix - w, w);   // in from the sidewalk (the street is on the building's -x side)
+  const pw = Math.min(3.8, hd * .25), pd = Math.min(2.8, hw * .2);
+  R(-ix + w, -w, -pd - .3, w); R(-pd - .3, -pw - .3, pd + .3, pw + .3);   // to the pavilion, and its slab
+}
 function wallC(g, a, b, y0, y1, col) { const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = dz / L, nz = -dx / L; const i = g.v(a[0], y0, a[1], nx, 0, nz, 0, 0, col), j = g.v(b[0], y0, b[1], nx, 0, nz, 0, 0, col), k = g.v(b[0], y1, b[1], nx, 0, nz, 0, 0, col), l = g.v(a[0], y1, a[1], nx, 0, nz, 0, 0, col); g.i.push(i, k, j, i, l, k, i, j, k, i, k, l); }
 export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   const g = new THREE.Group(), B = opt.hide && opt.hide.size ? city.buildings.filter(b => !opt.hide.has(b)) : city.buildings, dummy = new THREE.Object3D(), col = new THREE.Color();   // (opt.hide: still going up: drawn as a building site)
@@ -1132,6 +1166,10 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     if (b.biz && b.biz.t === 'stadium') {   // a bowl of stands round a field instead of a box: the box is only its concrete footing
       dummy.position.set(b.x, 0, b.z); dummy.scale.set(b.w, .5, b.d); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); info.set([3, .5, b.tone, 0], i * 4);
       stadium(par, boxesC, b, at, ry); return;
+    }
+    if (b.biz && b.biz.t === 'park') {   // a park: no building at all (the box tucked away underground)
+      dummy.position.set(b.x, -2, b.z); dummy.scale.set(.01, .01, .01); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); info.set([3, .01, b.tone, 0], i * 4);
+      parkKit(b, at, ry, boxesC, mulch, yard); return;
     }
     if (b.roof) {
       const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3;
@@ -1494,6 +1532,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   if (parks.p.length) { const m = new THREE.Mesh(parks.build(), M.park || (M.park = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x9cb46a, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }), .35, 8, 'diffuseColor.rgb *= .94 + .1 * smoothstep(.45, .55, abs(fract(vPw.x / 6.) - .5) * 2.);'))); m.receiveShadow = true; g.add(m); }
   // houses: a lawn, a concrete driveway to the street, a wooden privacy fence round the back yard, sometimes a pool
   const lawn = new Geo(true), pool = new Geo(), deck = new Geo(), fence = [], boxes = [], postBoxes = [];
+  for (const b of B) if (b.biz && b.biz.t === 'park') parkGround(b, lawn, drive);
   for (const m of mulchBeds) mulch.flat(m[0], m[1], m[2], m[3], .045);
   for (const b of B) {
     if (b.kind !== 'house') continue;

@@ -764,7 +764,7 @@ function treeCheck() {
   const DR = driveRects(net, city);
   for (const b of city.buildings) { const d = driveway(b); if (!d) continue; const t0 = d.hf - .5, t1 = d.kerb + .5, m = d.q((t0 + t1) / 2); DR.push({ x: m[0], z: m[1], hw: 3.3, hd: (t1 - t0) / 2, r: Math.atan2(d.p[1], d.p[0]) }); }
   const G = new Map(), K = (i, j) => i * 100003 + j, put = (o, R) => { for (let i = Math.floor((o.x - R) / 40); i <= Math.floor((o.x + R) / 40); i++) for (let j = Math.floor((o.z - R) / 40); j <= Math.floor((o.z + R) / 40); j++) { let L = G.get(K(i, j)); if (!L) G.set(K(i, j), L = []); L.push(o); } };
-  for (const b of city.buildings) put({ k: 'b', x: b.x, z: b.z, hw: b.w / 2, hd: b.d / 2, r: b.rot || 0 }, Math.hypot(b.w, b.d) / 2 + 6);
+  for (const b of city.buildings) if (b.kind !== 'park') put({ k: 'b', x: b.x, z: b.z, hw: b.w / 2, hd: b.d / 2, r: b.rot || 0 }, Math.hypot(b.w, b.d) / 2 + 6);   // (a park's own trees stand in it)
   for (const l of city.lots) put({ k: 'l', x: l.x, z: l.z, hw: l.w / 2, hd: l.d / 2, r: l.rot || 0 }, Math.hypot(l.w, l.d) / 2 + 2);
   for (const r of DR) put({ k: 'd', ...r }, Math.hypot(r.hw, r.hd) + 2);
   const inBox = (o, x, z, pad) => { const c = Math.cos(o.r), s = Math.sin(o.r), dx = x - o.x, dz = z - o.z; return Math.abs(dx * c + dz * s) < o.hw + pad && Math.abs(-dx * s + dz * c) < o.hd + pad; };
@@ -791,7 +791,7 @@ function rebuildCity() {
   }
   townMask(city, maskData); maskTex.needsUpdate = true;
   // new buildings go up in stages: a cleared pad, then the timber frame, then the finished building
-  for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity ? -1e9 : S.time;
+  for (const b of city.buildings) if (b.t0 === undefined) b.t0 = firstCity || b.kind === 'park' ? -1e9 : S.time;   // (a park: no building site, it is planted straight away)
   firstCity = false;
   const hide = new Set(city.buildings.filter(b => S.time - b.t0 < STAGE_T)); siteStage = '';
   disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, parkedGeos, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, treeOK: (treeOKfn = treeCheck()), net, hide, month: builtMonth });
@@ -1431,9 +1431,10 @@ function drawCard() {
     else if (p.guest) rows += `<span>From</span><b>Out of town</b>`;
     if (!p.kid) rows += `<span>Car</span><b>${p.car && net.cars.includes(p.car) ? esc(aCar(p.car)) + ', ' : ''}${p.ins ? 'insured' : 'no insurance'}, ${p.reg ? 'tags current' : 'tags expired'}</b>`;
     { const c = p.car && net.cars.includes(p.car) && !p.car.hide ? p.car : null; if (c) rows += `<span>Speed</span><b>${speedTxt(c.v)}</b>`; }
+    const say = life.mood.say(p); if (say) rows += `<span>Mood</span><b>${esc(life.mood.word(p))}</b>`;
     if (p.temper > .955 && !p.kid) rows += `<span>Driving</span><b>Reckless</b>`; else if (p.temper > .7 && !p.kid) rows += `<span>Driving</span><b>Heavy right foot</b>`;
     C.innerHTML = `<div class="ch"><div><h4>${esc(p.fn + ' ' + p.ln)}</h4><div class="sub">${p.age} · ${esc(role)}</div></div><button class="x" data-act="close">${X_ICON}</button></div>
-      <div class="doing">${esc(unitDoing(p.id) || (p.wanted && p.car ? 'Running from the police' : life.doing(p)))}</div><div class="rows">${rows}</div>
+      <div class="doing">${esc(unitDoing(p.id) || (p.wanted && p.car ? 'Running from the police' : life.doing(p)))}</div><div class="rows">${rows}</div>${say ? `<div class="say">"${esc(say)}"</div>` : ''}
       <div class="cb"><button data-act="follow" class="${follow === p.id ? 'y' : ''}">${follow === p.id ? 'Stop following' : 'Follow'}</button>${bad && !law.isUnit(p.id) ? `<button data-act="report" class="rep" ${law.bolo.has(p.id) ? 'disabled' : ''}>${law.bolo.has(p.id) ? 'Reported' : 'Report'}</button>` : ''}${w && follow !== p.id ? `<button data-b="${w.id}">Workplace</button>` : ''}${home && follow !== p.id ? `<button data-b="${home.id}">Home</button>` : ''}</div>`;
     return;
   }
@@ -1458,9 +1459,10 @@ function drawCard() {
     return;
   }
   const res = [...life.people.values()].filter(p => p.home === b.id);
-  const inside = res.filter(p => p.state === 'in' && p.at === b.id).length;
-  C.innerHTML = `<div class="ch"><div><h4>${esc(life.address(b))}</h4><div class="sub">${b.kind === 'house' ? 'House' : 'Apartments'} · ${res.length} living here</div></div><button class="x" data-act="close">${X_ICON}</button></div>
-    <div class="rows"><span>Home now</span><b>${inside}</b></div>
+  const inside = res.filter(p => p.state === 'in' && p.at === b.id).length, empty = b.res - life.residents(b);
+  const hap = res.length ? Math.round(res.reduce((a, p) => a + life.mood.score(p), 0) / res.length) : null;
+  C.innerHTML = `<div class="ch"><div><h4>${esc(life.address(b))}</h4><div class="sub">${b.kind === 'house' ? 'House' : 'Apartments'} · ${res.length ? res.length + ' living here' : 'Empty: for sale'}</div></div><button class="x" data-act="close">${X_ICON}</button></div>
+    <div class="rows">${res.length ? `<span>Home now</span><b>${inside}</b><span>Happiness</span><b>${hap}%</b>` : ''}${empty && res.length ? `<span>Empty flats</span><b>${empty}</b>` : ''}</div>
     <div class="staff">${res.slice(0, 40).map(p => `<div data-p="${p.id}"><b>${esc(p.fn + ' ' + p.ln)}</b><span>${p.work ? esc(life.title(p)) : p.kid ? 'Student' : p.ret ? 'Retired' : 'Looking for work'}</span><i class="${p.state === 'in' && p.at === b.id ? 'in' : ''}"></i></div>`).join('')}</div>`;
 }
 const hhmm = h => {
@@ -1706,7 +1708,7 @@ function hud() {
   $('day').textContent = 'DAY ' + day; if ($('town').textContent !== S.name) $('town').textContent = S.name;
   $('sCoins').textContent = money(life.budget ?? life.coins);
   let jobs = 0, filled = 0; for (const b of city.buildings) if (b.biz) { jobs += b.jobs; filled += b.biz.staff.length; }
-  $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%';
+  $('sPop').textContent = fmt(life.people.size); $('sJobs').textContent = filled + '/' + jobs; $('sCars').textContent = fmt(net.cars.length); $('sFlow').textContent = Math.round(S.flow * 100) + '%'; $('sHappy').textContent = Math.round(life.mood.rep) + '%';
   const g = life.goal(); $('goalTxt').textContent = g.txt; $('goalPay').textContent = g.pay ? '+' + money(g.pay) : '';
   if (S.chal) { const c = chalHud(S.chal, { net, city, life }); $('goalTxt').textContent = c.goal; $('goalPay').textContent = c.val; if ($('nextTxt').textContent !== c.time) $('nextTxt').textContent = c.time; $('next').classList.toggle('done', !c.time); }
   else { const r = life.next(), t = r ? r.name + ': ' + needTxt(r) : ''; if ($('nextTxt').textContent !== t) $('nextTxt').textContent = t; $('next').classList.toggle('done', !r); }
@@ -1802,6 +1804,7 @@ function evNews(m) {
 // ---------------- simulation tick ----------------
 let jamT = 0, ovT = 0, goalT = 0, jamWarnT = 0;
 function simStep(dt) {
+  life.mood.off = !!S.chal;   // (a challenge town keeps its people: the same every try)
   S.time += dt * clockRate((S.time / DAY * 24) % 24) * clockK(S.chal, S.time); life.T = S.time; net.day = S.time / DAY; { const w = weatherAt(S.time); net.wet = w.wet; net.rain = w.rain; net.storm = w.storm; } net.schoolOn = schools.length ? schoolTime() : false;
   if (youngRoads && Math.floor(S.time / DAY) !== ageDay) seenNet = -1;
   if (workUntil > 0 && S.time / DAY > workUntil) buildWork();   // (the crew packs up)
@@ -1824,6 +1827,7 @@ function simStep(dt) {
   for (const ev of life.events.splice(0)) {
     if (ev.k === 'goal') { toast('Goal done +' + money(ev.pay)); sound.coin(); }
     if (ev.k === 'unlock' && !titleUp) unlocked(ev.r);
+    if (ev.k === 'moveout' && !titleUp) moveToast(ev);
     if (ev.k === 'game' && !titleUp) toast(ev.start < 17 ? 'Game day at the stadium' : 'Game night at the stadium');
     if (ev.k === 'day') { if (!titleUp && !S.chal) daySummary(ev); else if (S.wx) S.wx.day = null; }
   }
@@ -1863,12 +1867,26 @@ function wxLine() {
   const pct = Math.round((1 - D.v / D.x) * 100); if (pct < 1) return '';
   return `<span>${D.storm > D.h * .4 ? 'Storms' : 'Rain'} slowed traffic</span><b>${pct}%</b>`;
 }
+// how the town felt today: happiness, who left and came, and the worst complaint heard
+function moodRows(m) {
+  if (!m) return '';
+  const row = (k, v) => `<span>${k}</span><b>${v}</b>`;
+  let h = row('Happiness', m.rep + '%') + (m.out ? row('Moved out', m.out) : '') + (m.in ? row('Moved in', m.in) : '');
+  if (m.gripe) h += `<div class="gripe"><b>"${esc(m.gripe.txt)}"</b><small>${esc(m.gripe.who)}${m.gripe.st ? ', ' + esc(m.gripe.st) : ''}</small></div>`;
+  return h;
+}
+// a family moved out: one warning (several close together make one)
+let moveN = 0, moveLast = null, moveT = null;
+function moveToast(ev) {
+  moveN++; moveLast = ev; if (moveT) return;
+  moveT = setTimeout(() => { toast(moveN > 1 ? moveN + ' families moved out' : moveLast.who + ' moved out', true); moveN = 0; moveT = null; }, 1500);
+}
 // the end of each day: the books, then on to the next day
 function daySummary(ev) {
   const s = ev.sum, row = (k, v, cls = '') => `<span class="${cls}">${k}</span><b class="${cls}">${v}</b>`;
   $('dsTitle').textContent = 'DAY ' + ev.day;
   $('dsRows').innerHTML = row('Businesses', '+' + money(s.biz)) + row('Taxes', '+' + money(s.tax)) + (s.fines ? row('Fines', '+' + money(s.fines)) : '') + (s.upkeep ? row('Services', '-' + money(s.upkeep)) : '') + (s.spent ? row('Spent', '-' + money(s.spent)) : '')
-    + (s.bonus ? row('Event bonus', '+' + money(s.bonus)) : '') + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + wxLine() + (s.crashes ? row('Crashes', s.crashes) : '') + (s.skids ? row('Spun out in the rain', s.skids) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people));
+    + (s.bonus ? row('Event bonus', '+' + money(s.bonus)) : '') + row('Total', (s.net >= 0 ? '+' : '') + money(s.net), 'tot') + row('Trips', fmt(s.trips)) + (s.late ? row('Late for work', s.late) : '') + wxLine() + (s.crashes ? row('Crashes', s.crashes) : '') + (s.skids ? row('Spun out in the rain', s.skids) : '') + (s.stops ? row('Traffic stops', s.stops) : '') + (s.arrests ? row('Arrests', s.arrests) : '') + row('People', fmt(s.people)) + moodRows(s.mood);
   S.daySpeed = S.speed || S.lastSpeed || 1; setSpeed(0); show('daySum', true); sound.coin(); save();
 }
 $('hud').addEventListener('click', () => $('hud').classList.toggle('open'));
@@ -2484,7 +2502,7 @@ const porchGeo = new THREE.BoxGeometry(.16, .26, .14).translate(0, 0, .07), porc
 function buildOpenSigns() {
   if (openMesh) { scene.remove(openMesh); openMesh.dispose(); openMesh = null; } openSigns = [];
   for (const b of city.buildings) {
-    if (!b.biz || !b.e || ['police', 'fire', 'hospital'].includes(b.biz.t)) continue;
+    if (!b.biz || !b.e || ['police', 'fire', 'hospital', 'park'].includes(b.biz.t)) continue;
     let fx = b.fx - b.x, fz = b.fz - b.z; const L = Math.hypot(fx, fz) || 1; fx /= L; fz /= L;
     const c = Math.cos(b.rot || 0), sn = Math.sin(b.rot || 0), ax = fx * c + fz * sn, az = -fx * sn + fz * c, alongX = Math.abs(ax) >= Math.abs(az), sg = alongX ? Math.sign(ax) || 1 : Math.sign(az) || 1;
     const n = alongX ? [c * sg, sn * sg] : [-sn * sg, c * sg], t = [-n[1], n[0]], hf = (alongX ? b.w : b.d) / 2, hw = (alongX ? b.d : b.w) / 2, o = Math.min(hw - 1.5, 2.2);

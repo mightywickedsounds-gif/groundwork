@@ -636,15 +636,25 @@ export function createCity(net, seed = 7, plan = 2) {
     sAt = Math.max(s0 + fw / 2 + 1, Math.min(s1 - fw / 2 - 1, sAt));
     // set back behind a parking lot (downtown: up to the sidewalk, no lot)
     const core = zoneAt(e, along(e.pts, e.cum, sAt)) === 'core', t = extra.biz && extra.biz.t;
-    const gap = core ? 1 : kind === 'big' ? 26 : ({ gas: 30, auto: 12, police: 14, fire: 11, hospital: 18 })[t] || 14;   // (a gas station sits back behind its pumps)
+    const gap = kind === 'park' ? 1.5 : core ? 1 : kind === 'big' ? 26 : ({ gas: 30, auto: 12, police: 14, fire: 11, hospital: 18 })[t] || 14;   // (a gas station sits back behind its pumps)
     for (const ds of [0, -6, 6, -12, 12, -20, 20]) {
       const s = sAt + ds; if (s - fw / 2 < s0 || s + fw / 2 > s1) continue;
       for (const g of core ? [gap] : [gap, 8]) {
-        const b = placeOn(e, s, sg, kind, fw, fd, g, h, 0, extra); if (b) { if (!core) C.frontLot(b); C.ver++; C.changed = true; return b; }
+        const b = placeOn(e, s, sg, kind, fw, fd, g, h, 0, extra); if (b) { if (kind === 'park') parkTrees(b); else if (!core) C.frontLot(b); C.ver++; C.changed = true; return b; }
       }
     }
     return null;
   };
+  // a new park: live oaks and cedars round the edge, clear of the path loop, the pavilion and the playground
+  function parkTrees(b) {
+    const c = Math.cos(b.rot), s = Math.sin(b.rot), hw = b.w / 2, hd = b.d / 2, n = Math.round(b.w * b.d / 90);
+    for (let i = 0, tries = 0; i < n && tries < 200; tries++) {
+      const x = (Math.random() * 2 - 1) * (hw - 2), z = (Math.random() * 2 - 1) * (hd - 2), ex = hw - 5 - Math.abs(x), ez = hd - 5 - Math.abs(z);
+      if (Math.min(Math.abs(ex), Math.abs(ez)) < 2.4 && ex > -2.4 && ez > -2.4) continue;   // (on the path)
+      if (Math.abs(x) < hw * .45 && Math.abs(z) < hd * .45 || x > 0 && Math.abs(Math.abs(z) - hd * .55) < hd * .35 || Math.abs(z) < 2.5 && x < 0) continue;   // (pavilion, playground, the path in)
+      C.trees.push([+(b.x + x * c - z * s).toFixed(2), +(b.z + x * s + z * c).toFixed(2), +(.8 + Math.random() * .5).toFixed(2), +(Math.random()).toFixed(2)]); i++;
+    }
+  }
   // a new game: a crossroads village of a few streets and a handful of houses and shops
   C.startTown = function (shops) {
     if (C.plan === 2) return startTown2(shops);
@@ -709,7 +719,7 @@ export function createCity(net, seed = 7, plan = 2) {
     return null;
   };
   // businesses from before parking lots: give each one where there's room
-  C.ensureLots = function () { let n = 0; for (const b of C.buildings) if ((b.biz || (b.kind === 'apt' && b.face === 'r')) && C.frontLot(b)) n++; return n; };
+  C.ensureLots = function () { let n = 0; for (const b of C.buildings) if ((b.biz && b.kind !== 'park' || (b.kind === 'apt' && b.face === 'r')) && C.frontLot(b)) n++; return n; };
   C.isBare = (i, j) => C.unlocked.some(u => u[0] === i && u[1] === j && u[2]);
 
   C.totals = function () { let res = 0, jobs = 0; for (const b of C.buildings) { res += b.res; jobs += b.jobs; } return { res, jobs }; };

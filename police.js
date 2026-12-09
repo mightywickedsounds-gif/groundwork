@@ -82,7 +82,7 @@ export function createLaw(net, city, life) {
     const x = b ? (a.x + b.x) / 2 : a.x, z = b ? (a.z + b.z) / 2 : a.z;
     for (const c of [a, b]) if (c) { c.hold = true; c.crashed = true; c.spin = (R() - .5) * (how === 'side' ? 1.6 : how === 'skid' ? 2.4 : .5); c.v = 0; c.flee = false; c.chase = null; }
     const inc = { id: W.nid++, k: 'crash', cars: [a, b].filter(Boolean), x, z, t: now(), fire: R() < .18, hurt: R() < .55, units: [], clear: 0, police: 0, ems: 0, fireOut: 0 };
-    W.inc.push(inc); life.day.crashes++;
+    W.inc.push(inc); life.day.crashes++; if (life.mood) life.mood.crash(x, z);   // (the homes round it remember it)
     feed('10-50', how === 'skid' ? `Spun out on the wet road at ${corner(x, z)}` : `Crash at ${corner(x, z)}`, x, z, { inc: inc.id, pid: a.pid });
     if (inc.fire) W.fires.push({ x: a.x, z: a.z, inc: inc.id, t: 0 });
     // the other driver hasn't got insurance: they might just drive off
@@ -223,6 +223,7 @@ export function createLaw(net, city, life) {
         life.day.stops++;
         const words = { speeding: 'speeding', redlight: 'running a red light', expired: 'expired tags', noins: 'no insurance', reckless: 'reckless driving' };
         feed('TICKET', `${who(tg)}: ${[...new Set(fines)].map(f => words[f]).join(', ')} +${tot}`, tg.x, tg.z, { pid: tg.pid, fine: tot });
+        if (life.mood && tg.pid > 0) life.mood.ticket(tg.pid, words[fines[0]], tot);   // (a resident: they won't forget it soon)
         tg.hold = false; tg.aside = false; tg.chased = 0; tg.ticketed = true; tg.reckless = false; tg.slow = Math.min(tg.slow, 1);
         T.done = true; goHome(u);
       }
