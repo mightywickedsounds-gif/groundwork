@@ -2287,7 +2287,13 @@ export function vehicleMaterial(U, fine = true) {
         if (aWh.w > 9.5 && aWh.w < 29.5) {   // a wiper blade: swept across the glass about its pivot (the windscreen's, or the back window's, slope)
           float rear = step(19.5, aWh.w), rk = aWh.w - 10. - 10. * rear, cr = cos(rk), sr = sin(rk);
           vec3 u = vec3(mix(-cr, cr, rear), sr, 0.), nn = vec3(mix(sr, -sr, rear), cr, 0.);   // up the glass; out of it
-          vec3 p = transformed - aWh.xyz; float a = p.z, cu = dot(p, u) * 1.9, cn = dot(p, nn) * 1.5;   // (a little chunkier than life, so they read)
+          #ifdef USE_INSTANCING
+          vec4 wq = modelMatrix * instanceMatrix * vec4(aWh.xyz, 1.);
+          #else
+          vec4 wq = modelMatrix * vec4(aWh.xyz, 1.);
+          #endif
+          float wk = max(1.9, distance(wq.xyz, cameraPosition) * .06);   // (a little chunkier than life, and never under about two pixels wide: they read from the chase camera)
+          vec3 p = transformed - aWh.xyz; float a = p.z, cu = dot(p, u) * wk, cn = dot(p, nn) * 1.5;
           // aWheel.z = the share of each cycle spent sweeping (x 100, whole part) + how far through the cycle; 0 = off
           float f = floor(aWheel.z) * .01, us = f > 0. ? fract(aWheel.z) / f : 2.;
           float th = (us < 1. ? .81 - .81 * cos(us * 6.2832) : 0.) * (1. + .65 * rear), c = cos(th), s = sin(th);
