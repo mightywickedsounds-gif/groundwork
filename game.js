@@ -2483,7 +2483,7 @@ function lighting(hour, t = performance.now() / 1000) {
   // morning fog lying in the low ground on some mornings (weather.js): thickest round dawn, thinning, lifting and breaking
   // up from 7, gone by 9 (by the town's own clock). Lit by the sky, glowing toward a low sun, dark blue at night
   { const f = goldK >= 1 ? null : fogNow(clockH), k = f ? f.k * (1 - goldK) * (nightOn || PH.on ? 1 : clamp((clockH - 6.6) / .4, 0, 1)) : 0; FOG.now = f; FOG.k = k;   // (night switched off: the light jumps to dawn at 6:36, so the fog waits for it)
-    GF.uGF.value.set(k * .013, 7 + 3 * (f ? f.lift : 0), 0, f ? f.gaps : 1);   // (a layer about 7 m deep, a little deeper and thinner as it lifts)
+    GF.uGF.value.set(k * .013, 7 + 3 * (f ? f.lift : 0), 0, f ? f.gaps : 1);   // (a layer about 7 m deep under a thinner haze, a little deeper and thinner as it lifts)
     const lit = (.2 + .8 * Math.min(1, Math.max(0, e0 + .1) * 3)) * (1 - night * .92);
     GF.uGFCol.value.setRGB(.84, .86, .9).multiplyScalar(lit).lerp(sun.color, .12 * (1 - night)).add(GF_T.copy(MIST_N).multiplyScalar(night * .25)).multiplyScalar(1 + 5 * fl);
     GF.uGFSun.value.set(sunDir.x, sunDir.y, sunDir.z, 1.6 * Math.sqrt(sunUp) * (1 - night) * (1 - cover * .7));

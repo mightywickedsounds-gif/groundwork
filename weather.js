@@ -97,9 +97,14 @@ export function patchFog() {
     float a = uGF.x * smoothstep(uGF.w - .2, uGF.w + .16, n);
     a *= 1. + 1.4 * (1. - smoothstep(uGFLake.z * .8, uGFLake.z * 2.8, length(P.xz - uGFLake.xy)));
     a *= mix(.6, 1., smoothstep(uGFLake.w * .35, uGFLake.w * 1.15, length(P.xz)));
-    float H = uGF.y, k = d.y / H;
-    float eC = exp(-clamp((cameraPosition.y - uGF.z) / H, -2., 40.)), eP = exp(-clamp((P.y - uGF.z) / H, -2., 40.));
-    float od = a * L * (abs(k) > 1e-3 ? (eC - eP) / k : eC);
+    // a dense layer a few metres deep, and over it a thinner haze four times as deep (the fog's soft top, which is
+    // what shows from high above)
+    float od = 0.;
+    for (int i = 0; i < 2; i++) {
+      float H = uGF.y * (i == 0 ? 1. : 4.), k = d.y / H;
+      float eC = exp(-clamp((cameraPosition.y - uGF.z) / H, -2., 40.)), eP = exp(-clamp((P.y - uGF.z) / H, -2., 40.));
+      od += (i == 0 ? 1. : .25) * a * L * (abs(k) > 1e-3 ? (eC - eP) / k : eC);
+    }
     vec3 v = d / max(L, 1e-3);
     col = uGFCol * (1. + pow(max(dot(v, uGFSun.xyz), 0.), 5.) * uGFSun.w);
     return 1. - exp(-max(od, 0.));
