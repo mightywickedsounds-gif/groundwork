@@ -457,7 +457,8 @@ export function createLife(net, city, seed = 1) {
     }
     if (why === 'game' && b && b.biz && b.biz.t === 'stadium') {   // a ticket, then the game (everyone leaves at the final whistle, give or take)
       addCash(b, BIZ.stadium.ticket * lvlMul(b.biz.lvl) * (.8 + Math.random() * .4)); L.day.fans++;
-      const left = L.game && L.game.day === L.dayNum() ? L.game.start + GAME_H - L.hour() : 0; p.until = now() + (Math.max(.2, left) + Math.random() * .5) / 24 * DAY;   // (too late for the game: a drink and home)
+      const left = L.game && L.game.day === L.dayNum() ? L.game.start + GAME_H - L.hour() : 0;
+      p.until = now() + (left > 0 ? left + Math.random() * .5 : .05 + Math.random() * .1) / 24 * DAY;   // (too late for the game: it's over, so straight back home)
     }
     if (why === 'school') p.until = now() + Math.max(.5, 15.2 - L.hour()) / 24 * DAY;   // home time at a quarter past three
     if (why === 'church') p.until = now() + Math.max(.5, 11.8 - L.hour()) / 24 * DAY;
@@ -593,7 +594,7 @@ export function createLife(net, city, seed = 1) {
     f.state = 'wait'; f.dest = to;
     city.queue.push({ from, to, t: 0, pid: f.id, kindRoll: f.carK, colorRoll: f.carC,
       ok: car => { car.pid = f.id; f.car = car; f.state = 'drive'; drives(f, car); if (L.onCarOut) L.onCarOut(car); },
-      fail: () => { if (f.why === 'game' && L.bmap.get(to.id)) { f.spot = to; arrive(f, to.id, 'game'); } else if (f.why === 'crowd') crowdIn(f, to); else L.guests.delete(f.id); } });   // (no room on the road: they got there some other way)
+      fail: () => { if (f.why === 'game' && L.bmap.get(to.id) && L.game && L.game.day === L.dayNum() && L.hour() < L.game.start + GAME_H) { f.spot = to; arrive(f, to.id, 'game'); } else if (f.why === 'crowd') crowdIn(f, to); else L.guests.delete(f.id); } });   // (no room on the road: they got there some other way, or gave up if the game is over)
   }
   // ---------- crowds for the town's events (events.js): a football game, a grand opening, a parade ----------
   // c = { id, x, z, r (how far out they park), n (how many), out (share from out of town), a, b (hours: when they set

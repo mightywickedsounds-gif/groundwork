@@ -891,6 +891,17 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 48: two old test failures fixed
+
+Two checks had been failing now and then since before round 47. Neither one was a jam that wrecks the town.
+
+- **Storms.** The storm test only measured the first 80 seconds of rush hour, so in a storm the trips that hadn't finished yet were counted as failures. It now watches the whole morning, 6 am to 2 pm. In a storm, 86-99% of trips still get where they're going, they take 5-20% longer than on a dry day, and no car is stuck for a whole minute. That's the slowdown the rain is meant to cause.
+- **Stadium fans who arrived after the game.** A fan who arrived late used to stay at the stadium for at least 12 minutes of game time, even after the game had finished. A fan whose drive never even started (because the road was full) was still counted as having arrived, sometimes hours after the final whistle. Now a fan who arrives after the game heads straight home, and one who couldn't set off before the game ended gives up and buys no ticket.
+
+  In the small test town this means about 17-27 tickets a game night instead of 22-31, so the ladder test now asks for more than 15 tickets instead of more than 20.
+
+Tests after round 48: `rain`, `ladder` (run several times), `life`, `mood`, `events`, `law`, `challenges` and `econ` pass, and so do the browser play test and the offline test. `life`'s "no car left waiting unseen in the road" check, which plays with real dice, still fails now and then: 1 run in 10 on this version, against 3 in 5 on the version before round 47.
+
 ### Round 47: happiness, parks, and people moving out
 
 The town now has a reputation: how happy the people living in it are. It shows as **Happy** on the green sign next to Flow.
