@@ -90,7 +90,7 @@ const SHOTS = {
   // the same streets in the traffic view: red
   jamview: { hour: 17.6, frames: 40, fov: 30, cap: 1600, marks: { coin: false }, setup() { FT.tr.h.pile(60); for (let i = 0; i < 8; i++) FT.step(.5); FT.toggleView(); }, cam: path3([[0, [-270, 60, 40], [-20, 0, -50]], [1, [-250, 52, 26], [-20, 0, -50]]], t => t) },
   // fixed: the same view, flowing green
-  flowview: { hour: 17.6, frames: 40, fov: 30, cap: 450, marks: { coin: false }, setup() { for (let i = 0; i < 8; i++) FT.step(.5); FT.toggleView(); }, cam: path3([[0, [-270, 60, 40], [-20, 0, -50]], [1, [-250, 52, 26], [-20, 0, -50]]], t => t) },
+  flowview: { hour: 17.6, frames: 40, fov: 30, cap: 260, marks: { coin: false }, setup() { for (let i = 0; i < 8; i++) FT.step(.5); FT.toggleView(); }, cam: path3([[0, [-270, 60, 40], [-20, 0, -50]], [1, [-250, 52, 26], [-20, 0, -50]]], t => t) },
   // the fix: a roundabout dropped onto a junction, with the game's sparkles (signs and buttons on)
   fix: {
     hour: 16.8, frames: 60, fov: 36, ui: true, marks: { cursor: true, coin: false },
