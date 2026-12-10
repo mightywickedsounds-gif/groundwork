@@ -5,6 +5,7 @@
 // 3) every way in has its yield line (shark's teeth)
 // 4) no car runs over a painted splitter island
 // 5) no mouth's asphalt or sidewalk runs into a building or a parking lot
+// 6) no street furniture or street tree (scenery.js, placed as in the game) stands on a roundabout's asphalt
 // node tests/rings.mjs [seed,seed,..]   (PLAN=1 = the old grid only; the default runs plan 2 and old-grid towns, two of them
 // growing after their roundabouts were built)
 import { register } from 'node:module';
@@ -20,6 +21,7 @@ const THREE = await import(ROOT + 'lib/three/three.module.min.js');
 const ctx = new Proxy({}, { get: (t, k) => k in t ? t[k] : k === 'createImageData' || k === 'getImageData' ? (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : k === 'measureText' ? () => ({ width: 10 }) : () => {}, set: (t, k, v) => (t[k] = v, true) });
 globalThis.document = { createElement: () => ({ width: 1, height: 1, getContext: () => ctx, style: {} }) };
 const { buildRoads } = await import(ROOT + 'draw.js');
+const { buildScenery } = await import(ROOT + 'scenery.js');
 const { Net, closestOnPoly, along } = await import(ROOT + 'net.js');
 const { createCity } = await import(ROOT + 'city.js');
 
@@ -39,7 +41,7 @@ function keepOut(city) {
   return (x, z) => { const c = G.get(Math.floor(x / 24) * 100003 + Math.floor(z / 24)); if (c) for (const q of c) { const dx = x - q[0], dz = z - q[1]; if (Math.abs(dx * q[4] + dz * q[5]) < q[2] && Math.abs(-dx * q[5] + dz * q[4]) < q[3]) return true; } return false; };
 }
 
-const T = { rings: 0, laid: 0, samples: 0, off: 0, worst: [], ways: 0, noTeeth: [], split: 0, splitS: 0, splitHit: [], walk: 0, hits: [], ms: 0 };
+const T = { rings: 0, laid: 0, samples: 0, off: 0, worst: [], ways: 0, noTeeth: [], split: 0, splitS: 0, splitHit: [], walk: 0, hits: [], props: 0, propHit: [], ms: 0 };
 for (const [seed, plan, later] of towns) {
   const t0 = performance.now(), net = new Net(), city = createCity(net, seed, plan);
   city.sync();
@@ -118,6 +120,14 @@ for (const [seed, plan, later] of towns) {
     }
     for (const r of rects) if (m.poly.some(q => inRect(r, q[0], q[1]))) { if (T.hits.length < 8) T.hits.push(`town ${seed}: asphalt on ${r.k}`); }
   }
+  // street furniture and street trees, placed as the game places them: every one within 30 m of a roundabout's outer curb
+  const SG = buildScenery(net, city, null, {}, M), m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), things = [];
+  SG.traverse(o => { if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); v3.setFromMatrixPosition(m4); things.push([v3.x, v3.z]); } });
+  for (const t of SG.userData.trees || []) things.push([t[0], t[1]]);
+  for (const L of RL.values()) for (const q of things) {
+    const r = Math.hypot(q[0] - L.C[0], q[1] - L.C[1]); if (r > L.Ro + 30) continue; T.props++;
+    if ((r >= L.Rk && r <= L.O.rho(Math.atan2(q[1] - L.C[1], q[0] - L.C[0])) + .1) || L.mouths.some(m => inPoly(m.poly, q[0], q[1]))) T.propHit.push([seed, L.rid, +q[0].toFixed(1), +q[1].toFixed(1)]);
+  }
 }
 T.worst.sort((a, b) => b[0] - a[0]);
 check('roundabouts laid out with flared mouths', T.rings > 0 && T.laid >= T.rings - towns.length && T.laid >= .9 * T.rings, `${T.laid} of ${T.rings}`);
@@ -125,6 +135,7 @@ check('car paths (a bus wide) stay on the asphalt', T.off === 0, `${T.off} of ${
 check('every way in has its yield line', T.ways > 0 && !T.noTeeth.length, `${T.ways} ways in` + (T.noTeeth.length ? '  without: ' + JSON.stringify(T.noTeeth.slice(0, 4)) : ''));
 check('no car over a splitter island', T.split > 0 && !T.splitHit.length, `${T.split} islands, ${T.splitS} samples` + (T.splitHit.length ? '  ' + JSON.stringify(T.splitHit) : ''));
 check('mouths clear of buildings and lots', !T.hits.length, `${T.walk} sidewalk samples` + (T.hits.length ? '  ' + T.hits.join('; ') : ''));
+check('no street furniture or tree on a roundabout\'s asphalt', T.props > 0 && !T.propHit.length, `${T.props} things near the roundabouts` + (T.propHit.length ? `  ${T.propHit.length} on it: ` + JSON.stringify(T.propHit.slice(0, 5)) : ''));
 console.log(`slowest road build ${T.ms.toFixed(0)} ms`);
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exit(fails ? 1 : 0);
