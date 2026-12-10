@@ -109,7 +109,8 @@ const SHOTS = {
       if (k > 4 && k < 22) { const u = (k - 4) / 18, q = [I.x + 40 * (1 - u), I.z + 25 * (1 - u)]; FT.hover(q[0], q[1]); FT.tr.mouse = q; }
       if (k === 21) FT.tr.css('#scan { display: none !important; }');
       if (k === 22) { FT.hover(I.x, I.z); FT.click(I.x, I.z); }
-      if (k === 44) FT.setTool('');
+      if (k === 23) FT.setTool('');   // (done: no preview left over the new roundabout)
+      if (k > 22 && k < 44) FT.tr.mouse = [I.x - (k - 22) * .9, I.z + (k - 22) * .7];
       const m = FT.tr.mouse; window.__cursor = m && k < 44 ? FT.toScreen(m[0], m[1]) : null;
     }],
   },
@@ -210,7 +211,8 @@ const SHOTS = {
     await R.ev(([d, cap]) => { FT.tr.Q.maxCars = cap; FT.tr.loadTown(d); }, [town, S.cap || 750]);
     await R.manual(true);
     await R.ev(([S, CLEAR, NOFOG]) => {
-      FT.tr.enter(); FT.tr.shadows(); FT.tr.css(''); FT.setTool(''); if (FT.S.view) FT.toggleView(); FT.setSpeed(1); FT.tr.marks = Object.assign({ jam: false, coin: true, rage: false, sel: false, cursor: false, spark: true }, S.marks || {});
+      FT.tr.enter(); FT.tr.shadows(); FT.tr.css(''); FT.setTool(''); if (FT.S.view) FT.toggleView();
+      for (const id of ['viewBtn', 'viewTile']) { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!FT.S.view); }   // (a load leaves the last shot's Traffic tile lit) FT.setSpeed(1); FT.tr.marks = Object.assign({ jam: false, coin: true, rage: false, sel: false, cursor: false, spark: true }, S.marks || {});
       const wx = S.wx || CLEAR; FT.tr.wx = t => { if (wx.during) { const h = ((t / 480 * 24) % 24 + 24) % 24; if (h >= wx.wetFrom && h < wx.wetTo) return wx.during; } return wx; }; const fog = S.fog || NOFOG; FT.tr.fog = () => fog;
       if (S.day != null) FT.S.time = S.day * 480; const w = S.warm ?? Math.max(1, S.hour - 6); FT.setHour(S.hour - w); FT.step(w * 20);
     }, [{ hour: S.hour, warm: S.warm, day: S.day, wx: S.wx, fog: S.fog, marks: S.marks }, CLEAR, NOFOG]);
