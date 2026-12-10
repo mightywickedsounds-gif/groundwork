@@ -72,8 +72,11 @@ FT.tr.shadows = () => { for (const l of (csm ? csm.lights : [sun])) { const sh =
 FT.tr.enter = () => { if (titleUp) { titleUp = false; goldK = 0; document.getElementById('title').classList.remove('show'); document.body.classList.remove('titleUp'); } for (const el of document.querySelectorAll('.screen.show')) el.classList.remove('show'); fly = zoomTo = coast = null; };
 // which of the game's on-map marks show in the film: FT.tr.marks = { jam, coin, rage, sel, cursor, spark } (true = shown)
 FT.tr.marks = { jam: false, coin: true, rage: false, sel: false, cursor: false, spark: true };
+// the sky's reflection map (wet roads, glass, paint) redone whenever the sun or the night has moved: the game limits it to
+// once every 2.5 s of the clock, and the film's clock runs at 1/30 s a frame, so it would keep the light of the last load
 { const d0 = draw; draw = function () {
     if (FT.tr.noDraw) return;
+    if (sky) { const s = sky.U.uSun.value, k = [s.x, s.y, s.z].map(v => Math.round(v * 10)).join() + ':' + Math.round(sky.U.uNight.value * 8); if (k !== FT.tr.envK) { FT.tr.envK = k; sky.env(scene, true); } }
     const M = FT.tr.marks, H = [...(M.jam ? [] : jamMarks), ...(M.coin ? [] : [coinMesh]), ...(M.rage ? [] : [rageMesh]), ...(M.sel ? [] : [selRing]), ...(M.cursor ? [] : [cursor, pin, hoverMesh]), ...(M.spark ? [] : [sparks])].filter(o => o && o.visible);
     for (const o of H) o.visible = false; try { d0(); } finally { for (const o of H) o.visible = true; }
   };
@@ -82,7 +85,7 @@ FT.tr.Q = Q;
 FT.tr.snapHud = () => { hfx.snap = true; hud(); hudFx(); };
 // page CSS for the film (a style element whose text the shots set)
 FT.tr.css = t => { let el = document.getElementById('trCss'); if (!el) { el = document.createElement('style'); el.id = 'trCss'; document.head.appendChild(el); } el.textContent = t || ''; };
-FT.tr.loadTown = d => { if (!load(d)) return false; townSwapped(); return true; };
+FT.tr.loadTown = d => { if (!load(d)) return false; townSwapped(); FT.tr.envK = null; return true; };
 `;
 
 async function rig({ w = 1920, h = 1080, q = 'high', log = console.log, extraHooks = '' } = {}) {
