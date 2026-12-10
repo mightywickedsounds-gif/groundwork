@@ -197,6 +197,11 @@ def piece_at(f):
         if p['at'] <= f < p['at'] + p['n']: return p
     return None
 
+def hblur(a, r):
+    # a smooth sideways streak: each pixel the average of the r pixels either side (the picture's edges repeated, not wrapped round)
+    p = np.pad(a, ((0, 0), (r + 1, r), (0, 0)), mode='edge'); c = np.cumsum(p, axis=1, dtype=np.float32)
+    return (c[:, 2 * r + 1:] - c[:, :-2 * r - 1]) / (2 * r + 1)
+
 def render(f):
     shake = 0.
     for s in SHAKES:
@@ -214,10 +219,7 @@ def render(f):
         wk = 0
         if p['inn'] == 'whip' and t < 3: wk = (3 - t) / 3
         if nxt is not None and nxt is not p and nxt['inn'] == 'whip': wk = max(wk, (f - (nxt['at'] - 3) + 1) / 3)
-        if wk > 0:
-            sh = int(140 * wk); acc = np.zeros_like(a); n = 7
-            for i in range(n): acc += np.roll(a, int(sh * (i / (n - 1) - .5) * 2), axis=1)
-            a = acc / n
+        if wk > 0: r = max(1, int(70 * wk)); a = hblur(hblur(a, r), r)
         a = grade(a)
         if p['inn'] == 'flash' and t < 5: a = a + (1 - a) * (.85 * (1 - t / 5) ** 1.5)
         if p['inn'] == 'fade' and t < 14: a = a * (t / 14) ** 1.5
