@@ -40,7 +40,7 @@ const SHOTS = {
   // opening: in over the hills along the highway at golden hour, toward the town
   open: { hour: 17.7, frames: 96, fov: 38, cam: path3([[0, [-1150, 95, -40], [-700, 10, -80]], [1, [-760, 42, -64], [-250, 12, -60]]], t => t) },
   // the big reveal: up and back from downtown at sunset
-  reveal: { hour: 18.35, frames: 96, fov: 42, cam: path3([[0, [60, 28, 40], [-20, 14, -60]], [1, [300, 210, 360], [-40, 0, -60]]], ease) },
+  reveal: { hour: 17.55, frames: 96, fov: 42, cam: path3([[0, [60, 28, 40], [-20, 14, -60]], [1, [300, 210, 360], [-40, 0, -60]]], ease) },
   // the roundabout from above, turning slowly
   ring: { hour: 17.6, frames: 48, fov: 36, cam: orbit(26.7, 53, 55, 70, -1.2, -.8) },
   // the interchange: along the bridge at a low angle
@@ -198,7 +198,7 @@ const SHOTS = {
     }],
   },
   // the finale: high and wide over the whole town at sunset as the lights come on, turning slowly
-  finale: { hour: 18.55, frames: 84, fov: 40, cam: orbit(20, -40, 620, 230, 1.95, 2.25, 0) },
+  finale: { hour: 17.85, frames: 84, fov: 40, cam: orbit(20, -40, 620, 230, 1.95, 2.25, 0) },
 };
 (async () => {
   const R = await rig({});
