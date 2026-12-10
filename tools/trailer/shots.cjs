@@ -114,7 +114,7 @@ const SHOTS = {
   },
   // a thunderstorm at dusk, low along an avenue: rain, spray, wipers, a lightning strike
   storm: {
-    hour: 18.75, frames: 54, fov: 42, wx: { rain: 1, wet: 1, gloom: 1, storm: true }, marks: { coin: false },
+    hour: 18.1, frames: 54, fov: 42, cap: 950, wx: { rain: 1, wet: 1, gloom: 1, storm: true }, marks: { coin: false },
     cam: path3([[0, [330, 7, -36], [120, 4, -56]], [1, [300, 6.5, -38], [100, 4, -56]]], t => t),
     each: [(k) => { if (k === 14 || k === 38) FT.lightning.next = .0001; }],
   },
