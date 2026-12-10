@@ -231,12 +231,42 @@ export function makeMaterials(maxAniso = 8, U = null) {
 export function buildRoads(net, M, opt = {}) {
   let RA = new Geo(), A = new Geo(false, true), W = new Geo(), K = new Geo(), MK = new Geo(true), MY = new Geo(true), IS = new Geo(), GU = new Geo(), CT = new Geo(), TP = new Geo(), SH = new Geo(), GR = new Geo(), inlets = [], holes = [];
   let bare = false;   // drawing the raised/sunken middle of an over/underpass: road and paint only (no sidewalk, curb or drains)
-  const ST = new Geo(true), MASK = new Geo();   // bridge and cutting concrete; the ground cut out over open cuttings
+  let ST = new Geo(true), MASK = new Geo();   // bridge and cutting concrete; the ground cut out over open cuttings
   const GW = .55, CW = .2;   // concrete gutter along every curb, and the curb's own top
-  const PKW = 1.45, PW = new Geo(), parkway = e => e.kind === 'street' && (e.nl || 1) === 1 && !e.tl && !e.ring && !e.oneway && Math.hypot(e.cx, e.cz) > (opt.coreR || 0);
+  const PKW = 1.45, parkway = e => e.kind === 'street' && (e.nl || 1) === 1 && !e.tl && !e.ring && !e.oneway && Math.hypot(e.cx, e.cz) > (opt.coreR || 0);
+  let PW = new Geo(), TX = new Geo();   // grass strips by the curb; painted words (ONLY, SCHOOL, the bike symbol)
   const nodes = net.nodes, ringCenters = new Map(), deco = [];
   for (const n of nodes.values()) if (n.ring && !ringCenters.has(n.ring)) ringCenters.set(n.ring, net.ringCenter(n.ring));
-  const lamps = [], reflectors = [], joints = [];
+  let lamps = [], reflectors = [], joints = [];
+  // ---- a road being built (game.js passes opt.sites: edge id -> { key, at(x, z) }): everything drawn for its edges goes
+  // into pieces of its own (D = the graded earth under it), each sorted along the road by at(), so the game can show them
+  // from one end: dirt and curbs behind the grader, asphalt behind the paver, paint behind the striping truck ----
+  let D = null;
+  const sites = new Map(), siteOf = id => (opt.sites && opt.sites.get(id)) || null;
+  function into(s, fn) {
+    if (!s) return fn();
+    let k = sites.get(s.key);
+    if (!k) sites.set(s.key, k = { at: s.at, RA: new Geo(), A: new Geo(false, true), W: new Geo(), K: new Geo(), MK: new Geo(true), MY: new Geo(true), GU: new Geo(), CT: new Geo(), TP: new Geo(),
+      SH: new Geo(), GR: new Geo(), PW: new Geo(), ST: new Geo(true), MASK: new Geo(), TX: new Geo(), D: new Geo(), inlets: [], holes: [], joints: [], lamps: [], reflectors: [] });
+    const keep = { RA, A, W, K, MK, MY, GU, CT, TP, SH, GR, PW, ST, MASK, TX, D, inlets, holes, joints, lamps, reflectors };
+    ({ RA, A, W, K, MK, MY, GU, CT, TP, SH, GR, PW, ST, MASK, TX, D, inlets, holes, joints, lamps, reflectors } = k);
+    A.curX = keep.A.curX; MK.cur = keep.MK.cur; MY.cur = keep.MY.cur;   // (the age and wear the caller has just set)
+    try { fn(); } finally { ({ RA, A, W, K, MK, MY, GU, CT, TP, SH, GR, PW, ST, MASK, TX, D, inlets, holes, joints, lamps, reflectors } = keep); }
+  }
+  // the graded earth: a strip along centreline c, half width w (only hw + a little up on an over/underpass's ramps, between
+  // the barriers), a little under the road; hAt(s) = the road's height s metres along c
+  const Y_DIRT = .018;
+  function dirt(c, w, hw, hAt = null) {
+    if (c.length < 2) return;
+    const nr = normals(c), cc = cumOf(c), L = [], R = [];
+    for (let k = 0; k < c.length; k++) {
+      const h = hAt ? hAt(cc[k]) : 0, ww = Math.abs(h) > .05 ? hw + .06 : w;
+      L.push(D.v(c[k][0] - nr[k][0] * ww, Y_DIRT + h, c[k][1] - nr[k][1] * ww, 0, 1, 0, cc[k] / 4, -ww / 4));
+      R.push(D.v(c[k][0] + nr[k][0] * ww, Y_DIRT + h, c[k][1] + nr[k][1] * ww, 0, 1, 0, cc[k] / 4, ww / 4));
+    }
+    for (let k = 0; k + 1 < c.length; k++) { D.up(L[k], L[k + 1], R[k + 1]); D.up(L[k], R[k + 1], R[k]); }
+  }
+  const dirtW = (e, hw) => opt.rural && opt.rural(e) ? hw + 3.4 : hw + WALK_W + .5;
   const day = opt.day ?? 0, ageOf = b => b == null || b < -50 ? 1 : Math.max(0, Math.min(1, (day - b) / 12));   // 0 brand new .. 1 weathered (12 days)
   // how close a point is to where cars stop for a junction (oil drips, darker asphalt)
   const stopNear = (e, x, z) => { let f = 0; for (const nid of [e.a, e.b]) { const n = nodes.get(nid); if (!n || n.edges.size < 3) continue; const d = Math.hypot(x - n.x, z - n.z) - (n.trim || 0); f = Math.max(f, 1 - Math.max(0, d) / 16); } return f; };
@@ -338,17 +368,19 @@ export function buildRoads(net, M, opt = {}) {
     }
     if (lights && !rural) { const L = cl.at(-1); for (let s = 10, k = 0; s < L - 6; s += 34, k++) { const p = along(c, cl, s), sg = k % 2 ? 1 : -1; const lo = parkway(e) ? hw + .85 : hw + WALK_W - .7; lamps.push([p[0] - p[3] * sg * lo, p[1] + p[2] * sg * lo, Math.atan2(p[3] * sg, -p[2] * sg)]); } }
   }
-  for (const e of net.edges.values()) {
+  function edgePiece(e) {
     const a = nodes.get(e.a), b = nodes.get(e.b), hw = hwOf(e);
     const tA = a.edges.size > 1 || a.bulb ? a.trim : 0, tB = b.edges.size > 1 || b.bulb ? b.trim : 0;   // (a cul-de-sac: the road stops where its turning circle starts)
-    if (e.len - tA - tB < .5) continue;
-    if (e.lv && gradeSep(e, tA, tB, hw)) continue;
+    if (e.len - tA - tB < .5) return;
+    if (D) dirt(cutPts(e.pts, e.cum, tA, e.len - tB), dirtW(e, hw), hw, e.lv ? s => edgeH(e, tA + s) : null);
+    if (e.lv && gradeSep(e, tA, tB, hw)) return;
     const c = cutPts(e.pts, e.cum, tA, e.len - tB), nr = normals(c);
     let inner = 0;   // the island side of a roundabout has no sidewalk
     if (e.ring) { const C = ringCenters.get(e.ring); const m = c[c.length >> 1], q = nr[c.length >> 1]; inner = ((C[0] - m[0]) * q[0] + (C[1] - m[1]) * q[1]) > 0 ? 1 : -1; }
     const h0 = along(e.pts, e.cum, tA), h1 = along(e.pts, e.cum, e.len - tB);
     piece(c, e, hw, inner, !e.ring && opt.lights !== false, e.pk, [[h0[2], h0[3]], [h1[2], h1[3]]]);
   }
+  for (const e of net.edges.values()) into(siteOf(e.id), () => edgePiece(e));
   // ---- an over/underpass: level road with sidewalks by each junction, then up onto an embankment and over the street on a
   // bridge deck (overpass), or down into a cutting between retaining walls and under the street (underpass) ----
   function gradeSep(e, tA, tB, hw) {
@@ -449,13 +481,20 @@ export function buildRoads(net, M, opt = {}) {
     let ctl = [n.x, n.z]; const x = lineX(P1, d1, P2, d2), lim = Math.max(3, n.trim * 3);
     if (x && x[0] > 0 && x[1] > 0 && x[0] < lim && x[1] < lim) ctl = [P1[0] + d1[0] * x[0], P1[1] + d1[1] * x[0]];
     else if (!x || d1[0] * d2[0] + d1[1] * d2[1] < -.98) ctl = [(P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2];   // straight on
-    const into = (e1.oneway === 1 && e1.b === n.id) || (e1.oneway === -1 && e1.a === n.id);
-    piece(quad(P1, ctl, P2, Math.max(6, Math.ceil(n.trim * 1.6))), { oneway: e1.oneway ? (into ? 1 : -1) : 0, kind: e1.kind, nl: e1.nl, tl: e1.tl, cx: e1.cx, cz: e1.cz, pts: e1.pts, id: e1.id, born: Math.max(e1.born ?? -99, e2.born ?? -99) }, hwOf(e1), 0, false, [0, 0], [d1, [-d2[0], -d2[1]]]);
+    const inward = (e1.oneway === 1 && e1.b === n.id) || (e1.oneway === -1 && e1.a === n.id), bend = quad(P1, ctl, P2, Math.max(6, Math.ceil(n.trim * 1.6)));
+    into(siteOf(e1.id) || siteOf(e2.id), () => {   // (joining a road being built: part of it)
+      if (D && !e1.lv && !e2.lv) dirt(bend, dirtW(e1, hwOf(e1)), hwOf(e1));
+      piece(bend, { oneway: e1.oneway ? (inward ? 1 : -1) : 0, kind: e1.kind, nl: e1.nl, tl: e1.tl, cx: e1.cx, cz: e1.cz, pts: e1.pts, id: e1.id, born: Math.max(e1.born ?? -99, e2.born ?? -99) }, hwOf(e1), 0, false, [0, 0], [d1, [-d2[0], -d2[1]]]);
+    });
     elbow.add(n.id);
   }
-  // junction patches
+  // junction patches (one where a road being built meets older roads stays with the older roads: they keep their surface)
   for (const n of nodes.values()) {
-    if (elbow.has(n.id)) continue;
+    if (elbow.has(n.id) || !n.edges.size) continue;
+    const ids = [...n.edges], s0 = siteOf(ids[0]);
+    into(s0 && ids.every(id => { const s = siteOf(id); return s && s.key === s0.key; }) ? s0 : null, () => junction(n));
+  }
+  function junction(n) {
     const aJ = Math.min(...[...n.edges].map(id => ageOf(net.edges.get(id).born))), pj = 1 - .14 * aJ; A.curX = [aJ, 0, 0]; MK.cur = MY.cur = [pj, pj, pj];
     const legs = [];
     for (const id of n.edges) {
@@ -464,7 +503,7 @@ export function buildRoads(net, M, opt = {}) {
       const d = fromA ? [p[2], p[3]] : [-p[2], -p[3]];
       legs.push({ e, hw, P: [p[0], p[1]], d, r: [-d[1], d[0]], ang: Math.atan2(d[1], d[0]), into: fromA ? -1 : 1 });
     }
-    if (!legs.length) continue;
+    if (!legs.length) return;
     legs.sort((p, q) => p.ang - q.ang);
     const C = n.ring ? ringCenters.get(n.ring) : null;
     if (legs.length === 1 && n.bulb) {   // a cul-de-sac: a round turning circle, curb and sidewalk all round, open where the street comes in
@@ -474,19 +513,21 @@ export function buildRoads(net, M, opt = {}) {
       outer[0] = [L.P[0] - L.r[0] * (L.hw + WALK_W), L.P[1] - L.r[1] * (L.hw + WALK_W)]; outer[N] = [L.P[0] + L.r[0] * (L.hw + WALK_W), L.P[1] + L.r[1] * (L.hw + WALK_W)];   // (meets the street's own sidewalks)
       for (let k = 0; k <= 48; k++) ring.push(at(Math.PI * 2 * k / 48, R));
       A.fan(C, ring, Y_ROAD - .003);
+      if (D) D.fan(C, ring.map(p => [C[0] + (p[0] - C[0]) * (R + WALK_W + .5) / R, C[1] + (p[1] - C[1]) * (R + WALK_W + .5) / R]), Y_DIRT - .002);
       W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
       const tw = (p, f) => [C[0] + (p[0] - C[0]) * f, C[1] + (p[1] - C[1]) * f];
       GU.stripUV(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
-      continue;
+      return;
     }
     if (legs.length === 1) {       // dead end: round cap
       const L = legs[0], cap = [], outer = [];
       for (let k = 0; k <= 12; k++) { const f = -Math.PI / 2 + Math.PI * k / 12, dx = -L.d[0] * Math.cos(f) + L.r[0] * Math.sin(f), dz = -L.d[1] * Math.cos(f) + L.r[1] * Math.sin(f); cap.push([L.P[0] + dx * L.hw, L.P[1] + dz * L.hw]); outer.push([L.P[0] + dx * (L.hw + WALK_W), L.P[1] + dz * (L.hw + WALK_W)]); }
-      if (opt.rural && opt.rural(L.e)) { A.fan(L.P, cap, Y_ROAD); continue; }
+      if (D) { const w = dirtW(L.e, L.hw); D.fan(L.P, cap.map(p => [L.P[0] + (p[0] - L.P[0]) * w / L.hw, L.P[1] + (p[1] - L.P[1]) * w / L.hw]), Y_DIRT); }   // (graded past the end)
+      if (opt.rural && opt.rural(L.e)) { A.fan(L.P, cap, Y_ROAD); return; }
       A.fan(L.P, cap, Y_ROAD); W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
       const tw = (p, f) => [L.P[0] + (p[0] - L.P[0]) * f, L.P[1] + (p[1] - L.P[1]) * f];
       GU.stripUV(cap.map(p => tw(p, (L.hw - GW) / L.hw)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (L.hw + CW) / L.hw)), Y_WALK + .004);
-      continue;
+      return;
     }
     const ring = [];
     for (let i = 0; i < legs.length; i++) {
@@ -537,34 +578,35 @@ export function buildRoads(net, M, opt = {}) {
       }
     }
     A.fan([n.x, n.z], ring, Y_ROAD - .004);
-    // stop lines + zebra crossings
+    // stop lines + zebra crossings (a road being built: its own leg's are painted with the rest of its lines)
     if (n.edges.size >= 3) for (const L of legs) {
       if (L.e.ring) continue;
-      const entering = !(L.e.oneway && L.e.oneway === -L.into);   // traffic comes in on this leg
-      const sgIn = -1;     // incoming lane is on the leg's left looking out = -r
-      const two = !L.e.oneway, pkHere = L.e.tl && L.e.pk && L.e.pk[L.e.b === n.id ? 1 : 0];
-      if (entering) {
-        const o0 = two ? (L.e.tl ? (pkHere ? LANE_W / 2 : -LANE_W / 2) : 0) : -L.hw + .2, o1 = two ? sgIn * (L.hw - .25) : L.hw - .2;
-        const p0 = [L.P[0] + L.r[0] * o0, L.P[1] + L.r[1] * o0], p1 = [L.P[0] + L.r[0] * o1, L.P[1] + L.r[1] * o1];
-        if (n.ring) { // give-way line: short dashes
-          const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-          for (let s = .1; s < d - .3; s += .9) { const a = [p0[0] + (p1[0] - p0[0]) * s / d, p0[1] + (p1[1] - p0[1]) * s / d], b = [p0[0] + (p1[0] - p0[0]) * (s + .5) / d, p0[1] + (p1[1] - p0[1]) * (s + .5) / d]; line(MK, [[a[0] + L.d[0] * .5, a[1] + L.d[1] * .5], a], .5, Y_MARK); void b; }
-        } else stop(MK, p0, p1, L.d);
-      }
-      if (!n.ring) {   // zebra just inside the junction mouth
-        const tracks = []; for (let i = 0; i < (L.e.nl || 1) + (L.e.tl ? 1 : 0); i++) { const c0 = laneOff(L.e, i); for (const sg of L.e.oneway ? [1, -1] : [1, -1]) for (const w of [-.85, .85]) tracks.push(sg * c0 + w); }
-        for (let o = -L.hw + .5; o < L.hw - .3; o += 1.1) {
-          const worn = Math.min(...tracks.map(t => Math.abs(o + .275 - t))) < .42;   // the bars wear through where the tyres run
-          MK.cur = worn ? [pj - .1 - .14 * aJ, pj - .1 - .14 * aJ, pj - .1 - .14 * aJ] : [pj, pj, pj];
-          const q = [L.P[0] + L.r[0] * o - L.d[0] * 3.4, L.P[1] + L.r[1] * o - L.d[1] * 3.4];
-          const q2 = [q[0] + L.r[0] * .55, q[1] + L.r[1] * .55];
-          MK.flat(q, q2, [q2[0] + L.d[0] * 2.6, q2[1] + L.d[1] * 2.6], [q[0] + L.d[0] * 2.6, q[1] + L.d[1] * 2.6], Y_MARK);
+      into(siteOf(L.e.id), () => {
+        const entering = !(L.e.oneway && L.e.oneway === -L.into);   // traffic comes in on this leg
+        const sgIn = -1;     // incoming lane is on the leg's left looking out = -r
+        const two = !L.e.oneway, pkHere = L.e.tl && L.e.pk && L.e.pk[L.e.b === n.id ? 1 : 0];
+        if (entering) {
+          const o0 = two ? (L.e.tl ? (pkHere ? LANE_W / 2 : -LANE_W / 2) : 0) : -L.hw + .2, o1 = two ? sgIn * (L.hw - .25) : L.hw - .2;
+          const p0 = [L.P[0] + L.r[0] * o0, L.P[1] + L.r[1] * o0], p1 = [L.P[0] + L.r[0] * o1, L.P[1] + L.r[1] * o1];
+          if (n.ring) { // give-way line: short dashes
+            const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+            for (let s = .1; s < d - .3; s += .9) { const a = [p0[0] + (p1[0] - p0[0]) * s / d, p0[1] + (p1[1] - p0[1]) * s / d], b = [p0[0] + (p1[0] - p0[0]) * (s + .5) / d, p0[1] + (p1[1] - p0[1]) * (s + .5) / d]; line(MK, [[a[0] + L.d[0] * .5, a[1] + L.d[1] * .5], a], .5, Y_MARK); void b; }
+          } else stop(MK, p0, p1, L.d);
         }
-      }
+        if (!n.ring) {   // zebra just inside the junction mouth
+          const tracks = []; for (let i = 0; i < (L.e.nl || 1) + (L.e.tl ? 1 : 0); i++) { const c0 = laneOff(L.e, i); for (const sg of L.e.oneway ? [1, -1] : [1, -1]) for (const w of [-.85, .85]) tracks.push(sg * c0 + w); }
+          for (let o = -L.hw + .5; o < L.hw - .3; o += 1.1) {
+            const worn = Math.min(...tracks.map(t => Math.abs(o + .275 - t))) < .42;   // the bars wear through where the tyres run
+            MK.cur = worn ? [pj - .1 - .14 * aJ, pj - .1 - .14 * aJ, pj - .1 - .14 * aJ] : [pj, pj, pj];
+            const q = [L.P[0] + L.r[0] * o - L.d[0] * 3.4, L.P[1] + L.r[1] * o - L.d[1] * 3.4];
+            const q2 = [q[0] + L.r[0] * .55, q[1] + L.r[1] * .55];
+            MK.flat(q, q2, [q2[0] + L.d[0] * 2.6, q2[1] + L.d[1] * 2.6], [q[0] + L.d[0] * 2.6, q[1] + L.d[1] * 2.6], Y_MARK);
+          }
+        }
+      });
     }
   }
   // arrows painted in each lane before a junction: which way that lane may go ("ONLY" behind a turn-only arrow)
-  const TX = new Geo(); let txMesh = null;
   const word = (cell, x, z, dx, dz, len, w) => {   // a painted word or symbol from the atlas, read by drivers coming along (dx, dz)
     const u0 = (cell % 2) / 2, u1 = u0 + .5, v1 = 1 - Math.floor(cell / 2) / 2, v0 = v1 - .5, P = (f, sd) => [x + dx * f - dz * sd, z + dz * f + dx * sd];
     const c = [[P(-len / 2, -w / 2), u0, v0], [P(-len / 2, w / 2), u1, v0], [P(len / 2, w / 2), u1, v1], [P(len / 2, -w / 2), u0, v1]].map(([p, u, v]) => TX.v(p[0], Y_MARK + .002, p[1], 0, 1, 0, u, v));
@@ -574,22 +616,24 @@ export function buildRoads(net, M, opt = {}) {
     if (n.ring || n.edges.size < 3 || !n.ins) continue;
     for (const L of n.ins) {
       const e = L.edge; if (e.ring || !(L.pk || (e.nl || 1) > 1 || e.tl) || L.len < 12 || !L.mv) continue;
-      const aL = ageOf(e.born), pl = 1 - .14 * aL; MK.cur = [pl, pl, pl];
-      for (const back of L.pk || L.len < 40 || e.lv ? [4.6] : [4.6, 26]) { const p = along(L.pts, L.cum, L.len - back); turnArrow(MK, p[0], p[1], p[2], p[3], L.mv);
-        if ((L.pk || L.mv === 2 || L.mv === 4) && L.len - back - 9 > 1 && !e.lv) { const q = along(L.pts, L.cum, L.len - back - 6.6); word(0, q[0], q[1], q[2], q[3], 2.6, 1.6); } }
+      into(siteOf(e.id), () => {
+        const aL = ageOf(e.born), pl = 1 - .14 * aL; MK.cur = [pl, pl, pl];
+        for (const back of L.pk || L.len < 40 || e.lv ? [4.6] : [4.6, 26]) { const p = along(L.pts, L.cum, L.len - back); turnArrow(MK, p[0], p[1], p[2], p[3], L.mv);
+          if ((L.pk || L.mv === 2 || L.mv === 4) && L.len - back - 9 > 1 && !e.lv) { const q = along(L.pts, L.cum, L.len - back - 6.6); word(0, q[0], q[1], q[2], q[3], 2.6, 1.6); } }
+      });
     }
   }
   // shared-lane bike markings down some of the longer neighbourhood streets (the town's bike routes: no room for a lane of their own)
   for (const e of net.edges.values()) {
     if (e.kind !== 'street' || e.oneway || e.ring || e.lv || e.tl || (e.nl || 1) > 1 || e.len < 120) continue;
     const ch = net.roadChain ? net.roadChain(e) : [e], k0 = Math.min(...ch.map(f => f.id)); if (((k0 * 2654435761) >>> 0) % 100 > 30) continue;
-    for (let s0 = 25; s0 < e.len - 25; s0 += 55) for (const sd of [1, -1]) { const p = along(e.pts, e.cum, s0 + sd * 4), o = laneOff(e, 0) + .55, dx = p[2] * sd, dz = p[3] * sd; word(2, p[0] - p[3] * o * sd, p[1] + p[2] * o * sd, dx, dz, 2.4, 1.1); }
+    into(siteOf(e.id), () => { for (let s0 = 25; s0 < e.len - 25; s0 += 55) for (const sd of [1, -1]) { const p = along(e.pts, e.cum, s0 + sd * 4), o = laneOff(e, 0) + .55, dx = p[2] * sd, dz = p[3] * sd; word(2, p[0] - p[3] * o * sd, p[1] + p[2] * o * sd, dx, dz, 2.4, 1.1); } });
   }
   // school zones: SCHOOL painted in each lane coming in at both ends
   if (opt.school) for (const id of opt.school) { const e = net.edges.get(id); if (!e || e.len < 40 || e.lv || e.ring) continue;
-    for (const L of e.lanes || []) { if (L.pk || L.len < 30) continue; const q = along(L.pts, L.cum, 14); word(1, q[0], q[1], q[2], q[3], 3.2, 2.2); } }
+    into(siteOf(id), () => { for (const L of e.lanes || []) { if (L.pk || L.len < 30) continue; const q = along(L.pts, L.cum, 14); word(1, q[0], q[1], q[2], q[3], 3.2, 2.2); } }); }
   // speed humps: a raised hump of asphalt across the street with white bars on the crown
-  for (const e of net.edges.values()) for (const hs of e.humps || []) {
+  for (const e of net.edges.values()) for (const hs of e.humps || []) into(siteOf(e.id), () => {
     const hw = hwOf(e), rows = [], aH = ageOf(e.born); A.curX = [aH, 0, 0];
     for (let k = 0; k <= 8; k++) { const f = -HUMP_L / 2 + HUMP_L * k / 8, p = along(e.pts, e.cum, hs + f), y = Y_ROAD + .004 + HUMP_H * Math.cos(f / (HUMP_L / 2) * Math.PI / 2) ** 2;
       rows.push([A.v(p[0] + p[3] * hw, y, p[1] - p[2] * hw), A.v(p[0] - p[3] * hw, y, p[1] + p[2] * hw)]); }
@@ -597,19 +641,7 @@ export function buildRoads(net, M, opt = {}) {
     const p = along(e.pts, e.cum, hs); MK.cur = [1, 1, 1];
     for (let o = -hw + .9; o < hw - .6; o += 1.4) { const a = [p[0] - p[3] * o, p[1] + p[2] * o], b = [p[0] - p[3] * (o + .55), p[1] + p[2] * (o + .55)];
       MK.flat([a[0] - p[2] * .5, a[1] - p[3] * .5], [b[0] - p[2] * .5, b[1] - p[3] * .5], [b[0] + p[2] * .5, b[1] + p[3] * .5], [a[0] + p[2] * .5, a[1] + p[3] * .5], Y_ROAD + HUMP_H + .02); }
-  }
-  if (TX.p.length) { const m = new THREE.Mesh(TX.build(), M.roadWords || (M.roadWords = (() => {
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#e8e7e1'; x.strokeStyle = '#e8e7e1';
-    // (each cell is stretched along the lane on the road, like real road lettering: drawn upright here, the top toward the junction)
-    x.font = '800 76px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('ONLY', 128, 68);
-    x.font = '800 54px Overpass, sans-serif'; x.fillText('SCHOOL', 384, 68);
-    x.save(); x.translate(128, 192); x.scale(1.6, .5); x.lineWidth = 8; x.lineCap = 'round'; x.lineJoin = 'round';   // a cyclist with two chevrons ahead
-    for (const cx of [-26, 26]) { x.beginPath(); x.arc(cx, 40, 22, 0, 7); x.stroke(); }
-    x.beginPath(); x.moveTo(-26, 40); x.lineTo(-6, 4); x.lineTo(26, 4); x.lineTo(26, 40); x.moveTo(-6, 4); x.lineTo(0, 40); x.moveTo(26, 4); x.lineTo(32, -10); x.moveTo(-12, -6); x.lineTo(2, -6); x.stroke();
-    for (const cy of [-50, -80]) { x.beginPath(); x.moveTo(-34, cy + 22); x.lineTo(0, cy); x.lineTo(34, cy + 22); x.stroke(); }
-    x.restore();
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: .35, roughness: .65, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); })())); txMesh = m; }
+  });
   // roundabout islands
   for (const [rid, C] of ringCenters) {
     if (!C) continue;
@@ -632,7 +664,8 @@ export function buildRoads(net, M, opt = {}) {
       deco.push([C[0], C[1], 0, Math.min(2, ri * .35)]);
     }
   }
-  const g = new THREE.Group(); if (txMesh) g.add(txMesh);
+  const g = new THREE.Group();
+  roadMats(M);
   if (deco.length) {
     const shrub = new THREE.IcosahedronGeometry(1, 1).scale(1, .65, 1).translate(0, .45, 0), rock = new THREE.IcosahedronGeometry(1, 0).scale(1, .55, .8).translate(0, .2, 0);
     for (const [kind, geo, mat] of [[0, shrub, M.islandShrub || (M.islandShrub = new THREE.MeshStandardMaterial({ color: 0x3c5a2a, roughness: .9 }))], [1, rock, M.boulder || (M.boulder = new THREE.MeshStandardMaterial({ color: 0xbdb3a0, roughness: .95 }))]]) {
@@ -642,48 +675,106 @@ export function buildRoads(net, M, opt = {}) {
       im.castShadow = true; im.receiveShadow = true; g.add(im);
     }
   }
-  const add = (geo, mat, shadow = true) => { const m = new THREE.Mesh(geo.build(), mat); m.receiveShadow = shadow; g.add(m); return m; };
-  if (ST.p.length) { const m = add(ST, M.concrete || (M.concrete = concreteMaterial())); m.castShadow = true; }
-  if (MASK.p.length) {   // marks where the ground is cut away (the ground skips those pixels), drawn before everything else
-    const m = new THREE.Mesh(MASK.build(), M.cutMask || (M.cutMask = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false,
-      stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilFail: THREE.ReplaceStencilOp })));
-    m.renderOrder = -10; m.frustumCulled = false; g.add(m);
+  // the meshes of one set of pieces: the town's roads, or a road being built (then each mesh's triangles sorted along the
+  // road by at(), their keys kept in the order drawn, so the game shows a piece up to a point by its draw range)
+  function emit(grp, k, at) {
+    const layers = [];
+    const put = (obj, keys, kind) => { grp.add(obj); if (at) layers.push({ obj, keys, kind }); return obj; };
+    const mesh = (G, mat, kind, always = false, shadow = true) => {
+      if (!G.p.length && !(always && !at)) return null;
+      const geo = G.build(), m = new THREE.Mesh(geo, mat); m.receiveShadow = shadow;
+      return put(m, at ? sortTris(geo, at) : null, kind);
+    };
+    const inst = (list, kind, make, xz = q => q) => {
+      if (!list.length) return null;
+      const L = list.map(q => { const p = xz(q); return [at ? at(p[0], p[1]) : 0, q]; }); if (at) L.sort((p, q) => p[0] - q[0]);
+      return put(make(L.map(p => p[1])), at ? Float32Array.from(L, p => p[0]) : null, kind);
+    };
+    const plate = (L, w, dd, mat) => { const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(w, dd).rotateX(-Math.PI / 2), mat, L.length), dm = new THREE.Object3D();
+      L.forEach((q, i) => { dm.position.set(q[0], Y_ROAD + .012, q[1]); dm.rotation.set(0, q[2], 0); dm.updateMatrix(); im.setMatrixAt(i, dm.matrix); }); im.receiveShadow = true; return im; };
+    mesh(k.TX, M.roadWords, 'paint', false, false);
+    const st = mesh(k.ST, M.concrete, 'grade'); if (st) st.castShadow = true;
+    // marks where the ground is cut away (the ground skips those pixels), drawn before everything else
+    const mk = mesh(k.MASK, M.cutMask, 'grade', false, false); if (mk) { mk.renderOrder = -10; mk.frustumCulled = false; }
+    mesh(k.RA, M.ramp, 'walk');
+    inst(k.joints, 'pave', L => {   // the joints: dark steel finger plates across the deck
+      const jm = new THREE.InstancedMesh(M.jointGeo, M.jointMat, L.length), d = new THREE.Object3D();
+      L.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(0, q[3], 0); d.scale.set(1, 1, q[4]); d.updateMatrix(); jm.setMatrixAt(i, d.matrix); }); jm.receiveShadow = true; return jm; }, q => [q[0], q[2]]);
+    mesh(k.A, M.asphalt, 'pave', true); mesh(k.W, M.walk, 'walk', true); mesh(k.K, M.curb, 'curb', true); mesh(k.MK, M.roadMark, 'paint', true); mesh(k.MY, M.roadMarkY, 'paint', true);
+    if (!at) mesh(IS, M.island, '', true);
+    mesh(k.PW, M.parkway, 'walk', true); mesh(k.SH, M.shoulder, 'pave'); mesh(k.GR, M.gravelEdge, 'pave'); mesh(k.TP, M.tactile, 'walk');
+    mesh(k.GU, M.gutter, 'curb', true); mesh(k.CT, M.curbTop, 'curb', true);
+    // the grates and covers: small textured plates just above the road
+    inst(k.inlets, 'curb', L => plate(L, 1.05, .55, M.grateMat)); inst(k.holes, 'pave', L => plate(L, 1.3, 1.3, M.holeMat));
+    if (at) mesh(k.D, M.dirt, 'dirt');
+    else { const pm = mesh(new Geo(), M.dirt, '', true); pm.frustumCulled = false; }   // (nothing to draw: compiles the dirt's shader up front)
+    return layers;
   }
-  if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC)));
-  g.userData.reflectors = reflectors; g.userData.joints = joints;
-  if (joints.length) {   // the joints: dark steel finger plates across the deck
-    const jm = new THREE.InstancedMesh(M.jointGeo || (M.jointGeo = new THREE.BoxGeometry(.32, .02, 1)), M.jointMat || (M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 })), joints.length), d = new THREE.Object3D();
-    joints.forEach((q, i) => { d.position.set(q[0], q[1], q[2]); d.rotation.set(0, q[3], 0); d.scale.set(1, 1, q[4]); d.updateMatrix(); jm.setMatrixAt(i, d.matrix); }); jm.receiveShadow = true; g.add(jm);
-  }
-  add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.roadMark); add(MY, M.roadMarkY); add(IS, M.island);
-  add(PW, M.parkway || (M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5)));
-  if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD)));
-  if (GR.p.length) add(GR, M.gravelEdge || (M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3)));
-  if (TP.p.length) add(TP, M.tactile || (M.tactile = (() => {   // truncated domes: a grid of little bumps on yellow
+  emit(g, { RA, A, W, K, MK, MY, GU, CT, TP, SH, GR, PW, ST, MASK, TX, inlets, holes, joints }, null);
+  g.userData.reflectors = reflectors; g.userData.joints = joints; g.userData.lamps = lamps;
+  // each road being built: its own group, its pieces' sorted keys by kind, its street lights and reflectors kept back
+  const out = new Map();
+  for (const [key, k] of sites) { const sg = new THREE.Group(); out.set(key, { group: sg, layers: emit(sg, k, k.at), lamps: k.lamps, reflectors: k.reflectors, joints: k.joints }); g.add(sg); }
+  g.userData.sites = out;
+  return g;
+}
+// a geometry's triangles put in order of at(their middle); returns the keys in that order
+function sortTris(geo, at) {
+  const P = geo.attributes.position.array, I = geo.index.array, n = I.length / 3, key = new Float32Array(n), ord = new Uint32Array(n);
+  for (let t = 0; t < n; t++) { const a = I[3 * t] * 3, b = I[3 * t + 1] * 3, c = I[3 * t + 2] * 3; key[t] = at((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3); ord[t] = t; }
+  ord.sort((p, q) => key[p] - key[q]);
+  const J = new I.constructor(I.length), ks = new Float32Array(n);
+  for (let t = 0; t < n; t++) { const o = ord[t]; J[3 * t] = I[3 * o]; J[3 * t + 1] = I[3 * o + 1]; J[3 * t + 2] = I[3 * o + 2]; ks[t] = key[o]; }
+  geo.setIndex(new THREE.BufferAttribute(J, 1)); return ks;
+}
+// the road materials made on first use (the same ones for finished roads and roads being built)
+function roadMats(M) {
+  if (M.roadWords) return;
+  M.roadWords = (() => {
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const x = cv.getContext('2d'); x.fillStyle = '#e8e7e1'; x.strokeStyle = '#e8e7e1';
+    // (each cell is stretched along the lane on the road, like real road lettering: drawn upright here, the top toward the junction)
+    x.font = '800 76px Overpass, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('ONLY', 128, 68);
+    x.font = '800 54px Overpass, sans-serif'; x.fillText('SCHOOL', 384, 68);
+    x.save(); x.translate(128, 192); x.scale(1.6, .5); x.lineWidth = 8; x.lineCap = 'round'; x.lineJoin = 'round';   // a cyclist with two chevrons ahead
+    for (const cx of [-26, 26]) { x.beginPath(); x.arc(cx, 40, 22, 0, 7); x.stroke(); }
+    x.beginPath(); x.moveTo(-26, 40); x.lineTo(-6, 4); x.lineTo(26, 4); x.lineTo(26, 40); x.moveTo(-6, 4); x.lineTo(0, 40); x.moveTo(26, 4); x.lineTo(32, -10); x.moveTo(-12, -6); x.lineTo(2, -6); x.stroke();
+    for (const cy of [-50, -80]) { x.beginPath(); x.moveTo(-34, cy + 22); x.lineTo(0, cy); x.lineTo(34, cy + 22); x.stroke(); }
+    x.restore();
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: .35, roughness: .65, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); })();
+  M.concrete = M.concrete || concreteMaterial();
+  M.cutMask = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilFail: THREE.ReplaceStencilOp });
+  M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC);
+  M.jointGeo = new THREE.BoxGeometry(.32, .02, 1); M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 });
+  M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5);
+  M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD);
+  M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3);
+  M.tactile = (() => {   // truncated domes: a grid of little bumps on yellow
     const S = 64, cv2 = document.createElement('canvas'); cv2.width = cv2.height = S; const g2 = cv2.getContext('2d'); g2.fillStyle = '#d9a514'; g2.fillRect(0, 0, S, S);
     for (let y = 4; y < S; y += 8) for (let x = 4; x < S; x += 8) { g2.fillStyle = '#f0c232'; g2.beginPath(); g2.arc(x, y, 2.4, 0, 7); g2.fill(); g2.fillStyle = 'rgba(0,0,0,.25)'; g2.beginPath(); g2.arc(x + .8, y + .8, 2.4, 0, 7); g2.fill(); g2.fillStyle = '#f2c436'; g2.beginPath(); g2.arc(x - .3, y - .3, 2.1, 0, 7); g2.fill(); }
     const t = new THREE.CanvasTexture(cv2); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5); t.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshStandardMaterial({ map: t, roughness: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); })()));
-  add(GU, M.gutter || (M.gutter = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xa39f96, roughness: .95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .45, 4,
+    return new THREE.MeshStandardMaterial({ map: t, roughness: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); })();
+  M.gutter = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xa39f96, roughness: .95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .45, 4,
     // a soft shadow in the corner where the gutter meets the curb; fallen leaves and grit collect there (more in autumn)
     `{ float cv = clamp(vMapUv.y, 0., 1.); diffuseColor.rgb *= 1. - .38 * smoothstep(.35, 1., cv);
        vec2 lc = floor(vPw * 6.), lp = fract(vPw * 6.) - .5; float lh = ph1(lc + 1.7), dens = (.06 + uLeaf * .55) * smoothstep(.2, .95, cv) * (.35 + pn1(vPw / 5.));
        if (lh < dens && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`,
     // (the rain runs off the road into the gutter: it stays wet longest there, with water standing along the curb)
-    { dark: .62, pdark: .7, gloss: .16, bias: '-.25 * clamp(vMapUv.y, 0., 1.)', pb: '.34 * smoothstep(.2, 1., clamp(vMapUv.y, 0., 1.)) - .04' })));
-  add(CT, M.curbTop || (M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3, '', { dark: .74, gloss: .35, pb: '-1.' })));
-  // the grates and covers: small textured plates just above the road
-  const plate = (list, w, dd, key, draw) => {
-    if (!list.length) return;
-    if (!M[key]) { const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; draw(cv.getContext('2d'), S); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; M[key] = new THREE.MeshStandardMaterial({ map: t, roughness: .55, metalness: .5, transparent: true, alphaTest: .4, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); }
-    const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(w, dd).rotateX(-Math.PI / 2), M[key], list.length), dm = new THREE.Object3D();
-    list.forEach((q, i) => { dm.position.set(q[0], Y_ROAD + .012, q[1]); dm.rotation.set(0, q[2], 0); dm.updateMatrix(); im.setMatrixAt(i, dm.matrix); });
-    im.receiveShadow = true; g.add(im);
-  };
-  plate(inlets, 1.05, .55, 'grateMat', (g2, S) => { g2.fillStyle = '#3d3b38'; g2.fillRect(0, 0, S, S); g2.fillStyle = '#121212'; for (let x = 6; x < S - 4; x += 7) g2.fillRect(x, 8, 3.5, S - 16); g2.strokeStyle = '#5a5751'; g2.lineWidth = 3; g2.strokeRect(2, 2, S - 4, S - 4); });
-  plate(holes, 1.3, 1.3, 'holeMat', (g2, S) => { g2.clearRect(0, 0, S, S); g2.fillStyle = '#4a4742'; g2.beginPath(); g2.arc(S / 2, S / 2, S / 2 - 1, 0, 7); g2.fill(); g2.strokeStyle = '#2e2c29'; g2.lineWidth = 2; for (let r2 = 8; r2 < S / 2 - 3; r2 += 6) { g2.beginPath(); g2.arc(S / 2, S / 2, r2, 0, 7); g2.stroke(); } for (let a = 0; a < 8; a++) { g2.beginPath(); g2.moveTo(S / 2, S / 2); g2.lineTo(S / 2 + Math.cos(a * .785) * (S / 2 - 3), S / 2 + Math.sin(a * .785) * (S / 2 - 3)); g2.stroke(); } });
-  g.userData.lamps = lamps;
-  return g;
+    { dark: .62, pdark: .7, gloss: .16, bias: '-.25 * clamp(vMapUv.y, 0., 1.)', pb: '.34 * smoothstep(.2, 1., clamp(vMapUv.y, 0., 1.)) - .04' });
+  M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3, '', { dark: .74, gloss: .35, pb: '-1.' });
+  // the grates and covers' faces
+  const plateMat = draw => { const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; draw(cv.getContext('2d'), S); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({ map: t, roughness: .55, metalness: .5, transparent: true, alphaTest: .4, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); };
+  M.grateMat = plateMat((g2, S) => { g2.fillStyle = '#3d3b38'; g2.fillRect(0, 0, S, S); g2.fillStyle = '#121212'; for (let x = 6; x < S - 4; x += 7) g2.fillRect(x, 8, 3.5, S - 16); g2.strokeStyle = '#5a5751'; g2.lineWidth = 3; g2.strokeRect(2, 2, S - 4, S - 4); });
+  M.holeMat = plateMat((g2, S) => { g2.clearRect(0, 0, S, S); g2.fillStyle = '#4a4742'; g2.beginPath(); g2.arc(S / 2, S / 2, S / 2 - 1, 0, 7); g2.fill(); g2.strokeStyle = '#2e2c29'; g2.lineWidth = 2; for (let r2 = 8; r2 < S / 2 - 3; r2 += 6) { g2.beginPath(); g2.arc(S / 2, S / 2, r2, 0, 7); g2.stroke(); } for (let a = 0; a < 8; a++) { g2.beginPath(); g2.moveTo(S / 2, S / 2); g2.lineTo(S / 2 + Math.cos(a * .785) * (S / 2 - 3), S / 2 + Math.sin(a * .785) * (S / 2 - 3)); g2.stroke(); } });
+  // graded earth under a road being built: pale caliche and dirt, the grader's blade marks running along it, tyre tracks
+  M.dirt = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xcdb48e, roughness: 1 }), .4, 5,
+    `{ float a = vMapUv.x * 4., c = vMapUv.y * 4.;
+       diffuseColor.rgb *= .9 + .1 * sin(c * 5.3 + pn1(vec2(a * .05, c)) * 2.);
+       float tr = 1. - smoothstep(.12, .3, abs(abs(c) - 1.1 - .3 * pn1(vec2(a * .02, 3.))));
+       diffuseColor.rgb *= 1. - .14 * tr * (.5 + .5 * pn1(vPw * .9)); }`,
+    { dark: .5, pdark: .6, gloss: .1, pb: '.1' });
 }
 // cast concrete: bridges, retaining walls, barriers. Faint panel joints (the walls of Texas overpasses are built of
 // 1.5 m precast panels), streaks and grime toward the bottom

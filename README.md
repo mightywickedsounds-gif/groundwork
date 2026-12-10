@@ -39,6 +39,8 @@ Play it here (from `main`, once merged): https://mightywickedsounds-gif.github.i
 
 Any road you build through buildings or trees clears them (the hint says how many before you place it). Buildings are never cut down to a sliver: a building either keeps its distance from the road or is cleared.
 
+**Road crews.** A new road takes a few seconds to build: a grader levels the ground, a paver rolls the asphalt out from one end, a striping truck paints the lines, then it sparkles and opens (nobody drives on it until then). Widening a road cones off the new lanes for a few seconds. At 4x there's no waiting.
+
 **Overpasses and underpasses.** Pick Overpass (or Underpass) on the switch above the toolbar, then draw the road across the roads you want to cross. It joins streets only at its two ends; in between it climbs onto an embankment and over the street on a bridge deck (or drops into a cutting between retaining walls and runs under the street through a short tunnel). The ramps are realistic: level for 16 m by each junction, then about 100 m of 8 % slope each way, so it needs a long run-up (the hint says so if it's too short). It can't cross another bridge at the same level, can't run along on top of another road, and no road can join it on its ramps. It costs four times as much as a street.
 
 ## Controls
@@ -85,6 +87,8 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `node tests/law.mjs [days]` adds a police station, fire station and hospital and checks hiding units, stops and tickets, a crash being cleared, a robbery and a chase.
 - `node tests/cars.mjs [days] [seed]` watches every car and person on foot, step by step, and counts what would look wrong: cars driving through each other or through parked cars, cars disappearing while still moving, cars appearing or disappearing at the kerb, sudden jumps and snaps, people walking into cars or buildings, people out in the road away from a crossing. It also counts cars turning into and backing out of home driveways.
 - `node tests/rain.mjs` runs the same morning rush dry and in a thunderstorm and checks the storm slows traffic, lengthens the gaps and trips, makes more queues, and that cars can spin out on wet bends (but never on a dry day). `RAIN=1 node tests/cars.mjs` watches the cars through a storm all day.
+- `node tests/roadwork.mjs` checks road work in the traffic: a road being built is closed to everyone, drivers keep out of lanes coned off for widening (and still get where they're going), and it all opens again afterwards.
+- `node tests/roadwork.cjs [folder]` (`ONLY=desktop` or `phone`) builds a road and widens one in the browser and checks each step (graders and dust, the asphalt, the paint, the sparkle; the cones, the closed lanes, the arrow boards), that 4x skips it and undo cancels it, with pictures.
 - `node tests/weather.cjs [folder]` checks the weather you see: wet roads and puddles that build up and dry off, lights in the wet road at night, spray, wipers, single-frame lightning (a glow with reduced motion) and the morning fog gone by 9, with pictures of each.
 - `node tests/play.cjs [folder]` opens the game in a hidden browser, checks the tools work and saves screenshots.
 - `node tests/title.cjs [folder]` checks the title screen: the film shots move and dip to black between shots, golden hour on the title and back to the town's own time after Play, the sign shows the saved town's people and counts up, the buttons are solid and on screen, New Town picks an empty slot or asks which town to replace, and Play sounds the sting.
@@ -896,6 +900,24 @@ When a police car, ambulance or fire truck comes through with lights and siren, 
 New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
+
+### Round 56: roads you can watch being built
+
+Building a road no longer makes it pop up out of nowhere. It takes about five seconds, like a sped-up film of a real road crew:
+
+- **Grading:** a yellow motor grader drives along where the road will go, its blade down, throwing up a cloud of pale dust (lit like everything else). Behind it the grass turns to bare graded dirt, and the curbs and gutters go in just after it.
+- **Paving:** then an asphalt paver rolls along from the end that joins your other roads, laying fresh black asphalt the full width of the road, with a roller pressing it down just behind. The sidewalks go in after them. A wide road gets two pavers side by side. A road longer than about 250 m gets a crew on each stretch, all working at once, so it still only takes a few seconds.
+- **Painting:** a white striping truck with a flashing arrow board drives back along it painting the lines. The stop line and the crosswalk where it meets your other roads go on last. (A plain new street has no line down the middle, as in a real town, so on most new roads the paint is the stop line and crosswalk at the junction. A road with nothing to paint skips this step.)
+- **The sparkle:** when the work is done the magic sparkle runs along it and it opens.
+- Each machine has a flashing amber light. Close up you hear a diesel rumble and now and then a reversing beeper. The start of the work is a soft thump instead of the old sparkle.
+- **Closed until it's done:** nobody drives on the new road and no trip starts or ends on it until it opens; drivers who were planning to use it find another way. Undo in the middle takes the road away as usual.
+- Overpasses and underpasses are built the same way: the concrete walls and the bridge go up behind the grader, then the asphalt rolls over the bridge and down the ramps.
+
+**Widening a road** with the Lanes tool now puts out orange cones down the new lanes: a taper across each new lane at its start to steer drivers out of it, cones down the lane line, and a trailer with a flashing arrow board pointing drivers over. For about four seconds the new lanes are closed: drivers keep to the old lanes, nobody moves over into the coned-off stretch, and anyone who was already in it moves over before the cones. Then the lanes open and the cones are picked up one after another. A new turn lane down the middle gets a line of cones along the painted stretch between the turn bays, where nobody drives.
+
+**Skipping it:** at 4x there's no waiting at all: a road is there at once with the sparkle, as before, and switching to 4x finishes any work going on. At 2x it goes twice as fast. The work also carries on while the game is paused, so you can lay out roads with the town stopped and watch them go in. In photo mode it holds still. The work isn't saved: if you leave in the middle, the road is simply there and open next time.
+
+New tests: `node tests/roadwork.mjs` (the traffic side: a road being built is closed, drivers keep out of coned-off lanes and still get where they're going, everything opens again afterwards) and `node tests/roadwork.cjs [folder]` (in the browser, desktop and phone: each step of building a road and of widening one, 4x, undo, with pictures).
 
 ### Round 55: weather you can see
 
