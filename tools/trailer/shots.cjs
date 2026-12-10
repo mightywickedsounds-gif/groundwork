@@ -114,9 +114,13 @@ const SHOTS = {
   },
   // a thunderstorm at dusk, low along an avenue: rain, spray, wipers, a lightning strike
   storm: {
-    hour: 18.1, frames: 54, fov: 42, cap: 950, wx: { rain: 1, wet: 1, gloom: 1, storm: true }, marks: { coin: false },
-    cam: path3([[0, [330, 7, -36], [120, 4, -56]], [1, [300, 6.5, -38], [100, 4, -56]]], t => t),
-    each: [(k) => { if (k === 14 || k === 38) FT.lightning.next = .0001; }],
+    hour: 18.7, frames: 54, fov: 42, cap: 950, wx: { rain: 1, wet: 1, gloom: 1, storm: true }, marks: { coin: false },
+    setup() {   // down the middle of Main St through downtown, looking west into what's left of the light
+      const zAt = x => { let best = null, bd = 1e9; for (const e of FT.net.edges.values()) { if (e.lv || FT.life.streetName(e) !== 'Main St') continue; for (const p of e.pts) { const d = Math.abs(p[0] - x); if (d < bd) { bd = d; best = p; } } } return best ? best[1] : -50; };
+      return { z0: zAt(150), z1: zAt(124), z2: zAt(-120) };
+    },
+    cam: (t, I) => [150 - 26 * t, 8 - t, I.z0 + (I.z1 - I.z0) * t, -120, 2, I.z2],
+    each: [(k) => { FT.lightning.next = k === 14 || k === 38 ? .0001 : Math.max(FT.lightning.next, 30); }],   // (strikes on cue only)
   },
   // a wet night downtown: lights mirrored in the road
   nightwet: {
