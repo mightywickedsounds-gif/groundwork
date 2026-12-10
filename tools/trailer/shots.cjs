@@ -171,8 +171,8 @@ const SHOTS = {
   },
   // morning fog over the town at sunrise
   fog: {
-    hour: 7.35, frames: 48, fov: 38, fog: { k: .7, lift: .05, gaps: .45 },
-    cam: path3([[0, [-380, 60, 220], [120, 10, -160]], [1, [-340, 58, 200], [160, 10, -170]]], t => t),
+    hour: 7.1, frames: 48, fov: 38, fog: { k: .5, lift: .3, gaps: .6 },   // (a thinner layer, lifting and breaking up: the rooftops stand out of it)
+    cam: path3([[0, [-380, 34, 220], [120, 14, -160]], [1, [-345, 32, 198], [160, 14, -170]]], t => t),
   },
   // collecting coins: a strip of shops, each one paying out in turn (signs and buttons on, the coin count going up)
   coins: {
