@@ -213,7 +213,9 @@ const SHOTS = {
     await R.manual(true);
     await R.ev(([S, CLEAR, NOFOG]) => {
       FT.tr.enter(); FT.tr.shadows(); FT.tr.css(''); FT.setTool(''); if (FT.S.view) FT.toggleView();
-      for (const id of ['viewBtn', 'viewTile']) { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!FT.S.view); }   // (a load leaves the last shot's Traffic tile lit) FT.setSpeed(1); FT.tr.marks = Object.assign({ jam: false, coin: true, rage: false, sel: false, cursor: false, spark: true }, S.marks || {});
+      // (a load leaves the last shot's Traffic tile lit)
+      for (const id of ['viewBtn', 'viewTile']) { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!FT.S.view); }
+      FT.setSpeed(1); FT.tr.marks = Object.assign({ jam: false, coin: true, rage: false, sel: false, cursor: false, spark: true }, S.marks || {});
       const wx = S.wx || CLEAR; FT.tr.wx = t => { if (wx.during) { const h = ((t / 480 * 24) % 24 + 24) % 24; if (h >= wx.wetFrom && h < wx.wetTo) return wx.during; } return wx; }; const fog = S.fog || NOFOG; FT.tr.fog = () => fog;
       if (S.day != null) FT.S.time = S.day * 480; const w = S.warm ?? Math.max(1, S.hour - 6); FT.setHour(S.hour - w); FT.step(w * 20);
     }, [{ hour: S.hour, warm: S.warm, day: S.day, wx: S.wx, fog: S.fog, marks: S.marks }, CLEAR, NOFOG]);
