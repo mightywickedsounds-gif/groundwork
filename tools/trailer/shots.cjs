@@ -117,9 +117,9 @@ const SHOTS = {
     hour: 18.7, frames: 54, fov: 42, cap: 950, wx: { rain: 1, wet: 1, gloom: 1, storm: true }, marks: { coin: false },
     setup() {   // down the middle of Main St through downtown, looking west into what's left of the light
       const zAt = x => { let best = null, bd = 1e9; for (const e of FT.net.edges.values()) { if (e.lv || FT.life.streetName(e) !== 'Main St') continue; for (const p of e.pts) { const d = Math.abs(p[0] - x); if (d < bd) { bd = d; best = p; } } } return best ? best[1] : -50; };
-      return { z0: zAt(150), z1: zAt(124), z2: zAt(-120) };
+      return { z0: zAt(130), z1: zAt(104), z2: zAt(-120) };
     },
-    cam: (t, I) => [150 - 26 * t, 8 - t, I.z0 + (I.z1 - I.z0) * t, -120, 2, I.z2],
+    cam: (t, I) => [130 - 26 * t, 8 - t, I.z0 + (I.z1 - I.z0) * t, -120, 2, I.z2],   // (starts past the signal mast at x 137)
     each: [(k) => { FT.lightning.next = k === 14 || k === 38 ? .0001 : Math.max(FT.lightning.next, 30); }],   // (strikes on cue only)
   },
   // a wet night downtown: lights mirrored in the road
