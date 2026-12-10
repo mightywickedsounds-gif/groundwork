@@ -124,9 +124,9 @@ const SHOTS = {
     wx: { rain: 0, wet: 1, gloom: 0, storm: false, wetFrom: 13, wetTo: 19.8, during: { rain: .8, wet: 1, gloom: .6, storm: false } },   // (rained all afternoon, stopped an hour ago: the road is still soaked)
     setup() {   // straight down the middle of Main St
       const zAt = x => { let best = null, bd = 1e9; for (const e of FT.net.edges.values()) { if (e.lv || FT.life.streetName(e) !== 'Main St') continue; for (const p of e.pts) { const d = Math.abs(p[0] - x); if (d < bd) { bd = d; best = p; } } } return best ? best[1] : -50; };
-      return { z0: zAt(-150), z1: zAt(-120), z2: zAt(120) };
+      return { z0: zAt(-138), z1: zAt(-110), z2: zAt(120) };
     },
-    cam: (t, I) => [-150 + 30 * t, 8 - t, I.z0 + (I.z1 - I.z0) * t, 120, 1, I.z2],
+    cam: (t, I) => [-138 + 28 * t, 7.5 - t, I.z0 + (I.z1 - I.z0) * t, 120, 1, I.z2],   // (starts just past the signal mast)
   },
   // Saturday parade down Main St
   parade: {
