@@ -143,7 +143,8 @@ const SHOTS = {
     each: [(k, n) => {   // beside the middle of the parade, a little ahead, looking back along it as it comes
       const ev = FT.tr.pev, P = ev.route, cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
       const L = cum[cum.length - 1], v = Math.max(1.8, Math.min(4, L / 50)), head = (FT.S.time - ev.at) * v, s = Math.max(0, Math.min(L, head - 55));
-      const q = FT.along(P, cum, s), dx = q[2], dz = q[3], side = 26 - 4 * k / n;
+      const q = FT.along(P, cum, s), qa = FT.along(P, cum, Math.max(0, s - 40)), qb = FT.along(P, cum, Math.min(L, s + 40));   // (heading over 80 m: smooth through the bends)
+      const m = Math.hypot(qb[0] - qa[0], qb[1] - qa[1]) || 1, dx = (qb[0] - qa[0]) / m, dz = (qb[1] - qa[1]) / m, side = 26 - 4 * k / n;
       FT.tr.CV = [q[0] + dx * 26 - dz * side, 15, q[1] + dz * 26 + dx * side, q[0] - dx * 4, 1.5, q[1] - dz * 4];
     }],
   },
