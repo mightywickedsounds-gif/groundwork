@@ -899,7 +899,7 @@ Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, 
 
 ### Round 56: a trailer
 
-A 25-second trailer for the store page, made from the real game (version 83), not mock-ups. Nothing in the game itself changed: this round only adds the tools that make the trailer, in `tools/trailer/`.
+A 25-second trailer for the store page, made from the real game, not mock-ups. This round adds the tools that make the trailer (in `tools/trailer/`) and one fix in the game itself that filming showed up (version 84, the last bullet).
 
 - **Filmed from the game itself:** a script runs the game in a hidden browser and takes over its clock, so every frame is exactly one thirtieth of a second of game time after the last, however slowly the computer draws it. That gives smooth film-camera moves (fly-ins, orbits, a chase behind a fire truck) at full quality, with every shadow updated every frame.
 - **A showcase town:** a script builds the same town every time from one seed: ten districts, about 2,400 people, a stadium, a roundabout and a highway interchange, with all the rungs unlocked.
@@ -908,7 +908,11 @@ A 25-second trailer for the store page, made from the real game (version 83), no
 - **The logo:** a 3D GRIDLOCK city-limit sign made in Blender that drops in, bounces and settles with a light sweeping across it.
 - **Sound:** the game's own sounds (coins, the build sparkle, thunder, the siren, horns) plus whooshes, hits and risers made in code, mixed to the cuts. No voice. It comes as three files: the trailer with sound, the same without sound, and the sound effects on their own, so music can be added on top.
 
+- **Hills without stripes (a game fix):** on the High setting the hills far round the town (a kilometre and more away: wide views, the title screen, zoomed right out) had dark stripes and pale blotches across them. They came from the soft shade the game adds in corners, under eaves and round the feet of things (ambient occlusion), which is worked out from how far away each pixel is and breaks up that far off. It now fades out with distance, where it's too small to see anyway, so the far hills are smooth and hazy. Up close nothing changed.
+
 `sh tools/trailer/make.sh [folder]` makes it all from scratch (about two hours here).
+
+Tests after round 56: the `photo` (66 checks), `title` (43) and `offline` (20, now on version 84) browser tests pass, with no errors. The hills fix only changes how the soft shade is blended into the picture on the High setting, so the traffic and town tests don't touch anything it changed.
 
 ### Round 55: weather you can see
 

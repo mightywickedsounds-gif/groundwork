@@ -51,7 +51,7 @@ const HOOKS = `
   get PH() { return PH; }, photoHidden: typeof photoHidden === 'function' ? photoHidden : null, get sound() { return sound; },
   CV: null, fov: null, wx: null, fog: null, allSh: true, collectAt, toast, get S() { return S; },
   play, newCity, townData, load, get slot() { return slot; }, get fleet() { return fleet; }, burst: typeof burst === 'function' ? burst : null, U, sky: typeof sky !== 'undefined' ? sky : null,
-  get scene() { return scene; }, get renderer() { return renderer; }, get csm() { return csm; }, get sun() { return sun; },
+  get scene() { return scene; }, get renderer() { return renderer; }, get csm() { return csm; }, get sun() { return sun; }, get POST() { return POST; },
 };
 // the film camera: FT.tr.CV = [eye x, y, z, target x, y, z] (null = the game's own camera); FT.tr.fov = lens (degrees)
 { const cu0 = closeUp; closeUp = function () {
