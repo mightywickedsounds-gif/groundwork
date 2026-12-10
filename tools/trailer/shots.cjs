@@ -69,7 +69,8 @@ const SHOTS = {
       const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
       if (k > 44 && k < 70) { const q = lerp(mid, BEND, sm((k - 44) / 25)); FT.hover(q[0], q[1]); FT.tr.mouse = q; }
       if (k === 72) FT.click(BEND[0], BEND[1]);
-      if (k === 90) FT.setTool('');
+      if (k === 73) FT.setTool('');   // (else the tool carries on from the new road's end, its preview chasing the pointer)
+      if (k > 72 && k < 90) FT.tr.mouse = [BEND[0] + (k - 72) * 1.6, BEND[1] + (k - 72) * 1.1];
       const m = FT.tr.mouse; window.__cursor = m && k < 90 ? FT.toScreen(m[0], m[1]) : null;
     }],
   },
