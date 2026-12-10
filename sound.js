@@ -231,6 +231,26 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     if (bellT < 0) { bellT = .5; for (const b of W.bells || []) { const Q = place(b.x, b.z, 70); if (Q.g < .04) continue; const tb = now();   // a crossing bell: a bright ding
       for (const [f, a] of [[1320, 1], [2640, .4], [3960, .25]]) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; env(g, tb, .035 * a * Q.g, .002, .35); o.connect(g); out(g, 'effects', Q.pan); o.start(tb); o.stop(tb + .4); } } }
   }
+  // ---- 101. road works (round 56): the crew building a road heard close up: a diesel rumble that knocks and labours
+  // (louder the nearer the camera), and now and then a reversing beeper ----
+  let worksR = null;
+  function worksTick(w) {
+    const t = now();
+    if (!worksR) {
+      if (!w) return;
+      worksR = loopNoise(brownBuf, 'lowpass', 170, 1.4, 'effects');
+      const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), am = ctx.createOscillator(), ag = ctx.createGain(), g = ctx.createGain();
+      o.type = 'sawtooth'; o.frequency.value = 41; lp.type = 'lowpass'; lp.frequency.value = 190; am.frequency.value = 7.5; ag.gain.value = .5; g.gain.value = 0;
+      am.connect(ag).connect(g.gain); o.connect(lp).connect(g); out(g, 'effects'); o.start(); am.start(); worksR.eng = g;
+    }
+    const P = w ? place(w.x, w.z, 90) : null, v = P && P.g > .06 ? P.g : 0;
+    worksR.g.gain.setTargetAtTime(.32 * v, t, .4); worksR.eng.gain.setTargetAtTime(.05 * v, t, .4);
+  }
+  function beep(x, z) {   // a reversing alarm: three steady beeps
+    if (!ctx || !on) return; const P = place(x, z, 70); if (P.g < .08) return; const t = now();
+    for (let k = 0; k < 3; k++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = 1180; const a = t + k * .62;
+      g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(.03 * P.g, a + .01); g.gain.setValueAtTime(.03 * P.g, a + .32); g.gain.linearRampToValueAtTime(0, a + .34); o.connect(g); out(g, 'effects', P.pan); o.start(a); o.stop(a + .36); }
+  }
   // ---- every frame ----
   function tick(dt, W) {
     if (!ctx || !rumble) return;
@@ -238,7 +258,7 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
     const c = view(), near = Math.min(1, 220 / c.dist), t = now();
     rumble.g.gain.setTargetAtTime(on ? Math.min(.5, .05 + W.cars / 900) * near * .6 : 0, t, .4);
     tyre.g.gain.setTargetAtTime(Math.min(.02, W.cars / 30000) * near * (.4 + W.wet * 2.2), t, .5); tyre.f.frequency.setTargetAtTime(700 + W.wet * 1500, t, .5);
-    engines(c.dist < 260 ? W.near : []); sirens(W.sirens || [], dt); railTick(dt, W);
+    engines(c.dist < 260 ? W.near : []); sirens(W.sirens || [], dt); railTick(dt, W); worksTick(W.works);
     amb.tick(dt, W);
     hornT -= dt;
     if (on && W.jam > .1 && hornT < 0 && near > .3) { hornT = 2 + Math.random() * 8 / (W.jam * 4); horn(near); }
@@ -322,5 +342,5 @@ export function createSound(view) {   // view() -> { x, z, dist, yaw, pitch } (t
   function honk(x, z) { if (!ctx || !on) return; const P = place(x, z, 160); if (P.g > .25) horn(P.g * 1.4, P.pan); }
   function toggle() { on = !on; localStorage.setItem('flowtown.sound', on ? '1' : '0'); if (on) start(); applyVol(); return on; }
   function setVol(k, v) { vol[k] = clamp(v, 0, 1); localStorage.setItem('flowtown.vol', JSON.stringify(vol)); applyVol(); }
-  return { get bus() { return B; }, start, tick, magic, coin, click, snap, nope, sting, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
+  return { get bus() { return B; }, start, tick, magic, coin, click, snap, nope, sting, siren, honk, thump, bark, chirp, door, garage, hiss, thunder, trainHorn, beep, toggle, setVol, vol, get on() { return on; }, get ctx() { return ctx; } };
 }

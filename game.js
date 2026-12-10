@@ -1,6 +1,6 @@
 // Gridlock: keep a growing city's traffic moving.
 import * as THREE from 'three';
-import { Net, ONEWAY_W, WALK_W, along, halfW } from './net.js';
+import { Net, ONEWAY_W, WALK_W, along, halfW, edgeH } from './net.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -55,10 +55,11 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = Q.shadows > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // instanced batches that hold nothing right now (a map tile's parent once its tiles hold its instances, fleets of a kind
 // that isn't on the road) still cost a draw call's whole setup (program, uniforms) in every pass, for nothing on screen: skip them once their
-// shaders are ready (each is drawn once per material version, so a new or changed material still gets compiled up front)
+// shaders are ready (each is drawn once per material version, so a new or changed material still gets compiled up front). The same
+// for meshes with no triangles (a kind of road piece the town doesn't have yet, the road-works dirt kept ready)
 { const rbd = renderer.renderBufferDirect;
   renderer.renderBufferDirect = function (cam, sc, geo, mat, obj, grp) {
-    if (obj.isInstancedMesh && obj.count === 0) { const d = obj._drawn || (obj._drawn = new Map()); if (d.get(mat.id) === mat.version) return; d.set(mat.id, mat.version); }
+    if ((obj.isInstancedMesh && obj.count === 0) || (geo.index && geo.index.count === 0)) { const d = obj._drawn || (obj._drawn = new Map()); if (d.get(mat.id) === mat.version) return; d.set(mat.id, mat.version); }
     return rbd.call(this, cam, sc, geo, mat, obj, grp);
   };
 }
@@ -509,7 +510,7 @@ function buildWork() {
   if (!S) return;
   const day = S.time / DAY, L = { cone: [], barrel: [], sign: [], crew: [] }; workUntil = -1;
   for (const e of net.edges.values()) {
-    const t0 = Math.max(e.born ?? -99, e.wid ?? -99); if (e.lv || e.ring || day - t0 < 0 || day - t0 > WORK_H) continue;
+    const t0 = Math.max(e.born ?? -99, e.wid ?? -99); if (e.lv || e.ring || e.bld || day - t0 < 0 || day - t0 > WORK_H) continue;   // (a road being built gets its zone once it's done)
     workUntil = Math.max(workUntil, t0 + WORK_H);
     const A = net.nodes.get(e.a), B = net.nodes.get(e.b), s0 = (A && A.edges.size > 1 ? net.trimOf(A) : 0) + 6, s1 = e.len - (B && B.edges.size > 1 ? net.trimOf(B) : 0) - 6; if (s1 - s0 < 8) continue;
     const hw = halfW(e), sides = e.wid != null && e.wid >= (e.born ?? -99) && !e.oneway ? [1, -1] : [1];
@@ -531,6 +532,285 @@ function buildWork() {
     m.castShadow = Q.shadows > 1; workG.add(m);
   }
   scene.add(workG);
+}
+// ---- roads you can watch being built (round 56): a new road takes a few seconds. Graders level the ground first (dust off
+// the blades, curbs and gutters set behind them), then the asphalt rolls out behind the pavers with a roller on it, then a
+// striping truck paints the lines, then the sparkle. A long road gets several crews, each on its own stretch, all working
+// toward the far end from the end that joins the older roads. The road stays closed to traffic until it's done
+// (net.works); draw.js draws it apart (opt.sites) with its pieces sorted along it, and revealBuild() shows each up to its
+// machine. Widening cones off the new lanes for a few seconds (net.closeLane: a taper, cones down the lane line, a
+// flashing arrow board) before they open. Real seconds (paused counts as 1x, 2x twice as fast), frozen in photo mode;
+// at 4x nothing waits: a road is there at once and any works finish ----
+const JOB = { g1: 1.8, p0: 1.95, p1: 3.75, m0: 3.9, m1: 4.9, end: 5.15, lag: .25, pop: .2 };   // a new road: grading, paving, painting
+const LJOB = { put: .7, open: 4.3, gone: 4.9 };   // widening: the cones going out, the lanes opening, the last cone gone
+const builds = []; let buildN = 0, buildHold = false;   // (buildHold: tests stop the clocks to look at a moment)
+const cumOf = pts => { const c = [0]; for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return c; };
+// how far along a polyline the point nearest (x, z) is (a grid of its pieces, so a long road's thousands of triangles sort fast)
+function polyProj(pts, cum, pad = 22) {
+  const C = 12, grid = new Map(), key = (i, j) => i * 4099 + j, all = pts.slice(1).map((_, k) => k);
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k], b = pts[k + 1];
+    for (let i = Math.floor((Math.min(a[0], b[0]) - pad) / C); i <= Math.floor((Math.max(a[0], b[0]) + pad) / C); i++)
+      for (let j = Math.floor((Math.min(a[1], b[1]) - pad) / C); j <= Math.floor((Math.max(a[1], b[1]) + pad) / C); j++) { const g = grid.get(key(i, j)); if (g) g.push(k); else grid.set(key(i, j), [k]); }
+  }
+  return (x, z) => {
+    let best = 1e18, s = 0;
+    for (const k of grid.get(key(Math.floor(x / C), Math.floor(z / C))) || all) {
+      const a = pts[k], b = pts[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1e-9)));
+      const ex = a[0] + dx * t - x, ez = a[1] + dz * t - z, d = ex * ex + ez * ez; if (d < best) { best = d; s = cum[k] + (cum[k + 1] - cum[k]) * t; }
+    }
+    return s;
+  };
+}
+// the machines (local x = forward, z = right, origin on the ground where they work): a motor grader (its blade at the
+// origin), an asphalt paver (the back of its screed: the screed is its own piece, stretched to the road's width), a
+// tandem roller, a striping truck (the paint guns), an arrow-board trailer, and the amber beacon on each
+const MACH = (() => {
+  const P = (g, rgb) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < c.length / 3; i++) c.set(rgb, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
+  const Y = [.95, .66, .05], K = [.06, .06, .06], D = [.16, .16, .17], G = [.12, .16, .2], St = [.42, .43, .45], Wt = [.92, .92, .9], A = [.07, .07, .07];
+  const box = (sx, sy, sz, x, y, z, c) => P(new THREE.BoxGeometry(sx, sy, sz).translate(x, y, z), c);
+  const wheel = (x, z, r, w, c = K) => P(new THREE.CylinderGeometry(r, r, w, 14).rotateX(Math.PI / 2).translate(x, r, z), c);
+  const cyl = (r, h, x, y, z, c) => P(new THREE.CylinderGeometry(r, r, h, 8).translate(x, y, z), c);
+  const grader = mergeGeometries([
+    box(5.4, .36, .46, 1.9, 1.46, 0, Y), box(.22, .22, 2, 4.6, .62, 0, D), wheel(4.6, -1, .62, .4), wheel(4.6, 1, .62, .4),     // the long front frame, the front axle
+    P(new THREE.BoxGeometry(.14, .62, 3.7).rotateY(.5).translate(0, .33, 0), St), P(new THREE.CylinderGeometry(.9, .9, .12, 16).translate(.35, .92, 0), D),   // the blade, angled, under its turning circle
+    box(2, .5, 2.2, -1.6, 1.42, 0, Y), box(1.6, 1.42, 1.7, -1.6, 2.38, 0, Y), box(1.64, .9, 1.74, -1.6, 2.46, 0, G), box(1.76, .1, 1.86, -1.6, 3.12, 0, Y),   // the cab
+    box(1.8, 1.1, 1.8, -3.3, 1.56, 0, Y), box(.06, .8, 1.4, -4.22, 1.56, 0, D), cyl(.07, .8, -2.8, 2.45, .5, D), box(2.3, .42, 1.6, -3.1, .98, 0, D),   // engine, grille, exhaust, chassis
+    wheel(-2.6, -1.05, .62, .44), wheel(-2.6, 1.05, .62, .44), wheel(-3.9, -1.05, .62, .44), wheel(-3.9, 1.05, .62, .44)]);
+  const paver = mergeGeometries([
+    box(3.4, 1.2, 2.5, 2.9, 1.1, 0, Y), box(3.3, .56, .5, 2.9, .28, -1.02, D), box(3.3, .56, .5, 2.9, .28, 1.02, D), box(1.4, .5, 2, 3.7, 1.95, 0, Y), cyl(.06, .7, 3.3, 2.5, -.7, D),   // body on tracks, hood, exhaust
+    box(.1, .8, 3, 5.6, 1.1, 0, Y), box(1.2, .8, .1, 5.05, 1.1, -1.5, Y), box(1.2, .8, .1, 5.05, 1.1, 1.5, Y), box(1.2, .1, 3, 5.05, .72, 0, Y), box(1.1, .3, 2.8, 5.05, .92, 0, A),   // the hopper, full of asphalt
+    box(.6, .7, .9, 1.9, 2.05, 0, D), box(1.7, .08, 2.4, 1.9, 3.02, 0, Y), ...[[1.15, -1.1], [1.15, 1.1], [2.65, -1.1], [2.65, 1.1]].map(([x, z]) => box(.08, 1.3, .08, x, 2.35, z, D))]);   // the driver's seat under a canopy
+  const screed = mergeGeometries([box(1.1, .36, 1, .55, .4, 0, Y), box(1.12, .1, 1, .56, .17, 0, D)]);
+  const roller = mergeGeometries([
+    P(new THREE.CylinderGeometry(.6, .6, 1.7, 16).rotateX(Math.PI / 2).translate(1.6, .6, 0), St), P(new THREE.CylinderGeometry(.6, .6, 1.7, 16).rotateX(Math.PI / 2).translate(-1.6, .6, 0), St),
+    box(2.4, .7, 1.5, 0, 1.15, 0, Y), box(.7, .5, 1.85, 1.6, 1.1, 0, Y), box(.7, .5, 1.85, -1.6, 1.1, 0, Y), box(1, .32, 1.4, 0, 1.66, 0, D), box(1.3, .08, 1.5, 0, 3.02, 0, Y),
+    ...[[-.55, -.65], [-.55, .65], [.55, -.65], [.55, .65]].map(([x, z]) => box(.07, 1.3, .07, x, 2.35, z, D))]);
+  const striper = mergeGeometries([
+    box(1.7, 1.8, 2.2, 2.6, 1.5, 0, Wt), box(.06, .8, 2, 3.46, 1.92, 0, G), box(1.72, .5, 2.22, 2.6, 1.92, 0, G),   // the cab and its windows
+    box(3.6, 1.6, 2.3, -.3, 1.55, 0, Wt), box(3.62, .22, 2.32, -.3, 1.02, 0, Y), box(6, .3, 1.8, .3, .62, 0, D),   // the paint tanks, a yellow band, the chassis
+    wheel(2.6, -1, .5, .36), wheel(2.6, 1, .5, .36), wheel(-1.5, -1, .5, .36), wheel(-1.5, 1, .5, .36), box(.5, .16, .7, 0, .3, 0, Y),   // wheels, the paint carriage
+    box(.1, 1.3, 2.4, -2.16, 2.3, 0, A)]);   // the back of its arrow board
+  const trailer = mergeGeometries([box(2.4, .3, 1.4, -.4, .55, 0, Y), wheel(-.4, -.8, .32, .2), wheel(-.4, .8, .32, .2), box(1.6, .08, .08, .9, .45, 0, D), box(.1, 1.6, .1, -.4, 1.4, 0, D), box(.08, 1.3, 2.4, -.36, 2.6, 0, A)]);
+  const board = new THREE.PlaneGeometry(2.3, 1.2).rotateY(-Math.PI / 2);   // the lamps, facing back down the road (u: to the drivers' right)
+  const beacon = new THREE.BoxGeometry(.24, .16, .24).translate(0, .08, 0);
+  return { grader, paver, screed, roller, striper, trailer, board, beacon };
+})();
+const jobBeaconMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+const jobBoardMat = (() => {   // an arrow board: amber lamps in an arrow pointing right on black
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, 256, 128);
+  const dot = (u, v) => { x.fillStyle = '#ffb21c'; x.beginPath(); x.arc(u, v, 6.5, 0, 7); x.fill(); };
+  for (let u = 40; u <= 190; u += 18) dot(u, 64);
+  for (let k = 1; k <= 3; k++) { dot(208 - k * 16, 64 - k * 16); dot(208 - k * 16, 64 + k * 16); } dot(214, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+})();
+const jobMesh = {};
+for (const [k, geo, mat, n] of [['grader', MACH.grader, workMat, 24], ['paver', MACH.paver, workMat, 40], ['screed', MACH.screed, workMat, 40], ['roller', MACH.roller, workMat, 40],
+  ['striper', MACH.striper, workMat, 24], ['trailer', MACH.trailer, workMat, 96], ['cone', WORKG.cone, workMat, 1500], ['beacon', MACH.beacon, jobBeaconMat, 200], ['board', MACH.board, jobBoardMat, 120]]) {
+  const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1 && k !== 'beacon' && k !== 'board' && k !== 'cone'; m.receiveShadow = k !== 'beacon' && k !== 'board';
+  if (k === 'beacon' || k === 'board') m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);   // (made up front: no new shader the first time one blinks)
+  scene.add(m); jobMesh[k] = m;
+}
+// dust off the graders' blades (the spray of weather.js in the colour of dry caliche)
+const dust = makeSpray(touch ? 500 : 900); scene.add(dust.mesh);
+const ph01 = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a)));
+// a road just built: the job (null at 4x, or with nothing to show)
+const CREW_L = 250;   // one crew works up to this long a stretch (a road up to it rolls out from one end; longer ones get more crews at once)
+function roadJob(made) {
+  if (S.speed >= 4 || !made.length || titleUp) return null;
+  buildTag();
+  const A = net.nodes.get(made[0].a), B = net.nodes.get(made[made.length - 1].b), fromB = !(A && A.edges.size > 1) && B && B.edges.size > 1;
+  let pts = [], L = 0; const parts = [];
+  for (const e of made) { parts.push({ id: e.id, s0: L, s1: L + e.len, rev: false, hw: halfW(e), lv: e.lv || 0, len: e.len }); L += e.len; pts.push(...(pts.length ? e.pts.slice(1) : e.pts)); }
+  if (L < 3) return null;
+  if (fromB) { pts.reverse(); for (const p of parts) { [p.s0, p.s1] = [L - p.s1, L - p.s0]; p.rev = true; } parts.reverse(); }
+  const cum = cumOf(pts), N = Math.max(1, Math.min(6, Math.ceil(L / CREW_L))), seg = L / N, proj = polyProj(pts, cum);
+  const j = { kind: 'road', id: ++buildN, net, ids: new Set(made.map(e => e.id)), t: 0, pts, cum, L, N, seg, parts, dustA: 0,
+    at: (x, z) => { const s = proj(x, z); return s - Math.min(N - 1, Math.floor(s / seg)) * seg; } };
+  builds.push(j); net.works([...j.ids], j.id);
+  return j;
+}
+// widening: the lanes it added (kerb lanes stay; new ones are inside them) coned off till the crew is done
+function laneJob(chain, before) {
+  if (S.speed >= 4 || titleUp) return null;
+  for (const j of [...builds]) if (j.kind === 'lanes' && j.chain.some(id => chain.includes(id))) finishBuild(j, true);   // (the same road again: the last job ends)
+  const keys = [], mids = [];
+  for (const id of chain) {
+    const e = net.edges.get(id), was = before.get(id); if (!e || !was || e.ring || e.lv || e.bld) continue;
+    for (let i = was[0]; i < (e.nl || 1); i++) for (const d of ['f', 'b']) if (!e.oneway || (e.oneway > 0) === (d === 'f')) keys.push(e.id + d + (i ? i : ''));
+    if ((e.tl || 0) > was[1] && !e.oneway) mids.push(e.id);   // a new turn lane down the middle: cones on it between the turn bays (nobody drives there)
+  }
+  if (!keys.length && !mids.length) return null;
+  if (net.built !== net.ver) net.rebuild();
+  for (const k of keys) net.closeLane(k);
+  const j = { kind: 'lanes', id: ++buildN, net, chain: chain.slice(), keys, mids, t: 0, pts: chain.flatMap(id => { const e = net.edges.get(id); return e ? e.pts : []; }), cones: null, ver: -1 };
+  laneCones(j);
+  if (!j.cones.length) { net.openLanes(keys); return null; }   // (too short to cone off)
+  builds.push(j); return j;
+}
+// keep each road being built closed to traffic (an undo, a load or a road split across it may have lost the mark); drop
+// jobs whose road has gone
+function buildTag() {
+  for (const j of [...builds]) {
+    if (j.net !== net) { builds.splice(builds.indexOf(j), 1); continue; }
+    if (j.kind !== 'road') continue;
+    for (const e of net.edges.values()) if (e.bld === j.id) j.ids.add(e.id);
+    for (const id of j.ids) if (!net.edges.has(id)) j.ids.delete(id);
+    if (!j.ids.size) { builds.splice(builds.indexOf(j), 1); continue; }
+    const lost = [...j.ids].filter(id => net.edges.get(id).bld !== j.id); if (lost.length) net.works(lost, j.id);
+  }
+}
+// done: open it, show all of it, put up its street lights, the sparkle (quiet: cancelled, no sparkle)
+function finishBuild(j, quiet = false) {
+  const i = builds.indexOf(j); if (i < 0) return; builds.splice(i, 1);
+  if (j.net !== net) return;
+  if (j.kind === 'lanes') { net.openLanes(j.keys); if (!quiet) { burstAlong(j.pts); sound.magic(); } return; }
+  net.works([...j.ids], 0);
+  const site = roadsG && roadsG.userData.sites && roadsG.userData.sites.get('j' + j.id);
+  if (site) {
+    for (const l of site.layers) { l.obj.visible = l.kind !== 'dirt'; if (l.obj.isInstancedMesh) l.obj.count = l.keys.length; else l.obj.geometry.setDrawRange(0, Infinity); }
+    roadsG.userData.lamps.push(...site.lamps); roadsG.userData.reflectors.push(...site.reflectors); roadsG.userData.joints.push(...site.joints);
+    roadsG.userData.sites.delete('j' + j.id); buildLamps(); buildReflectors();
+  }
+  buildWork();
+  if (!quiet) { burstAlong(j.pts); sound.magic(); }
+}
+function finishBuilds() { for (const j of [...builds]) finishBuild(j); }
+// the edges each road being built owns, for buildRoads (edge id -> its job's key and the sort along it)
+function siteMap() {
+  const m = new Map();
+  for (const j of builds) if (j.kind === 'road' && j.net === net) { const s = { key: 'j' + j.id, at: j.at }; for (const id of j.ids) m.set(id, s); }
+  return m.size ? m : null;
+}
+// where a road job's crews are: how far into each crew's stretch each part of the work has got (-Infinity: not
+// started, Infinity: done). The paint goes on from the far end of each stretch back: the stop line and the crosswalk
+// where the road joins the older roads come last
+function fronts(j) {
+  const t = j.t, sg = j.seg, f = (a, b, pad) => t < a ? -Infinity : t >= b ? Infinity : ph01(t, a, b) * sg + pad;
+  const m = t < JOB.m0 ? Infinity : t >= JOB.m1 ? -Infinity : (1 - ph01(t, JOB.m0, JOB.m1)) * sg - .6;
+  return { grade: f(0, JOB.g1, 1.2), curb: f(JOB.lag, JOB.g1 + JOB.lag, 1.2), pave: f(JOB.p0, JOB.p1, 1.2), walk: f(JOB.p0 + JOB.lag, JOB.p1 + JOB.lag, 1.2), paint: m };
+}
+const upper = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= v) lo = m + 1; else hi = m; } return lo; };
+const lower = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m; } return lo; };
+// each piece of a road being built shown as far as its machine has got (the graded dirt between the grader and the
+// sidewalks going down)
+function revealBuild(j) {
+  const site = roadsG && roadsG.userData.sites && roadsG.userData.sites.get('j' + j.id); if (!site) return;
+  const F = fronts(j);
+  if (j.t < JOB.p1) j.paint = site.layers.some(l => l.kind === 'paint');   // (a plain street with no junction: nothing to paint)
+  for (const l of site.layers) {
+    const k = l.keys, n = k.length;
+    const [a, b] = l.kind === 'dirt' ? [upper(k, F.walk), upper(k, F.grade)] : l.kind === 'paint' ? [lower(k, F.paint), n] : [0, upper(k, F[l.kind] ?? Infinity)];
+    if (l.obj.isInstancedMesh) l.obj.count = b; else l.obj.geometry.setDrawRange(a * 3, Math.max(0, b - a) * 3);
+    l.obj.visible = b > a;
+  }
+}
+const jobEnd = j => j.kind !== 'road' ? LJOB.gone : j.paint === false ? JOB.p1 + JOB.lag + .15 : JOB.end;
+// the job's line at s: point, heading, height (over/underpass ramps) and road half width
+function jobAt(j, s) {
+  s = Math.max(0, Math.min(j.L, s)); const q = along(j.pts, j.cum, s);
+  let h = 0, hw = 3.5, pitch = 0;
+  for (const p of j.parts) if (s >= p.s0 - .01 && s <= p.s1 + .01) {
+    hw = p.hw; if (p.lv) { const e = net.edges.get(p.id); if (e) { const ls = p.rev ? p.s1 - s : s - p.s0, hh = x => edgeH(e, Math.max(0, Math.min(e.len, x))); h = hh(ls); pitch = Math.atan2(hh(ls + 1.5) - hh(ls - 1.5), 3) * (p.rev ? -1 : 1); } }
+    break;
+  }
+  return { x: q[0], z: q[1], dx: q[2], dz: q[3], yaw: Math.atan2(-q[3], q[2]), h, hw, pitch };
+}
+const jd = new THREE.Object3D(); jd.rotation.order = 'YZX';
+function jobPut(kind, x, y, z, yaw, pitch = 0, sc = 1, sz = 1) {
+  const m = jobMesh[kind]; if (m.count >= m.instanceMatrix.count) return -1;
+  jd.position.set(x, y, z); jd.rotation.set(0, yaw, pitch); jd.scale.set(sc, sc, sc * sz); jd.updateMatrix(); m.setMatrixAt(m.count, jd.matrix); return m.count++;
+}
+// a machine's size as it drives on at the start of its part of the job and off at the end (a quick pop, no sliding in)
+const popK = (t, a, b) => { const u = Math.min(ph01(t, a - .01, a + JOB.pop), 1 - ph01(t, b, b + JOB.pop)); return u <= 0 ? 0 : u >= 1 ? 1 : 1 - (1 - u) * (1 - u) * (1 - 2.2 * u); };
+let beepT = 0;
+// every frame: the clock of each job, the pieces shown so far, the machines, the cones, the dust
+function buildFrame(rdt, now) {
+  if (builds.length && S.speed >= 4) finishBuilds();
+  for (const k in jobMesh) jobMesh[k].count = 0;
+  const adv = PH.on || titleUp || buildHold ? 0 : rdt * Math.max(1, S.speed || 1);
+  if (builds.length) buildTag();
+  for (const j of [...builds]) { j.t += adv; if (j.t >= jobEnd(j)) finishBuild(j); }
+  const blink = (id, k) => (Math.floor(now * 2.6 + id * .37 + k * .5) % 2) ? .25 : 2.4;
+  const beacon = (x, y, z, id) => { const i = jobPut('beacon', x, y, z, 0); if (i >= 0) jobMesh.beacon.setColorAt(i, col.setRGB(blink(id, 0), blink(id, 0) * .55, 0)); };
+  const gone = [];
+  for (const j of builds) {
+    if (j.kind === 'road') {
+      revealBuild(j);
+      const t = j.t, sg = j.seg, near = Math.hypot(j.pts[0][0] - cam.x, j.pts[0][1] - cam.z) < 900 + j.L;
+      if (!near) continue;
+      for (let k = 0; k < j.N; k++) {
+        const s0 = k * sg;
+        // the grader, blade down, dust blowing off it
+        const kg = popK(t, 0, JOB.g1);
+        if (kg > 0) { const a = jobAt(j, s0 + ph01(t, 0, JOB.g1) * sg), y = a.h, off = Math.min(1.6, a.hw * .3) * (k % 2 ? 1 : -1);
+          const x = a.x - a.dz * off, z = a.z + a.dx * off; jobPut('grader', x, y, z, a.yaw, a.pitch, kg);
+          const c = Math.cos(a.yaw), sn = Math.sin(a.yaw); beacon(x + c * -1.6 * kg, y + 3.18 * kg, z - sn * -1.6 * kg, j.id * 7 + k);
+          if (adv > 0 && t < JOB.g1 && cam.dist < 700) { j.dustA += adv * 26; while (j.dustA >= 1) { j.dustA--; const sd = lrand() < .5 ? -1 : 1, w = 1.8 + lrand() * 1.4;
+            dust.emit(x - a.dz * w * sd, y + .4, z + a.dx * w * sd, -a.dx * 2 * lrand() - a.dz * sd * (.6 + lrand()), .5 + lrand() * .8, -a.dz * 2 * lrand() + a.dx * sd * (.6 + lrand()), 1.2 + lrand() * .9, 1.2, 4 + lrand() * 2.5, .34); } } }
+        // the pavers side by side across the road (each a share of its width), a roller behind each on the fresh asphalt
+        const kp = popK(t, JOB.p0, JOB.p1);
+        if (kp > 0) { const fp = s0 + ph01(t, JOB.p0, JOB.p1) * sg, a = jobAt(j, fp), n = Math.max(1, Math.ceil(a.hw * 2 / 7.6)), w = a.hw * 2 / n;
+          for (let i = 0; i < n; i++) { const o = -a.hw + w * (i + .5), x = a.x - a.dz * o, z = a.z + a.dx * o;
+            jobPut('paver', x, a.h, z, a.yaw, a.pitch, kp); jobPut('screed', x, a.h, z, a.yaw, a.pitch, kp, w / Math.max(.01, kp)); beacon(x + Math.cos(a.yaw) * 1.9 * kp, a.h + 3.08 * kp, z - Math.sin(a.yaw) * 1.9 * kp, j.id * 7 + k + i);
+            const r = jobAt(j, Math.max(s0, fp - 5.5 - (i % 2) * 2.5)), rx = r.x - r.dz * o, rz = r.z + r.dx * o; jobPut('roller', rx, r.h, rz, r.yaw, r.pitch, kp); beacon(rx, r.h + 3.08 * kp, rz, j.id * 7 + k + i + 3); } }
+        // the striping truck, its guns on the lines it paints, driving back toward the start of its stretch
+        const km = j.paint === false ? 0 : popK(t, JOB.m0, JOB.m1);
+        if (km > 0) { const a = jobAt(j, s0 + (1 - ph01(t, JOB.m0, JOB.m1)) * sg), o = Math.min(1.2, a.hw * .3), x = a.x - a.dz * o, z = a.z + a.dx * o, yaw = a.yaw + Math.PI;
+          jobPut('striper', x, a.h, z, yaw, -a.pitch, km); const c = Math.cos(yaw), sn = Math.sin(yaw);
+          const bi = jobPut('board', x - c * 2.22 * km, a.h + 2.3 * km, z + sn * 2.22 * km, yaw, -a.pitch, km); if (bi >= 0) jobMesh.board.setColorAt(bi, col.setScalar(blink(j.id, 1) > 1 ? 1.6 : .35));
+          beacon(x + c * 2.6 * km, a.h + 2.42 * km, z - sn * 2.6 * km, j.id * 7 + k + 5); }
+      }
+      continue;
+    }
+    // widening: cones out one after another, the arrow board flashing, then the cones picked up in the same order
+    if (!j.cones || (j.ver !== net.ver && !j.open)) laneCones(j);   // (once open, the cones being picked up stay where they were)
+    if (!j.cones.length) { gone.push(j); continue; }   // (undone: no new lanes left to cone off)
+    if (j.t >= LJOB.open && !j.open) { j.open = true; net.openLanes(j.keys); }
+    for (const c of j.cones) {   // (c[3]: how far down its own row, 0..1: every row goes out at once, front to back)
+      const a = ph01(j.t, c[3] * LJOB.put, c[3] * LJOB.put + .12), t1 = LJOB.open + c[3] * (LJOB.gone - LJOB.open - .15), b = 1 - ph01(j.t, t1, t1 + .12);
+      const k = Math.min(a, b); if (k > 0) jobPut('cone', c[0], .03, c[1], c[2], 0, k < 1 ? k * (1.25 - .25 * k) : 1);
+    }
+    for (const bd of j.boards) { const k = popK(j.t, 0, LJOB.open); if (k <= 0) continue; jobPut('trailer', bd[0], .03, bd[1], bd[2], 0, k);
+      const c = Math.cos(bd[2]), sn = Math.sin(bd[2]), bi = jobPut('board', bd[0] - c * .42 * k, 2.6 * k, bd[1] + sn * .42 * k, bd[2], 0, k); if (bi >= 0) jobMesh.board.setColorAt(bi, col.setScalar(blink(j.id, 0) > 1 ? 1.6 : .35)); }
+  }
+  for (const j of gone) finishBuild(j, true);
+  for (const k in jobMesh) { const m = jobMesh[k]; sendInst(m.instanceMatrix, m.count, 16); if (m.instanceColor) sendInst(m.instanceColor, m.count, 3); }
+  dust.tick(adv);
+  // the crews heard close up: a diesel rumble and now and then a reversing beeper
+  beepT -= adv;
+  if (beepT < 0) { beepT = 2.5 + lrand() * 3; const w = buildSound(); if (w) sound.beep(w.x, w.z); }
+}
+// where the nearest crew is working (for the rumble and the beeper)
+function buildSound() {
+  let best = null, bd = 1e9;
+  for (const j of builds) { if (j.net !== net) continue; const p = j.kind === 'road' ? jobAt(j, j.seg * .5) : (j.cones && j.cones[0] ? { x: j.cones[0][0], z: j.cones[0][1] } : null); if (!p) continue;
+    const d = Math.hypot(p.x - cam.x, p.z - cam.z); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+// the cones and arrow boards of a widening job, from the lanes it closed: a taper across the closed lane before the
+// closed stretch, cones down the line between it and the open lane beside it, a short taper back at the end
+function laneCones(j) {
+  j.ver = net.ver; j.cones = []; j.boards = [];
+  if (net.built !== net.ver) net.rebuild();
+  const row = list => list.forEach((c, i) => j.cones.push([c[0], c[1], c[2], i / list.length]));
+  for (const k of j.keys) {
+    const l = net.lanes.get(k); if (!l || !l.cl) continue;
+    const [a, b] = l.cl, P = (s, o) => { const q = along(l.pts, l.cum, s); return [q[0] - q[3] * o, q[1] + q[2] * o, Math.atan2(-q[3], q[2])]; };
+    const T = 12, list = [];
+    for (let s = a - T; s < a; s += 2.4) list.push(P(s, -1.55 + 3.1 * (s - a + T) / T));
+    for (let s = a; s < b - 5; s += 6) list.push(P(s, 1.55));
+    for (let s = b - 5; s <= b + .01; s += 2.5) list.push(P(s, 1.55 - 3.1 * (s - b + 5) / 5));   // (back across the lane at the end, still inside the closed stretch)
+    row(list);
+    if (b - a > 10) j.boards.push(P(Math.min(b - 4, a + 5), 0));
+  }
+  for (const id of j.mids || []) {
+    const e = net.edges.get(id); if (!e || !e.tl) continue;
+    const A = net.nodes.get(e.a), B = net.nodes.get(e.b), pk = e.pk || [0, 0];
+    const s0 = (A && A.edges.size > 1 ? A.trim || 0 : 0) + pk[0] + 4, s1 = e.len - (B && B.edges.size > 1 ? B.trim || 0 : 0) - pk[1] - 4, list = [];
+    for (let s = s0; s <= s1; s += 6) { const q = along(e.pts, e.cum, s); list.push([q[0], q[1], Math.atan2(-q[3], q[2])]); }
+    row(list);
+  }
 }
 // ---- the town's events (events.js) as they look: road work (barricades across the closed road, the crew at a trench,
 // their truck, DETOUR signs on the roads leading to it), a broken light (flashing red: drawSignals; a bucket truck), cattle
@@ -697,21 +977,25 @@ const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0]
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
-  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges });
+  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges, sites: siteMap() });
+  for (const j of builds) if (j.kind === 'road') revealBuild(j);   // (a road being built: only what its crews have done so far)
   buildWork(); buildSchoolZone();
   if (railG) { disposeGroup(railG.group); railG = null; }
   if (railP) { railG = buildRail(net, railP, Q, railSt, undefined, ruralE); scene.add(railG.group); }
   ageDay = Math.floor(S ? S.time / DAY : 0); youngRoads = [...net.edges.values()].some(e => (e.born ?? -99) > ageDay - 13 || (e.wid ?? -99) > ageDay - 13);
-  // raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
-  for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
-  for (const yel of [0, 1]) { const L = roadsG.userData.reflectors.filter(q => q[2] === yel); if (!L.length) continue;
-    const m = new THREE.InstancedMesh(reflGeo, yel ? reflMatY : reflMatW, L.length); L.forEach((q, i) => { dummy.position.set(q[0], .05, q[1]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); scene.add(m); reflM.push(m); } scene.add(roadsG);
+  buildReflectors(); scene.add(roadsG);
   // street lights
   buildLamps();
   // traffic lights and stop signs
   rebuildSignals();
   buildOverlay();
   seenNet = net.ver;
+}
+// raised reflectors on the lane lines: little bumps by day, bright points in the headlights at night
+function buildReflectors() {
+  for (const m of reflM) { scene.remove(m); m.dispose(); } reflM = [];
+  for (const yel of [0, 1]) { const L = roadsG.userData.reflectors.filter(q => q[2] === yel); if (!L.length) continue;
+    const m = new THREE.InstancedMesh(reflGeo, yel ? reflMatY : reflMatW, L.length); L.forEach((q, i) => { dummy.position.set(q[0], .05, q[1]); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); scene.add(m); reflM.push(m); }
 }
 // street lights (none standing in a driveway)
 function buildLamps() {
@@ -1296,19 +1580,20 @@ function undo() {
   const u = undoStack.pop(); if (!u) { toast('Nothing to undo', true); return; }
   const t0s = new Map(city.buildings.map(b => [b.id, b.t0]));
   net.restore(JSON.parse(u.net)); city.load(JSON.parse(u.city)); for (const b of city.buildings) b.t0 = t0s.get(b.id) ?? -1e9;   // (undo: keep how far each building got)
+  buildTag();   // (a road still being built stays closed; one undone is dropped)
   for (const [id, st] of u.staff) { const b = city.buildings.find(o => o.id === id); if (b && b.biz) b.biz.staff = st; }
   city.sync(); life.sync(); life.coins = u.coins;
   T.pts = []; T.pend = null; T.bend = null; T.hover = null; previewMesh.visible = false; hint(); hoverUpdate();
   sound.magic(); toast('Undone'); save(); undoT = undoStack.length ? 8 : 0;
 }
-function afterEdit(pts, rgb = [.4, .9, 1]) {
+function afterEdit(pts, rgb = [.4, .9, 1], job = null) {
   chalRules();
   if (preEdit) { undoStack.push(preEdit); if (undoStack.length > 12) undoStack.shift(); preEdit = null; undoT = 8; }
-  if (pts) burstAlong(pts, rgb);
+  if (pts && !job) burstAlong(pts, rgb);   // (work starting: the sparkle comes when it's done)
   const gone = city.sync();
   const nb = gone.filter(g => !g.lot).length;
   if (nb) toast(`${nb} building${nb > 1 ? 's' : ''} cleared`);
-  sound.magic();
+  if (job) sound.thump(.55, true); else sound.magic();
   save();
 }
 // what a road costs: by its length
@@ -1321,7 +1606,7 @@ function place(a, b, bend) {
   const made = net.addRoad(a, b, c, T.lv ? { lv: T.lv } : {}, snapR());
   if (made.reason) { toast(made.reason, true); refuseFx(made.reason, plan.bad || plan.b || b, true); return false; }
   life.spend(cost); life.stat.roads++; spentFx(cost);
-  afterEdit(made.flatMap(e => e.pts));
+  afterEdit(made.flatMap(e => e.pts), undefined, roadJob(made));
   T.pts = [made.end]; T.pend = null; T.bend = null; T.draw = null; previewMesh.visible = false; hint();
   return true;
 }
@@ -1353,8 +1638,10 @@ function click(x, z) {
     if (!h) return toast('Tap a road', true);
     const room = roomOf(h.e), nx = net.nextLanes(h.e, room), [nl, tl] = nx, chainL = net.roadChain(h.e).reduce((a, e) => a + e.len, 0), cost = nl * 2 + tl > (h.e.nl || 1) * 2 + (h.e.tl || 0) ? Math.round(chainL * COST.lane * (nl + tl * .5) / 5) * 5 : 0;
     if (cost && !life.can(cost)) return toast('Need ' + money(cost) + ' coins', true);
+    const before = new Map(net.roadChain(h.e).map(e => [e.id, [e.nl || 1, e.tl || 0]]));
     const r = net.cycleLanes(h.e.id, room); if (!r) return; if (cost) { life.spend(cost); spentFx(cost); }
-    afterEdit(net.roadChain(h.e).flatMap(e => e.pts)); toast(laneName(r.nl, r.tl) + (r.lights ? ' · lights added' : '') + (nx.capped ? ' · no room for more' : '')); hoverUpdate(); return;
+    const job = cost ? laneJob(net.roadChain(net.edges.get(h.e.id) || h.e).map(e => e.id), before) : null;   // (wider: the new lanes coned off for a moment)
+    afterEdit(net.roadChain(h.e).flatMap(e => e.pts), undefined, job); toast(laneName(r.nl, r.tl) + (r.lights ? ' · lights added' : '') + (nx.capped ? ' · no room for more' : '')); hoverUpdate(); return;
   }
   if (t === 'oneway') { if (!h) return toast('Tap a road', true); const r = net.cycleOneWay(h.e.id); if (r != null) { afterEdit(h.e.pts); toast(r === 0 ? 'Two-way' : 'One-way'); } return; }
   if (t === 'signal') {
@@ -2494,6 +2781,7 @@ function lighting(hour, t = performance.now() / 1000) {
   { const fn = 700 + cam.dist * .9, ff = 3000 + cam.dist * 2.4, k = Math.max(mistNow * .3, WX.rain * .5); scene.fog.near = fn * (1 - .6 * k); scene.fog.far = ff * (1 - .5 * k); scene.fog.color.lerp(MIST_C, mistNow * .2); if (fl > 0) scene.fog.color.lerp(FLASH_C, Math.min(.8, fl)); }
   // spray: the light of the moment (pale grey in the day, dark at night, white in a lightning flash)
   spray.uCol.value.setRGB(.78, .8, .83).multiplyScalar(Math.min(1.1, .1 + hemi.intensity * .55 + sun.intensity * .1) * (1 - night * .75)).multiplyScalar(1 + 2 * fl);
+  dust.uCol.value.setRGB(.8, .7, .55).multiplyScalar(Math.min(1.1, .12 + hemi.intensity * .5 + sun.intensity * .14) * (1 - night * .8)).multiplyScalar(1 + 2 * fl);   // (the graders' dust: dry caliche in the light of the moment)
   rainMat.color.setRGB(.6, .66, .72).multiplyScalar(Math.min(1, .2 + hemi.intensity * .55 + sun.intensity * .08) * (1 - night * .7)).multiplyScalar(1 + 1.5 * fl);   // (the rain too: grey streaks by day, faint at night)
   if (countryG && countryG.userData.glow) countryG.userData.glow(night);
   bulbMat.color.setRGB(.35 + night * 1.6, .35 + night * 1.6, .35 + night * 1.6); if (holG && holG.userData.pumpkin) holG.userData.pumpkin.emissive.setRGB(night * .5, night * .22, 0);
@@ -2518,7 +2806,7 @@ function lighting(hour, t = performance.now() / 1000) {
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
   beamMat.opacity = Math.max(night * .5, WX.rain * .22);
-  for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat, M.roadMark, M.roadMarkY, M.gutter, M.slab]) if (m) m.envMapIntensity = .8 * (1 - dark * .5) * (1 + 4 * fl);
+  for (const m of [M.asphalt, M.walk, M.curb, M.building, M.roof, M.bits, M.leaf, M.trunk, M.lot, M.park, M.lawn, M.shrub, groundMat, pedMat, M.roadMark, M.roadMarkY, M.gutter, M.slab, M.dirt]) if (m) m.envMapIntensity = .8 * (1 - dark * .5) * (1 + 4 * fl);
   if (M.car) M.car.envMapIntensity = (1.2 - dark * .5) * (1 + 3 * fl);
   if (POST && fl > 0) POST.bloom.strength += .4 * fl;
   return night;
@@ -2858,6 +3146,7 @@ function soundWorld() {
     downtown: Math.min(1, (core > 0 && dc < core + 60 ? .6 : 0) + shops * .12), green: dc < core ? .35 : 1, water,
     train: railG ? railG.near(cam.x, cam.z) : null, bells: railG ? railG.crossings.filter(c => c.on).map(c => ({ x: c.x, z: c.z })) : [],
     roofs: Math.min(1, city.buildings.filter(b => Math.abs(b.x - cam.x) < 60 && Math.abs(b.z - cam.z) < 60).length / 6),
+    works: builds.length && !PH.on ? buildSound() : null,
     sirens: net.cars.filter(c => c.siren && !c.hide).map(c => ({ id: c.id, x: c.x, z: c.z, vx: c.hx * (c.v || 0), vz: c.hz * (c.v || 0), type: c.type === 'ems' ? 'ems' : c.type === 'fire' ? 'fire' : 'police', yelp: c.yelp || 0, d: (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2 })).sort((a, b) => a.d - b.d) };
 }
 
@@ -3318,6 +3607,7 @@ function frame(now) {
   goldK = titleUp ? Math.min(1, goldK + rdt / 1.2) : Math.max(0, goldK - rdt / 2.6);   // (golden hour on the title, easing to the town's own time as play starts)
   if (net.ver !== seenNet) rebuildRoads();
   if (city.ver !== seenCity) rebuildCity();
+  buildFrame(rdt, now / 1000);   // (roads being built: before the traffic moves, so they're closed to it)
   const spd = titleUp ? 1 : S.speed;   // the town lives on behind the title
   if (spd && !S.over) { let left = rdt * spd; while (left > 1e-4) { const d = Math.min(.1, left); simStep(d); left -= d; } }
   const hour = (S.time / DAY * 24) % 24, night = lighting(PH.on ? PH.hour : hour);
@@ -3366,8 +3656,20 @@ window.FT = {
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get water() { return water; }, get lightning() { return lightning; }, get FOG() { return FOG; }, GF, get glints() { return glints; }, get spray() { return spray; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  // roads being built (round 56): each job's clock, its edges, how much of each piece shows, the machines and cones out
+  get builds() { return builds; }, finishBuilds, get dust() { return dust; }, JOB, LJOB, set buildHold(v) { buildHold = v; }, undo,
+  buildState() {
+    const out = builds.map(j => {
+      const site = roadsG && roadsG.userData.sites && roadsG.userData.sites.get('j' + j.id), lay = {};
+      if (site) for (const l of site.layers) { const r = lay[l.kind] || (lay[l.kind] = [0, 0]); const n = l.keys.length; r[1] += n;
+        if (l.obj.visible) r[0] += l.obj.isInstancedMesh ? l.obj.count : Math.max(0, Math.min(n, (l.obj.geometry.drawRange.start + Math.min(l.obj.geometry.drawRange.count, n * 3)) / 3) - l.obj.geometry.drawRange.start / 3); }
+      return { kind: j.kind, id: j.id, t: j.t, L: j.L, N: j.N, ids: j.ids ? [...j.ids] : null, keys: j.keys || null, cones: j.cones ? j.cones.length : 0, site: !!site, lay };
+    });
+    const m = {}; for (const k in jobMesh) m[k] = jobMesh[k].count;
+    return { jobs: out, mesh: m, dust: dust.live };
+  },
   step(sec) { for (let t = 0; t < sec; t += .1) simStep(.1); },
-  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); tickRain(.05); tickBins(); buildHoliday(); lighting(PH.on ? PH.hour : (S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); tickGlints(); tickSpray(0); paintOverlay(); drawJams(1); closeUp(); draw(); },
+  render() { goldK = titleUp ? 1 : 0; if (net.ver !== seenNet) rebuildRoads(); if (city.ver !== seenCity) rebuildCity(); buildFrame(0, performance.now() / 1000); tickRain(.05); tickBins(); buildHoliday(); lighting(PH.on ? PH.hour : (S.time / DAY * 24) % 24); evFrame(.05, performance.now() / 1000); drawCars(); updatePeds(.05); drawIdlers(1); drawCoins(1); drawSignals(); tickGlints(); tickSpray(0); paintOverlay(); drawJams(1); closeUp(); draw(); },
   setHour(h) { S.time = Math.floor(S.time / DAY) * DAY + h / 24 * DAY; },
   soundWorld() { return soundWorld(); },
   soundState() { const c = sound.ctx; return c ? c.state + " t=" + c.currentTime.toFixed(1) : "none"; }, get sound() { return sound; }, get SET() { return SET; }, get cam() { return cam; }, get overlay() { return overlay; },

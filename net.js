@@ -14,6 +14,10 @@ const GIVE_UP = 120;
 const JAM_S = 60, JAM_K = 6;          // the gridlock sign: drivers still for longer than this, and how much each share of them counts                // seconds stuck before a driver gives up
 const STOP_V = 3;                   // speed at a stop sign's line (a careful rolling stop)
 const CREEP = 2;
+// road work (round 56): a lane coned off costs a route this much more (so drivers keep out of it, but one who has no other way
+// still gets there, moving over after the cones); a closed lane's cones start this far from its start and stop this far from its end
+const CL_COST = 40, CL_A = 15, CL_B = 25;
+const clSpan = (l, a, b) => l.len - a - b >= 12 ? [a, l.len - b] : null;
 const SIREN_R = 130, SIREN_OPP = 90;   // how far ahead drivers pull over for a siren (its way / coming the other way)                    // metres a driver edges forward from a give-way line to see past something in the way
 // how long a driver takes to notice the car in front (or the light) moving off: a queue pulls away in a ripple.
 // A driver who has waited a long time (car.imp, 0-1) is quicker off the mark
@@ -181,6 +185,7 @@ export class Net {
     this.stats = { arrived: 0, gaveUp: 0, spawned: 0, tripSec: 0, stranded: 0, ema: 0, yields: 0, yelps: 0 };
     this.time = 0;
     this.laneCap = MAX_LANES; this.turnCap = 1;   // the widest the Lanes tool may make a road (the game lowers these until the milestone ladder unlocks them)
+    this.closed = new Map();      // lanes coned off for road work: lane key -> { a, b } (closeLane)
   }
 
   // ---------------- topology ----------------
@@ -198,7 +203,7 @@ export class Net {
     const A = this.nodes.get(a), B = this.nodes.get(b);
     if (cx == null) { cx = (A.x + B.x) / 2; cz = (A.z + B.z) / 2; }
     const e = { id: this.eid++, a, b, cx, cz, oneway: o.oneway || 0, ring: o.ring || 0, kind: o.kind || 'street', nl: o.nl || 1, tl: o.tl || 0, lv: o.lv || 0, lanes: [],
-      born: o.born ?? this.day ?? -99, wid: o.wid ?? null, oldHw: o.oldHw || 0 };   // (born / wid: the game day it was laid / last widened: the asphalt ages)
+      born: o.born ?? this.day ?? -99, wid: o.wid ?? null, oldHw: o.oldHw || 0, bld: o.bld || 0 };   // (born / wid: the game day it was laid / last widened: the asphalt ages; bld: still being built)
     this.edgeGeom(e); if (e.len < 4) return null;
     this.edges.set(e.id, e); A.edges.add(e.id); B.edges.add(e.id);
     return e;
@@ -212,7 +217,7 @@ export class Net {
   splitEdge(e, t, at) {
     const A = this.nodes.get(e.a), B = this.nodes.get(e.b), a = [A.x, A.z], c = [e.cx, e.cz], b = [B.x, B.z];
     const q0 = lerp2(a, c, t), q1 = lerp2(c, b, t), m = at || lerp2(q0, q1, t);
-    const n = this.addNode(m[0], m[1]); const o = { oneway: e.oneway, ring: e.ring, kind: e.kind, nl: e.nl, tl: e.tl, lv: e.lv, born: e.born, wid: e.wid, oldHw: e.oldHw };
+    const n = this.addNode(m[0], m[1]); const o = { oneway: e.oneway, ring: e.ring, kind: e.kind, nl: e.nl, tl: e.tl, lv: e.lv, born: e.born, wid: e.wid, oldHw: e.oldHw, bld: e.bld };
     this.delEdge(e.id);
     if (!this.nodes.has(A.id)) this.nodes.set(A.id, A);
     if (!this.nodes.has(B.id)) this.nodes.set(B.id, B);
@@ -753,8 +758,9 @@ export class Net {
           const pts = cut(off, cum, s0, L - t1);
           const key = e.id + (dir > 0 ? 'f' : 'b') + (pk ? 'p' : i ? i : '');
           const lane = { key, edge: e, dir, from, to, pts, cum: cumOf(pts), conn: false, cars: [], vmax: e.ring ? 8.5 : LIMIT, prio: !!e.ring, t0, k: 1, next: [], spd: LIMIT, inc: 0,
-            li: i, pk, off: lo, Fa: s0 / L, Fb: (L - t1) / L, chg: [], mv: 0 };
+            li: i, pk, off: lo, Fa: s0 / L, Fb: (L - t1) / L, chg: [], mv: 0, cl: null };
           lane.len = lane.cum[lane.cum.length - 1];
+          { const z = this.closed.get(key); if (z) lane.cl = clSpan(lane, z.a, z.b); }   // (coned off for road work)
           lane.k = lane.len / Math.max(1, L - t0 - t1);
           lane.humpS = e.humps.map(hs => { const F = dir > 0 ? hs / e.len : 1 - hs / e.len; return (F - lane.Fa) / Math.max(1e-6, lane.Fb - lane.Fa) * lane.len; }).filter(x => x > 2 && x < lane.len - 2);
           const o = old.get(lane.key); if (o) lane.spd = o.spd;
@@ -852,7 +858,7 @@ export class Net {
 
   // ---------------- routing ----------------
   cost(l) {
-    let c = l.len / Math.max(1.2, Math.min(l.spd, l.vmax, this.calm && l.edge && this.calm.has(l.edge.id) ? SCHOOL_V : 99));
+    let c = l.len / Math.max(1.2, Math.min(l.spd, l.vmax, this.calm && l.edge && this.calm.has(l.edge.id) ? SCHOOL_V : 99)) + (l.cl ? CL_COST : 0);
     if (l.conn) { const n = l.node; c += n.sig ? (n.flash ? 9 : 7) : n.deg > 2 ? (l.prio ? .5 : 2.5) : 0; if (l.turn === 2) c += 2; }
     return c;
   }
@@ -862,10 +868,11 @@ export class Net {
   route(start, s, dest, destS, noChg = false) {
     if (start === dest && destS > s + 3) return [start];
     const best = new Map(), prev = new Map(), h = new Heap();
-    const c0 = (start.len - s) / Math.max(1.2, start.spd);
-    // a road closed (events.js: road work, a parade): no way through, only in to an address on it or out from one
+    const c0 = (start.len - s) / Math.max(1.2, start.spd) + (start.cl && s < start.cl[1] ? CL_COST : 0);   // (in a lane coned off ahead: move over first)
+    // a road closed (events.js: road work, a parade): no way through, only in to an address on it or out from one.
+    // A road still being built (bld) is closed to everyone: only a car somehow already on it drives off it
     const sE = start.conn ? start.out.edge : start.edge, dE = dest.conn ? dest.out.edge : dest.edge;
-    const shut = this.nShut ? l => { const e = l.conn ? l.out.edge : l.edge; return !!(e && e.shut && e !== sE && e !== dE); } : null;
+    const shut = this.nShut ? l => { const e = l.conn ? l.out.edge : l.edge; return !!(e && e !== sE && ((e.shut && e !== dE) || e.bld)); } : null;
     const put = (nx, c, from) => { if (c < (best.get(nx) ?? 1e18) && !(shut && shut(nx))) { best.set(nx, c); prev.set(nx, from); h.push(c, nx); } };
     for (const nx of start.next) put(nx, c0 + this.cost(nx), start);
     if (!noChg && start.chg) for (const B of start.chg) {      // move over first
@@ -899,14 +906,30 @@ export class Net {
   // road find another (a car already on it drives on out)
   shutRoads(ids, on) {
     for (const id of ids) { const e = this.edges.get(id); if (e) e.shut = !!on; }
-    this.nShut = 0; for (const e of this.edges.values()) if (e.shut) this.nShut++;
+    this.countShut();
     if (on) this.detour();
   }
+  countShut() { this.nShut = 0; for (const e of this.edges.values()) if (e.shut || e.bld) this.nShut++; }
+  // road work (round 56, game.js shows it): roads still being built (bld = the work's number, 0 = open). Nobody drives on
+  // them and no trip starts or ends on them until they open
+  works(ids, bld) {
+    let n = 0; for (const id of ids) { const e = this.edges.get(id); if (e && (e.bld || 0) !== (bld || 0)) { e.bld = bld || 0; n++; } }
+    if (!n) return;
+    this.countShut(); if (bld) this.detour();
+  }
+  // a lane coned off for road work (a widened road's new lane, while the crew finishes it): cones from a metres after its start
+  // to b metres before its end. Drivers don't move into it there; one who came into it from a junction stops short of the cones
+  // and moves over; routes keep out of it (CL_COST). l.cl = [from, to] along the lane
+  closeLane(key, a = CL_A, b = CL_B) {
+    this.closed.set(key, { a, b }); const l = this.lanes.get(key); if (l && !l.conn) l.cl = clSpan(l, a, b);
+    for (const car of this.cars) if (car.route && !car.hide && !car.blk && car.route.slice(car.ri + 1).some(r => r.key === key)) this.reroute(car);
+  }
+  openLanes(keys) { for (const k of keys) { this.closed.delete(k); const l = this.lanes.get(k); if (l) l.cl = null; } }
   detour() {
     for (const car of this.cars) {
       if (car.hide || car.blk || !car.route || !car.dest) continue;
       const r = car.route, me = car.lane.conn ? car.lane.out.edge : car.lane.edge, dE = car.dest.edge;
-      for (let i = car.ri + 1; i < r.length; i++) { const l = r[i], e = l.conn ? l.out.edge : l.edge; if (e && e.shut && e !== me && e !== dE) { this.reroute(car); break; } }
+      for (let i = car.ri + 1; i < r.length; i++) { const l = r[i], e = l.conn ? l.out.edge : l.edge; if (e && e !== me && ((e.shut && e !== dE) || e.bld)) { this.reroute(car); break; } }
     }
   }
   // where a stretch of an edge (arc length a..b along the road) lies along lane l
@@ -971,6 +994,7 @@ export class Net {
   // try to start a trip. from/to: {e, x, z}. Returns car or a failure string.
   spawn(from, to, kindRoll = Math.random(), colorRoll = Math.random(), force = null) {
     if (this.built !== this.ver) this.rebuild();
+    if ((from.e && from.e.bld) || (to.e && to.e.bld)) return 'busy';   // (a road still being built: wait till it opens)
     let acc = 0, ty = TYPES[0]; for (const t of TYPES) { acc += t.share; if (kindRoll < acc) { ty = t; break; } }
     if (force) ty = SVC_TYPES[force];
     else if (kindRoll === -1) ty = BIKE;
@@ -1276,7 +1300,9 @@ export class Net {
       if (B !== car.sigFor) { car.sigFor = B; car.sigT = 0; } else if (B) car.sigT += dt;   // (the blinker goes on first, then it moves over)
       if (B && !(car.yieldT > 0) && !(car.siren && car.side && Math.abs(car.lat || 0) > 1)) {   // (a unit: one lane at a time, right over before the next)   // moving over to the lane beside: when there's a gap, else slow down and wait near the end (not while pulled over for a siren)
         const sb = this.mapS(lane, car.s, B);
-        if ((car.sigT > .9 * (1 - .5 * (car.imp || 0)) || car.v < 1.5 || B.len - sb < 25) && sb >= (B.pk ? .5 : car.len + 1) && sb < B.len - 1 && this.gapOK(car, B, sb)) {
+        // (a lane coned off: only in past the cones, or to stop short of them at an address before them)
+        const coned = B.cl && sb - car.len < B.cl[1] + 1 && !(B === car.dest && car.destS < B.cl[0] - 2 && sb < car.destS);
+        if ((car.sigT > .9 * (1 - .5 * (car.imp || 0)) || car.v < 1.5 || B.len - sb < 25) && sb >= (B.pk ? .5 : car.len + 1) && sb < B.len - 1 && !coned && this.gapOK(car, B, sb)) {
           lane.cars.splice(lane.cars.indexOf(car), 1);
           let j = 0; while (j < B.cars.length && B.cars[j].s > sb) j++; B.cars.splice(j, 0, car);
           const beh = B.cars[j + 1]; if (beh && !beh.blk && sb - beh.s < 30 && car.chgWait > 1.2) beh.zipT = this.time;   // (it let us in: it lets nobody else in for a moment)
@@ -1284,6 +1310,7 @@ export class Net {
         } else {
           mustBy = Math.min(lane.len, this.mapS(B, B.len, lane)) - 1.5;
           if (B === car.dest) mustBy = Math.min(mustBy, this.mapS(B, car.destS, lane) - 2);
+          if (lane.cl && car.s < lane.cl[0]) mustBy = Math.min(mustBy, lane.cl[0] - 1.5);   // (out of a coned-off lane before the cones)
           if (mustBy - car.s < 30 && car.v < 5) car.chgWait = (car.chgWait || 0) + dt;
         }
       }
@@ -1351,6 +1378,11 @@ export class Net {
           const ahead = dx * car.hx + dz * car.hz, side = Math.abs(dx * car.hz - dz * car.hx);
           if (ahead > -.6 && ahead < look && side < car.w / 2 + .9) { const g = Math.max(0, ahead - 1.6); if (g < gap) { gap = g; lv = 0; car.gw = 'ped'; } }
         }
+      }
+      // a lane coned off for road work: stop short of the cones (and move over: a new way round, now and then)
+      if (lane.cl && !lane.conn && car.s < lane.cl[0] + .5 && !(lane === car.dest && car.destS < lane.cl[0])) {
+        const g = lane.cl[0] - 1.5 - car.s; if (g < gap) { gap = Math.max(0, g); lv = 0; car.gw = 'cones'; }
+        if (!car.chgTo && !car.siren && this.time - (car.clR ?? -9) > 2) { car.clR = this.time; this.reroute(car); }
       }
       // destination: stop at it
       if (car.chgTo) {
