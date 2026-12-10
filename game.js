@@ -108,6 +108,16 @@ const POST = Q.post ? (() => {
   const ao = new GTAOPass(scene, camera, w >> 1, h >> 1); ao.setGBuffer(dt);   // (the shading is worked out at half size: it's soft, so it looks the same and costs a quarter)
   ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
   ao.updateGtaoMaterial({ radius: 4, distanceExponent: 1.6, thickness: 2.5, scale: 1.7, samples: 12, distanceFallOff: 1 }); ao.updatePdMaterial({ radius: 6, samples: 12 });
+  // far off (a kilometre or more) the shade's 4 m reach is only a few pixels, and the depth it reads there breaks up into
+  // stripes and blotches across the hills: it fades out where its reach covers under 8 pixels, gone at 4
+  // (uPx: camera near, far, and the reach in pixels at 1 m, set each frame in render)
+  { const B = ao.blendMaterial; B.uniforms.tDepth = { value: dt }; B.uniforms.uPx = { value: new THREE.Vector3(1, 1e4, 1) };
+    B.fragmentShader = `#include <packing>
+      uniform float intensity; uniform sampler2D tDiffuse; uniform sampler2D tDepth; uniform vec3 uPx; varying vec2 vUv;
+      void main() { vec4 texel = texture2D(tDiffuse, vUv);
+        float z = -perspectiveDepthToViewZ(texture2D(tDepth, vUv).x, uPx.x, uPx.y), k = smoothstep(4., 8., uPx.z / max(z, 1e-3));
+        gl_FragColor = vec4(mix(vec3(1.), texel.rgb, intensity * k), texel.a); }`;
+    B.needsUpdate = true; }
   // bloom: lamps, headlights, lit windows and signs glow softly into the dark round them (only what's brighter than white)
   const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), .45, .42, 1.05);
   // colour grading: a gentle warm-highlights / cool-shadows split, a touch more saturation, warmer at golden hour and
@@ -125,6 +135,7 @@ const POST = Q.post ? (() => {
   return { rt, out, ao, bloom, grade, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2 >> 1, h2 >> 1); bloom.setSize(w2 / 2, h2 / 2); },
     render() {
       renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera);
+      ao.blendMaterial.uniforms.uPx.value.set(camera.near, camera.far, 4 * rt.height / (2 * Math.tan(camera.fov * Math.PI / 360)));
       ao.render(renderer, out, rt);
       bloom.render(renderer, null, out);
       grade.render(renderer, rt, out);

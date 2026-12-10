@@ -897,6 +897,23 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 56: a trailer
+
+A 25-second trailer for the store page, made from the real game, not mock-ups. This round adds the tools that make the trailer (in `tools/trailer/`) and one fix in the game itself that filming showed up (version 84, the last bullet).
+
+- **Filmed from the game itself:** a script runs the game in a hidden browser and takes over its clock, so every frame is exactly one thirtieth of a second of game time after the last, however slowly the computer draws it. That gives smooth film-camera moves (fly-ins, orbits, a chase behind a fire truck) at full quality, with every shadow updated every frame.
+- **A showcase town:** a script builds the same town every time from one seed: ten districts, about 2,400 people, a stadium, a roundabout and a highway interchange, with all the rungs unlocked.
+- **The shots:** flying in over the hills at golden hour; drawing a curved road and a new district growing along it; the downtown, the roundabout, the interchange and game night at the stadium; rush hour jamming up (with the traffic view going red), a roundabout fixing it and the view going green; a thunderstorm, a wet night, morning fog, the Saturday parade, cattle on the road, a fire truck with everyone pulling over, collecting coins; and a sunset over the whole town.
+- **The edit:** cut to 120 beats a minute (so music lines up with it), with speed ramps, whip pans, flashes, punch-ins and a little camera shake on the big hits, a colour grade, and titles drawn as road signs in the game's own style (green guide signs, a yellow diamond warning sign, black and yellow labels).
+- **The logo:** a 3D GRIDLOCK city-limit sign made in Blender that drops in, bounces and settles with a light sweeping across it.
+- **Sound:** the game's own sounds (coins, the build sparkle, thunder, the siren, horns) plus whooshes, hits and risers made in code, mixed to the cuts. No voice. It comes as three files: the trailer with sound, the same without sound, and the sound effects on their own, so music can be added on top.
+
+- **Hills without stripes (a game fix):** on the High setting the hills far round the town (a kilometre and more away: wide views, the title screen, zoomed right out) had dark stripes and pale blotches across them. They came from the soft shade the game adds in corners, under eaves and round the feet of things (ambient occlusion), which is worked out from how far away each pixel is and breaks up that far off. It now fades out with distance, where it's too small to see anyway, so the far hills are smooth and hazy. Up close nothing changed.
+
+`sh tools/trailer/make.sh [folder]` makes it all from scratch (about two hours here).
+
+Tests after round 56: the `photo` (66 checks), `title` (43) and `offline` (20, now on version 84) browser tests pass, with no errors. The hills fix only changes how the soft shade is blended into the picture on the High setting, so the traffic and town tests don't touch anything it changed.
+
 ### Round 55: weather you can see
 
 The weather now shows on the ground, on the cars and in the air, not just in the sky. All of this is looks only: the traffic drives exactly as before in the rain (round 37).
