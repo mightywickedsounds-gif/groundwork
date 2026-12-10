@@ -67,10 +67,11 @@ const SHOTS = {
       if (k > 8 && k < 44) { const q = lerp(A, B, sm((k - 8) / 35)); FT.hover(q[0], q[1]); FT.tr.mouse = q; }
       if (k === 44) FT.click(B[0], B[1]);
       const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
-      if (k > 44 && k < 70) { const q = lerp(mid, BEND, sm((k - 44) / 25)); FT.hover(q[0], q[1]); FT.tr.mouse = q; }
-      if (k === 72) FT.click(BEND[0], BEND[1]);
+      const END = lerp(mid, BEND, .96);   // (the preview vanishes with the pointer right on BEND, though the click there works)
+      if (k > 44 && k < 72) { const q = lerp(mid, END, sm(Math.min(1, (k - 44) / 25))); FT.hover(q[0], q[1]); FT.tr.mouse = q; }
+      if (k === 72) FT.click(END[0], END[1]);
       if (k === 73) FT.setTool('');   // (else the tool carries on from the new road's end, its preview chasing the pointer)
-      if (k > 72 && k < 90) FT.tr.mouse = [BEND[0] + (k - 72) * 1.6, BEND[1] + (k - 72) * 1.1];
+      if (k > 72 && k < 90) FT.tr.mouse = [END[0] + (k - 72) * 1.6, END[1] + (k - 72) * 1.1];
       const m = FT.tr.mouse; window.__cursor = m && k < 90 ? FT.toScreen(m[0], m[1]) : null;
     }],
   },
