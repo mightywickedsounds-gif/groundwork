@@ -192,6 +192,9 @@ export function makeMaterials(maxAniso = 8, U = null) {
   // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
   { const pa = M.asphalt.onBeforeCompile;
     M.asphalt.onBeforeCompile = sh => { pa(sh);
+      // the photo laid out by world position (round 57): roads, junctions and roundabouts all one surface, no seam where
+      // one piece meets the next (the texture coordinates still run along and across each road, for the wear below)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n diffuseColor *= texture2D(map, vPw * .085);\n#endif');
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vRoad;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vRoad = aRoad;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoad;').replace('#include <color_fragment>', `#include <color_fragment>
         float wTrk = 0.;
@@ -285,10 +288,63 @@ export function buildRoads(net, M, opt = {}) {
       line(G, [p, q], .3, Y_MARK);
     }
   }
-  function piece(c, e, hw, inner, lights, pk = [0, 0], ends = null) {
+  // ---- curbs (round 57): the curb's top edge is bevelled, a 5 cm chamfer that catches the light along every curb ----
+  const BEV = .05, S2 = Math.SQRT1_2;
+  // the curb's face along a -> b, facing the road on the side (dz, -dx) of a -> b, its top edge chamfered back onto the
+  // curb top; ya/yb = how high the curb stands at a/b
+  function kerb(a, b, ya = Y_WALK, yb = ya, y0 = Y_ROAD - .02) {
+    const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz); if (L < 1e-4) return;
+    const nx = dz / L, nz = -dx / L, bv = Math.max(0, Math.min(BEV, ya - y0 - .01, yb - y0 - .01));
+    const i = K.v(a[0], y0, a[1], nx, 0, nz), j = K.v(b[0], y0, b[1], nx, 0, nz), k = K.v(b[0], yb - bv, b[1], nx, 0, nz), l = K.v(a[0], ya - bv, a[1], nx, 0, nz);
+    K.i.push(i, k, j, i, l, k);
+    const m = K.v(a[0], ya - bv, a[1], nx * S2, S2, nz * S2), o = K.v(b[0], yb - bv, b[1], nx * S2, S2, nz * S2),
+      p = K.v(b[0] - nx * bv, yb, b[1] - nz * bv, nx * S2, S2, nz * S2), q = K.v(a[0] - nx * bv, ya, a[1] - nz * bv, nx * S2, S2, nz * S2);
+    K.i.push(m, p, o, m, q, p);
+  }
+  // a sidewalk's outer edge round a curb line cv (normals cn; out = the side the sidewalk is on): w out from the curb, from
+  // a1 to b1. Round a corner too tight for that (the offset line would fold back on itself) it cuts straight across from
+  // end to end instead: a bevelled corner
+  function walkEdge(cv, cn, out, a1, b1, w = WALK_W) {
+    const co = off(cv, cn, out * w); co[0] = a1; co[co.length - 1] = b1;
+    for (let k = 0; k + 1 < cv.length; k++) {
+      const dx = cv[k + 1][0] - cv[k][0], dz = cv[k + 1][1] - cv[k][1], ex = co[k + 1][0] - co[k][0], ez = co[k + 1][1] - co[k][1];
+      if (dx * ex + dz * ez <= .05 * Math.hypot(dx, dz) * Math.hypot(ex, ez)) {
+        const cc = cumOf(cv), L = cc.at(-1) || 1;
+        return cv.map((_, j) => [a1[0] + (b1[0] - a1[0]) * cc[j] / L, a1[1] + (b1[1] - a1[1]) * cc[j] / L]);
+      }
+    }
+    return co;
+  }
+  // a run of curb along p with the road on its right: gutter, curb (bevelled), curb top and sidewalk. ends = the exact
+  // normals (unit, toward the road) at its two ends, so it meets the next run without a step
+  function curbRun(p, ends = null, w = WALK_W) {
+    if (p.length < 2) return;
+    const nr = normals(p);
+    if (ends) { if (ends[0]) nr[0] = ends[0]; if (ends[1]) nr[p.length - 1] = ends[1]; }
+    GU.stripUV(off(p, nr, GW), p, Y_ROAD + .006, GW);
+    for (let k = 0; k + 1 < p.length; k++) kerb(p[k + 1], p[k]);
+    const ib = off(p, nr, -BEV), last = p.length - 1;
+    CT.strip(ib, off(p, nr, -CW), Y_WALK + .004);
+    W.stripUV(ib, walkEdge(p, nr, -1, [p[0][0] - nr[0][0] * w, p[0][1] - nr[0][1] * w], [p[last][0] - nr[last][0] * w, p[last][1] - nr[last][1] * w], w), Y_WALK);
+  }
+  // cut: where a roundabout's flared mouth takes over a road's curbs (round 57): { a: {'-1': m, '1': m}, b: {...} } = how far
+  // in from each end each side's curb and sidewalk start; ca/cb = how far in its centre line starts (the splitter island)
+  function piece(c, e, hw, inner, lights, pk = [0, 0], ends = null, cut = null) {
     if (c.length < 2) return;
     const nr = normals(c);
     if (ends) for (const [i, t] of [[0, ends[0]], [c.length - 1, ends[1]]]) { const L = Math.hypot(t[0], t[1]); if (L > 1e-6) nr[i] = [-t[1] / L, t[0] / L]; }   // exact ends: no slivers where pieces meet
+    const cl0 = cumOf(c), Lc0 = cl0.at(-1);
+    const side = sg => {   // this side's stretch of c and its normals (the ends exact)
+      const s0 = cut && cut.a ? cut.a[sg] || 0 : 0, s1 = Lc0 - (cut && cut.b ? cut.b[sg] || 0 : 0);
+      if (s0 <= .001 && s1 >= Lc0 - .001) return [c, nr];
+      if (s1 - s0 < .3) return [[], []];
+      const P = [], N = [], p0 = along(c, cl0, s0), p1 = along(c, cl0, s1);
+      P.push(s0 <= .001 ? c[0] : [p0[0], p0[1]]); N.push(s0 <= .001 ? nr[0] : [-p0[3], p0[2]]);
+      for (let k = 1; k + 1 < c.length; k++) if (cl0[k] > s0 + .05 && cl0[k] < s1 - .05) { P.push(c[k]); N.push(nr[k]); }
+      P.push(s1 >= Lc0 - .001 ? c[c.length - 1] : [p1[0], p1[1]]); N.push(s1 >= Lc0 - .001 ? nr[c.length - 1] : [-p1[3], p1[2]]);
+      return [P, N];
+    };
+    const skip = (sg, s) => cut && ((cut.a && s < (cut.a[sg] || 0) + 2) || (cut.b && s > Lc0 - (cut.b[sg] || 0) - 2));   // (no street light or grate out where the curb has swung away)
     {   // the asphalt: dark when new, greying over the days; a widened road's new outer lanes are darker than the old middle.
         // Its texture coordinates run along and across the road (tens of metres) so the shader can find the wheel paths
       const aB = ageOf(e.born), aW = e.wid != null && e.oldHw && e.oldHw < hw - .2 ? ageOf(e.wid) : aB, mode = e.ring ? 1 : e.oneway ? .75 : e.tl ? .5 : .25, cc = cumOf(c);
@@ -322,13 +378,14 @@ export function buildRoads(net, M, opt = {}) {
     }
     for (const sg of [-1, 1]) {
       if (sg === inner || rural || bare) continue;
-      const i0 = off(c, nr, sg * hw), i1 = off(c, nr, sg * (hw + WALK_W));
+      const [cs, ns] = side(sg); if (cs.length < 2) continue;
+      const i0 = off(cs, ns, sg * hw), i1 = off(cs, ns, sg * (hw + WALK_W)), ib = off(cs, ns, sg * (hw + BEV));
       if (parkway(e)) {   // a house street: a grass strip (parkway) between the curb and the sidewalk
-        const g1 = off(c, nr, sg * (hw + PKW));
-        PW.strip(off(c, nr, sg * (hw + CW)), g1, Y_WALK - .012); W.stripUV(g1, i1, Y_WALK);
-      } else W.stripUV(i0, i1, Y_WALK);
-      for (let k = 0; k + 1 < i0.length; k++) sg > 0 ? K.wall(i0[k + 1], i0[k], Y_ROAD - .02, Y_WALK) : K.wall(i0[k], i0[k + 1], Y_ROAD - .02, Y_WALK);
-      GU.stripUV(off(c, nr, sg * (hw - GW)), i0, Y_ROAD + .006, GW); CT.strip(i0, off(c, nr, sg * (hw + CW)), Y_WALK + .004);
+        const g1 = off(cs, ns, sg * (hw + PKW));
+        PW.strip(off(cs, ns, sg * (hw + CW)), g1, Y_WALK - .012); W.stripUV(g1, i1, Y_WALK);
+      } else W.stripUV(ib, i1, Y_WALK);
+      for (let k = 0; k + 1 < i0.length; k++) sg > 0 ? kerb(i0[k], i0[k + 1]) : kerb(i0[k + 1], i0[k]);   // (the face toward the road)
+      GU.stripUV(off(cs, ns, sg * (hw - GW)), i0, Y_ROAD + .006, GW); CT.strip(ib, off(cs, ns, sg * (hw + CW)), Y_WALK + .004);
     }
     const cl = cumOf(c), m = cutPts(c, cl, Math.min(.8, cl.at(-1) / 3), cl.at(-1) - Math.min(.8, cl.at(-1) / 3));
     if (m.length >= 2 && cl.at(-1) > 1.5) {
@@ -341,8 +398,15 @@ export function buildRoads(net, M, opt = {}) {
           seg(MY, m, cm, -H, Pa, Lm); seg(MK, m, cm, -H, 0, Pa);
           // between the turn bays: a two-way left-turn lane (solid yellow outside, dashed yellow inside, both sides)
           seg(MY, m, cm, H - .32, Pa + 1, Lm - Pb - 1, .12, true); seg(MY, m, cm, -(H - .32), Pa + 1, Lm - Pb - 1, .12, true);
-        } else if (e.kind === 'avenue' || nl > 1) { line(MY, off(m, mn, -.16), .12, Y_MARK); line(MY, off(m, mn, .16), .12, Y_MARK); }
-        else if (e.kind !== 'street') dashes(MY, m, .12, 3, 6, Y_MARK, 2);   // a two-way road: dashed yellow down the middle (US style; white lines only part lanes going the same way)
+        } else if (e.kind === 'avenue' || nl > 1 || e.kind !== 'street') {
+          // (a roundabout's painted splitter island takes over the middle near the ring)
+          const m0 = Math.min(.8, cl.at(-1) / 3), ca = cut ? Math.max(0, (cut.ca || 0) - m0) : 0, cb = cut ? Math.max(0, (cut.cb || 0) - m0) : 0;
+          const mc = ca || cb ? (Lm - ca - cb > .5 ? cutPts(m, cm, ca, Lm - cb) : []) : m;
+          if (mc.length >= 2) {
+            if (e.kind === 'avenue' || nl > 1) { const mcn = normals(mc); line(MY, off(mc, mcn, -.16), .12, Y_MARK); line(MY, off(mc, mcn, .16), .12, Y_MARK); }
+            else dashes(MY, mc, .12, 3, 6, Y_MARK, 2);   // a two-way road: dashed yellow down the middle (US style; white lines only part lanes going the same way)
+          }
+        }
         // (a quiet residential street has no paint at all)
         for (let i = 0; i + 1 < nl; i++) { const o = (laneOff(e, i) + laneOff(e, i + 1)) / 2; seg(MK, m, cm, o, 0, Lm, .13, true); seg(MK, m, cm, -o, 0, Lm, .13, true); }
       } else if (e.ring) {   // a two-lane roundabout: dashed line between its lanes
@@ -363,23 +427,202 @@ export function buildRoads(net, M, opt = {}) {
     // storm drain grates in the gutter near each end, manhole covers down the lanes now and then
     if (!e.ring && !rural && !bare && cl.at(-1) > 24) {
       const Lc = cl.at(-1), hsh = (k) => { const v = Math.sin(e.id * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
-      for (const sg of [-1, 1]) { if (sg === inner) continue; for (const s of [3.2, Lc - 3.2]) { const p = along(c, cl, s); inlets.push([p[0] - p[3] * sg * (hw - .32), p[1] + p[2] * sg * (hw - .32), Math.atan2(-p[3], p[2])]); } }
+      for (const sg of [-1, 1]) { if (sg === inner) continue; for (const s of [3.2, Lc - 3.2]) { if (skip(sg, s)) continue; const p = along(c, cl, s); inlets.push([p[0] - p[3] * sg * (hw - .32), p[1] + p[2] * sg * (hw - .32), Math.atan2(-p[3], p[2])]); } }
       for (let s = 14 + hsh(1) * 20; s < Lc - 10; s += 48 + hsh(s) * 30) { const p = along(c, cl, s), o = (hsh(s + 3) < .5 ? -1 : 1) * (e.oneway ? 0 : laneOff(e, 0)); holes.push([p[0] - p[3] * o, p[1] + p[2] * o, hsh(s + 5) * 6.28]); }
     }
-    if (lights && !rural) { const L = cl.at(-1); for (let s = 10, k = 0; s < L - 6; s += 34, k++) { const p = along(c, cl, s), sg = k % 2 ? 1 : -1; const lo = parkway(e) ? hw + .85 : hw + WALK_W - .7; lamps.push([p[0] - p[3] * sg * lo, p[1] + p[2] * sg * lo, Math.atan2(p[3] * sg, -p[2] * sg)]); } }
+    if (lights && !rural) { const L = cl.at(-1); for (let s = 10, k = 0; s < L - 6; s += 34, k++) { const p = along(c, cl, s), sg = k % 2 ? 1 : -1; if (skip(sg, s)) continue; const lo = parkway(e) ? hw + .85 : hw + WALK_W - .7; lamps.push([p[0] - p[3] * sg * lo, p[1] + p[2] * sg * lo, Math.atan2(p[3] * sg, -p[2] * sg)]); } }
   }
   function edgePiece(e) {
-    const a = nodes.get(e.a), b = nodes.get(e.b), hw = hwOf(e);
-    const tA = a.edges.size > 1 || a.bulb ? a.trim : 0, tB = b.edges.size > 1 || b.bulb ? b.trim : 0;   // (a cul-de-sac: the road stops where its turning circle starts)
+    if (e.ring && RL.has(e.ring)) return;   // (drawn whole, with its roundabout)
+    const a = nodes.get(e.a), b = nodes.get(e.b), hw = hwOf(e), mc = mouthCut.get(e.id);
+    const tA = mc && mc.a ? mc.a.s0 : a.edges.size > 1 || a.bulb ? a.trim : 0, tB = mc && mc.b ? mc.b.s0 : b.edges.size > 1 || b.bulb ? b.trim : 0;   // (a cul-de-sac: the road stops where its turning circle starts)
     if (e.len - tA - tB < .5) return;
+    // (where it meets a roundabout: its curbs give way to the flared mouth; the b end's sides are the other way round)
+    const cut = mc ? { a: mc.a && { '-1': mc.a.side['-1'], '1': mc.a.side['1'] }, b: mc.b && { '-1': mc.b.side['1'], '1': mc.b.side['-1'] }, ca: mc.a ? mc.a.cen : 0, cb: mc.b ? mc.b.cen : 0 } : null;
     if (D) dirt(cutPts(e.pts, e.cum, tA, e.len - tB), dirtW(e, hw), hw, e.lv ? s => edgeH(e, tA + s) : null);
     if (e.lv && gradeSep(e, tA, tB, hw)) return;
     const c = cutPts(e.pts, e.cum, tA, e.len - tB), nr = normals(c);
     let inner = 0;   // the island side of a roundabout has no sidewalk
     if (e.ring) { const C = ringCenters.get(e.ring); const m = c[c.length >> 1], q = nr[c.length >> 1]; inner = ((C[0] - m[0]) * q[0] + (C[1] - m[1]) * q[1]) > 0 ? 1 : -1; }
     const h0 = along(e.pts, e.cum, tA), h1 = along(e.pts, e.cum, e.len - tB);
-    piece(c, e, hw, inner, !e.ring && opt.lights !== false, e.pk, [[h0[2], h0[3]], [h1[2], h1[3]]]);
+    piece(c, e, hw, inner, !e.ring && opt.lights !== false, e.pk, [[h0[2], h0[3]], [h1[2], h1[3]]], cut);
   }
+  // ---- roundabouts (round 57): one round carriageway with its island, a curb and sidewalk all the way round, and each
+  // road coming in opened out to meet it: its curbs swing out on wide arcs (fillets) that run on into the ring's own
+  // curb, so the road merges into the ring instead of butting into it. Laid out before the roads are drawn (each road
+  // coming in is cut back where its mouth takes over); a ring that can't be laid out like that is drawn the old way ----
+  const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a)), RL = new Map(), mouthCut = new Map();
+  // the ring's grid of angles, a point about every 1.2 m round its outer curb: the carriageway, each mouth and the curbs
+  // between them take their points on the ring's edge from it, so they meet exactly (no crack, nothing drawn twice)
+  function arcAngs(O, a0, a1) {
+    const Ro = O.rho(0), st = 2 * Math.PI / Math.max(48, Math.min(160, Math.ceil(2 * Math.PI * Ro / 1.2))), eps = .3 / Ro, out = [a0];
+    for (let k = Math.floor(a0 / st) + 1; k * st < a1 - eps; k++) if (k * st > a0 + eps) out.push(k * st);
+    out.push(a1); return out;
+  }
+  for (const [rid, C] of ringCenters) { const L = C && ringLayout(rid, C); if (L) RL.set(rid, L); }
+  if (opt.debug) opt.debug.RL = RL;   // (tests)
+  const dropRing = rid => { const L = RL.get(rid); if (!L) return; RL.delete(rid);
+    for (const m of L.mouths) for (const l of m.legs) { const c = mouthCut.get(l.e.id); if (!c) continue; delete c[l.fromA ? 'a' : 'b']; if (!c.a && !c.b) mouthCut.delete(l.e.id); } };
+  for (const [id, c] of [...mouthCut]) {
+    if (!c.a || !c.b) continue;
+    const e = net.edges.get(id), ext = q => q.s0 + Math.max(q.side['-1'], q.side['1'], q.cen);
+    if (e.len - ext(c.a) - ext(c.b) < 1.5) { dropRing(nodes.get(e.a).ring); dropRing(nodes.get(e.b).ring); }
+  }
+  function ringLayout(rid, C) {
+    const no = why => { if (opt.debug) (opt.debug.why || (opt.debug.why = [])).push([rid, why]); return null; };   // (tests: why a ring is drawn the old way)
+    const re = [], rural = e => !!(opt.rural && opt.rural(e)); for (const e of net.edges.values()) if (e.ring === rid) re.push(e);
+    if (!re.length || re.some(e => e.lv || rural(e))) return no('ring lv/rural');
+    const R = net.ringR(rid), hwR = Math.max(...re.map(e => hwOf(e))), Ro = R + hwR, Rk = R - hwR - .05, O = outline(C, re), mouths = [];
+    for (const n of nodes.values()) {
+      if (n.ring !== rid) continue;
+      const sp = []; for (const id of n.edges) { const e = net.edges.get(id); if (e && !e.ring) sp.push(e); }
+      if (!sp.length) continue;
+      if (sp.some(e => e.lv || rural(e))) return no('spoke lv/rural');
+      const m = mouthOf(n, sp, C, R, O); if (!m) return no('mouth ' + n.id + ' ' + sp.length + ' legs ' + mouthOf.why);
+      mouths.push(m);
+    }
+    mouths.sort((p, q) => p.th - q.th);
+    // the widest fillets that fit: the curb between two roads coming in at least 1.5 m long, each mouth a clean outline
+    for (let guard = 0; guard < 200; guard++) {
+      let busy = false;
+      for (let i = 0; i < mouths.length; i++) {
+        const A = mouths[i], B = mouths[(i + 1) % mouths.length], bth = A.th + ((B.th - A.th + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI);
+        const g = (bth + wrapA(B.lo.f().thQ - B.th)) - (A.th + wrapA(A.hi.f().thQ - A.th));
+        if (g * Ro >= 1.5) continue;
+        busy = true; const big = A.hi.f().rf >= B.lo.f().rf ? A.hi : B.lo, small = big === A.hi ? B.lo : A.hi;
+        if (!big.shrink() && !small.shrink()) return no('mouths too close ' + (g * Ro).toFixed(2) + ' th ' + A.th.toFixed(2) + '/' + B.th.toFixed(2) + ' legs ' + A.legs.length + '/' + B.legs.length + ' hw ' + A.legs.at(-1).hw + '/' + B.legs[0].hw);
+        break;
+      }
+      if (busy) continue;
+      for (const m of mouths) if (!mouthShape(m, C, O)) { busy = true; const big = m.lo.f().rf >= m.hi.f().rf ? m.lo : m.hi; if (!big.shrink() && !(big === m.lo ? m.hi : m.lo).shrink()) return no('outline ' + m.n.id); break; }
+      if (!busy) break;
+      if (guard === 199) return no('guard');
+    }
+    for (const m of mouths) for (const L of m.legs) {
+      const sk = { '-1': L.s0, '1': L.s0 };
+      if (L === m.legs[0]) sk['-1'] = Math.max(L.s0, m.lo.f().s);
+      if (L === m.legs.at(-1)) sk['1'] = Math.max(L.s0, m.hi.f().s);
+      const ent = { s0: L.s0, side: { '-1': sk['-1'] - L.s0, '1': sk['1'] - L.s0 }, cen: m.split && m.split.L === L ? Math.max(0, m.split.tip - L.s0) : 0 };
+      const c = mouthCut.get(L.e.id) || {}; if (L.fromA) c.a = ent; else c.b = ent; mouthCut.set(L.e.id, c);
+    }
+    let age = 1; for (const e of re) age = Math.min(age, ageOf(e.born));
+    return { rid, C, R, hwR, Ro, Rk, O, re, two: (re[0].nl || 1) > 1, mouths, age };
+  }
+  // the ring's outer curb: each ring edge's own curve (the one the cars drive round) pushed out by its half width. The arcs
+  // between the roads coming in are gentle curves a little outside a true circle mid-way (most on a ring with few roads
+  // in), so this isn't quite round. rho(a) = how far out it is at angle a, at(a) = that point, out(q, m) = how far q is
+  // outside it (less m)
+  function outline(C, re) {
+    const P = [];
+    for (const e of re) {
+      const nr = normals(e.pts), hw = hwOf(e), k = e.pts.length >> 1, sg = (e.pts[k][0] - C[0]) * nr[k][0] + (e.pts[k][1] - C[1]) * nr[k][1] >= 0 ? hw : -hw;
+      for (let i = 0; i < e.pts.length; i++) { const x = e.pts[i][0] + nr[i][0] * sg - C[0], z = e.pts[i][1] + nr[i][1] * sg - C[1]; P.push([Math.atan2(z, x), x, z]); }
+    }
+    P.sort((p, q) => p[0] - q[0]);
+    const A = []; for (const p of P) if (!A.length || p[0] - A[A.length - 1][0] > 1e-5) A.push(p);
+    const first = A[0], last = A[A.length - 1]; A.unshift([last[0] - 2 * Math.PI, last[1], last[2]]); A.push([first[0] + 2 * Math.PI, first[1], first[2]]);
+    const rho = a => {
+      a -= 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
+      let lo = 0, hi = A.length - 1; while (hi - lo > 1) { const mm = (lo + hi) >> 1; if (A[mm][0] <= a) lo = mm; else hi = mm; }
+      const p = A[lo], q = A[hi], ux = Math.cos(a), uz = Math.sin(a), dx = q[1] - p[1], dz = q[2] - p[2], den = dx * uz - dz * ux, t = Math.abs(den) < 1e-12 ? 0 : -(p[1] * uz - p[2] * ux) / den;
+      return (p[1] + dx * t) * ux + (p[2] + dz * t) * uz;
+    };
+    return { rho, at: a => { const r = rho(a); return [C[0] + Math.cos(a) * r, C[1] + Math.sin(a) * r]; },
+      out: (q, m = 0) => Math.hypot(q[0] - C[0], q[1] - C[1]) - rho(Math.atan2(q[1] - C[1], q[0] - C[0])) - m };
+  }
+  // the roads coming in at ring node n: each one's outward way, where its own piece starts (s0: both its curbs clear of
+  // the ring and of the road beside it), and a fillet for the outer curb of the first and last of them
+  function mouthOf(n, sp, C, R, O) {
+    const th = Math.atan2(n.z - C[1], n.x - C[0]);
+    const legs = sp.map(e => {
+      const fromA = e.a === n.id, hw = hwOf(e);
+      const at = s => { const p = along(e.pts, e.cum, fromA ? s : e.len - s); return fromA ? p : [p[0], p[1], -p[2], -p[3]]; };   // s m out from the ring: the point and the way out
+      const far = nodes.get(fromA ? e.b : e.a), tFar = far && (far.edges.size > 1 || far.bulb) ? far.trim || 0 : 0, h = at(Math.min(n.trim || 0, e.len / 2));
+      return { e, fromA, hw, at, s0: n.trim || 0, sMax: e.len - tFar - .5, rel: wrapA(Math.atan2(h[3], h[2]) - th) };   // (sMax: as far out as the mouth may reach)
+    }).sort((p, q) => p.rel - q.rel);
+    const kp = (L, sg, s) => { const p = L.at(s); return [p[0] - p[3] * sg * L.hw, p[1] + p[2] * sg * L.hw]; };   // its curb on side sg (+1 = right of the way out)
+    const clear = q => O.out(q, .05) >= 0;
+    for (const L of legs) while (L.s0 < L.sMax && !(clear(kp(L, -1, L.s0)) && clear(kp(L, 1, L.s0)))) L.s0 += .25;
+    const lat = (L, s, q) => { const p = L.at(s); return (q[0] - p[0]) * -p[3] + (q[1] - p[1]) * p[2]; };
+    for (let k = 0; k + 1 < legs.length; k++) {   // (two roads sharing one way in: apart before either starts)
+      const A = legs[k], B = legs[k + 1];
+      while (A.s0 < A.sMax && B.s0 < B.sMax && !(lat(B, B.s0, kp(A, 1, A.s0)) < -B.hw - 1 && lat(A, A.s0, kp(B, -1, B.s0)) > A.hw + 1)) { A.s0 += .25; B.s0 += .25; }
+    }
+    if (legs.some(L => L.s0 > L.sMax)) { mouthOf.why = 'short ' + legs.map(L => L.s0.toFixed(1) + '/' + L.sMax.toFixed(1)).join(','); return null; }
+    // (opt.keep(x, z): a building or lot there. The widest fillet whose sidewalk keeps clear of them; the smallest if none does)
+    const clearOf = f => !opt.keep || f.arc.every(q => { const dx = f.F[0] - q[0], dz = f.F[1] - q[1], L = Math.hypot(dx, dz) || 1;
+      for (const w of [.8, 1.8, 2.8]) if (w < f.rf - .3 && opt.keep(q[0] + dx / L * w, q[1] + dz / L * w)) return false; return true; });
+    const side = (L, sg) => {
+      const list = [], rfMax = Math.max(4, Math.min(12, R * .6)); let last = null;
+      for (let rf = rfMax; rf >= 1.5; rf *= .85) { const f = fillet(L, sg, rf, C, O); if (f && f.s <= L.s0 + 4 && f.s <= L.sMax) { last = f; if (clearOf(f)) list.push(f); } }
+      if (!list.length && last) list.push(last);
+      if (!list.length) return null;
+      let i = 0; return { f: () => list[i], shrink: () => i + 1 < list.length ? (i++, true) : false };
+    };
+    const lo = side(legs[0], -1), hi = side(legs.at(-1), 1); if (!lo || !hi) { mouthOf.why = 'fillet ' + !!lo + ' ' + !!hi + ' s0 ' + legs[0].s0.toFixed(1) + ' sMax ' + legs[0].sMax.toFixed(1); return null; }
+    return { n, th, legs, kp, lo, hi };
+  }
+  // the fillet of radius rf on curb side sg of road L: a circle touching both the road's curb line and the ring's outer
+  // curb (from outside). s = where it leaves the road's curb, K that point, Q where it meets the ring, arc = Q .. K
+  function fillet(L, sg, rf, C, O) {
+    const f = s => { const p = L.at(s), k = sg * (L.hw + rf); return O.out([p[0] - p[3] * k, p[1] + p[2] * k]) - rf; };
+    if (f(0) >= 0) return null;
+    let s0 = 0, s1 = -1; const top = Math.min(L.sMax, L.s0 + 6);
+    for (let s = .25; s <= top; s += .25) { if (f(s) >= 0) { s1 = s; break; } s0 = s; }
+    if (s1 < 0) return null;
+    for (let i = 0; i < 24; i++) { const m = (s0 + s1) / 2; if (f(m) >= 0) s1 = m; else s0 = m; }
+    const s = s1, p = L.at(s), r = [-p[3], p[2]], K = [p[0] + r[0] * sg * L.hw, p[1] + r[1] * sg * L.hw], F = [K[0] + r[0] * sg * rf, K[1] + r[1] * sg * rf];
+    const thQ = Math.atan2(F[1] - C[1], F[0] - C[0]), Q = O.at(thQ), dQ = Math.hypot(C[0] - Q[0], C[1] - Q[1]);
+    const a0 = Math.atan2(Q[1] - F[1], Q[0] - F[0]), da = wrapA(Math.atan2(K[1] - F[1], K[0] - F[0]) - a0), N = Math.max(4, Math.ceil(Math.abs(da) * rf / .6)), arc = [];
+    for (let i = 0; i <= N; i++) { const a = a0 + da * i / N; arc.push([F[0] + Math.cos(a) * rf, F[1] + Math.sin(a) * rf]); }
+    arc[0] = Q; arc[N] = K;
+    return { s, K, F, Q, arc, rf, thQ, nQ: [(C[0] - Q[0]) / dQ, (C[1] - Q[1]) / dQ] };
+  }
+  // a mouth's outline (its asphalt, outside the ring's curb), its curb runs (road on their right) and its paint
+  function mouthShape(m, C, O) {
+    const { legs, kp } = m, lo = m.lo.f(), hi = m.hi.f(), L0 = legs[0], Ln = legs.at(-1), P = [];
+    const push = q => { const l = P[P.length - 1]; if (!l || Math.hypot(l[0] - q[0], l[1] - q[1]) > .02) P.push(q); };
+    const run = (L, sg, a, b) => { const o = [], k = Math.max(1, Math.ceil(Math.abs(b - a))); for (let i = 0; i <= k; i++) o.push(kp(L, sg, a + (b - a) * i / k)); return o; };
+    const rOf = (L, s) => { const p = L.at(s); return [-p[3], p[2]]; }, neg = v => [-v[0], -v[1]];
+    m.corners = [];
+    for (let k = 0; k + 1 < legs.length; k++) {   // (between two roads sharing the way in: an ordinary curb return)
+      const A = legs[k], B = legs[k + 1], a0 = kp(A, 1, A.s0), b0 = kp(B, -1, B.s0), hA = A.at(A.s0), hB = B.at(B.s0);
+      const kk = Math.max(8, Math.min(20, Math.round(Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) / .9)));
+      m.corners.push({ cv: corner(a0, [hA[2], hA[3]], b0, [hB[2], hB[3]], [m.n.x, m.n.z], kk), ends: [neg(rOf(A, A.s0)), rOf(B, B.s0)] });
+    }
+    lo.arc.forEach(push); run(L0, -1, lo.s, L0.s0).forEach(push);
+    for (let k = 0; k < legs.length; k++) { const L = legs[k]; push(kp(L, -1, L.s0)); push(kp(L, 1, L.s0)); if (k + 1 < legs.length) m.corners[k].cv.forEach(push); }
+    run(Ln, 1, Ln.s0, hi.s).forEach(push); hi.arc.slice().reverse().forEach(push);
+    // (closed along the ring's outer edge, on the ring's grid of angles: the ring's carriageway has the very same points there)
+    m.aLo = m.th + wrapA(lo.thQ - m.th); m.aHi = m.th + wrapA(hi.thQ - m.th);
+    if (!(m.aLo < m.th && m.th < m.aHi)) return false;
+    const ra = arcAngs(O, m.aLo, m.aHi); P[0] = O.at(m.aLo); P[P.length - 1] = O.at(m.aHi);
+    for (let i = ra.length - 2; i >= 1; i--) push(O.at(ra[i]));
+    if (Math.hypot(P[0][0] - P.at(-1)[0], P[0][1] - P.at(-1)[1]) < .02) P.pop();
+    if (P.length < 3 || !simplePoly(P)) return false;
+    m.poly = P; m.tris = THREE.ShapeUtils.triangulateShape(P.map(q => new THREE.Vector2(q[0], q[1])), []);
+    if (!m.tris.length) return false;
+    // the curb runs: out along the first road's fillet to its own curb, and in along the last one's back to the ring
+    const eLo = Math.max(lo.s, L0.s0), eHi = Math.max(hi.s, Ln.s0);
+    m.pLo = { p: lo.s < L0.s0 ? [...lo.arc, ...run(L0, -1, lo.s, L0.s0).slice(1)] : lo.arc, ends: [lo.nQ, rOf(L0, eLo)] };
+    m.pHi = { p: hi.s < Ln.s0 ? [...run(Ln, 1, Ln.s0, hi.s).slice(0, -1), ...hi.arc.slice().reverse()] : hi.arc.slice().reverse(), ends: [neg(rOf(Ln, eHi)), hi.nQ] };
+    // a painted splitter island down the middle of a two-way road coming in alone (not one with a turn lane: its middle is painted already)
+    m.split = null;
+    if (legs.length === 1 && !L0.e.oneway && !L0.e.tl) {
+      const crossAt = r => { let a = 0, b = L0.sMax; if (O.out(L0.at(b), r) < 0) return -1; for (let i = 0; i < 30; i++) { const mm = (a + b) / 2; if (O.out(L0.at(mm), r) < 0) a = mm; else b = mm; } return b; };
+      const sb = crossAt(.35), len = Math.min(10 + 2 * ((L0.e.nl || 1) - 1), L0.sMax - 4 - sb);
+      if (sb > 0 && len >= 4) m.split = { L: L0, sb, tip: sb + len, w: .6 };   // (1.2 m wide: clear of the cars either side)
+    }
+    return true;
+  }
+  // a simple polygon (no edge crossing another)?
+  function simplePoly(P) {
+    const n = P.length, cr = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const X = (a, b, c, d) => { const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d); return d1 * d2 < -1e-9 && d3 * d4 < -1e-9; };
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; if (X(P[i], P[(i + 1) % n], P[j], P[(j + 1) % n])) return false; }
+    return true;
+  }
+  const inPoly = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
   for (const e of net.edges.values()) into(siteOf(e.id), () => edgePiece(e));
   // ---- an over/underpass: level road with sidewalks by each junction, then up onto an embankment and over the street on a
   // bridge deck (overpass), or down into a cutting between retaining walls and under the street (underpass) ----
@@ -490,7 +733,7 @@ export function buildRoads(net, M, opt = {}) {
   }
   // junction patches (one where a road being built meets older roads stays with the older roads: they keep their surface)
   for (const n of nodes.values()) {
-    if (elbow.has(n.id) || !n.edges.size) continue;
+    if (elbow.has(n.id) || !n.edges.size || (n.ring && RL.has(n.ring))) continue;
     const ids = [...n.edges], s0 = siteOf(ids[0]);
     into(s0 && ids.every(id => { const s = siteOf(id); return s && s.key === s0.key; }) ? s0 : null, () => junction(n));
   }
@@ -514,9 +757,9 @@ export function buildRoads(net, M, opt = {}) {
       for (let k = 0; k <= 48; k++) ring.push(at(Math.PI * 2 * k / 48, R));
       A.fan(C, ring, Y_ROAD - .003);
       if (D) D.fan(C, ring.map(p => [C[0] + (p[0] - C[0]) * (R + WALK_W + .5) / R, C[1] + (p[1] - C[1]) * (R + WALK_W + .5) / R]), Y_DIRT - .002);
-      W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
-      const tw = (p, f) => [C[0] + (p[0] - C[0]) * f, C[1] + (p[1] - C[1]) * f];
-      GU.stripUV(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
+      const tw = (p, f) => [C[0] + (p[0] - C[0]) * f, C[1] + (p[1] - C[1]) * f], cb = cap.map(p => tw(p, (R + BEV) / R));
+      W.stripUV(cb, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) kerb(cap[k], cap[k + 1]);
+      GU.stripUV(cap.map(p => tw(p, (R - GW) / R)), cap, Y_ROAD + .006, GW); CT.strip(cb, cap.map(p => tw(p, (R + CW) / R)), Y_WALK + .004);
       return;
     }
     if (legs.length === 1) {       // dead end: round cap
@@ -524,20 +767,24 @@ export function buildRoads(net, M, opt = {}) {
       for (let k = 0; k <= 12; k++) { const f = -Math.PI / 2 + Math.PI * k / 12, dx = -L.d[0] * Math.cos(f) + L.r[0] * Math.sin(f), dz = -L.d[1] * Math.cos(f) + L.r[1] * Math.sin(f); cap.push([L.P[0] + dx * L.hw, L.P[1] + dz * L.hw]); outer.push([L.P[0] + dx * (L.hw + WALK_W), L.P[1] + dz * (L.hw + WALK_W)]); }
       if (D) { const w = dirtW(L.e, L.hw); D.fan(L.P, cap.map(p => [L.P[0] + (p[0] - L.P[0]) * w / L.hw, L.P[1] + (p[1] - L.P[1]) * w / L.hw]), Y_DIRT); }   // (graded past the end)
       if (opt.rural && opt.rural(L.e)) { A.fan(L.P, cap, Y_ROAD); return; }
-      A.fan(L.P, cap, Y_ROAD); W.stripUV(cap, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) K.wall(cap[k + 1], cap[k], Y_ROAD - .02, Y_WALK);
-      const tw = (p, f) => [L.P[0] + (p[0] - L.P[0]) * f, L.P[1] + (p[1] - L.P[1]) * f];
-      GU.stripUV(cap.map(p => tw(p, (L.hw - GW) / L.hw)), cap, Y_ROAD + .006, GW); CT.strip(cap, cap.map(p => tw(p, (L.hw + CW) / L.hw)), Y_WALK + .004);
+      const tw = (p, f) => [L.P[0] + (p[0] - L.P[0]) * f, L.P[1] + (p[1] - L.P[1]) * f], cb = cap.map(p => tw(p, (L.hw + BEV) / L.hw));
+      A.fan(L.P, cap, Y_ROAD); W.stripUV(cb, outer, Y_WALK); for (let k = 0; k + 1 < cap.length; k++) kerb(cap[k], cap[k + 1]);
+      GU.stripUV(cap.map(p => tw(p, (L.hw - GW) / L.hw)), cap, Y_ROAD + .006, GW); CT.strip(cb, cap.map(p => tw(p, (L.hw + CW) / L.hw)), Y_WALK + .004);
       return;
     }
-    const ring = [];
+    // the junction's asphalt is one fan from the middle; at each leg's mouth it takes on the leg's own crown (falling away
+    // to the gutters) and age, so the road runs on into the junction without a seam (round 57)
+    const ring = [], aOf = e => e.wid != null && e.oldHw && e.oldHw < hwOf(e) - .2 ? ageOf(e.wid) : ageOf(e.born), crown = L => L.e.oneway || L.e.ring ? 0 : .045;
     for (let i = 0; i < legs.length; i++) {
-      const L = legs[i], N = legs[(i + 1) % legs.length];
-      ring.push([L.P[0] - L.r[0] * L.hw, L.P[1] - L.r[1] * L.hw], [L.P[0] + L.r[0] * L.hw, L.P[1] + L.r[1] * L.hw]);
+      const L = legs[i], N = legs[(i + 1) % legs.length], aL = aOf(L.e), aN = aOf(N.e), tL = crown(L);
+      ring.push({ p: [L.P[0] - L.r[0] * L.hw, L.P[1] - L.r[1] * L.hw], t: [-L.r[0] * tL, -L.r[1] * tL], a: aL }, { p: [L.P[0] + L.r[0] * L.hw, L.P[1] + L.r[1] * L.hw], t: [L.r[0] * tL, L.r[1] * tL], a: aL });
       const a0 = [L.P[0] + L.r[0] * L.hw, L.P[1] + L.r[1] * L.hw], b0 = [N.P[0] - N.r[0] * N.hw, N.P[1] - N.r[1] * N.hw];
       let gap = N.ang - L.ang; if (gap <= 0) gap += Math.PI * 2;
+      // (a smooth curb return: a point every 0.9 m or so, more round a big corner)
+      const kk = Math.max(8, Math.min(20, Math.round(Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) / .9)));
       // a road carrying straight on past the junction: a straight kerb, not a bulge round the middle
-      const cv = gap > 2.7 && gap < 3.25 ? Array.from({ length: 9 }, (_, k) => [a0[0] + (b0[0] - a0[0]) * k / 8, a0[1] + (b0[1] - a0[1]) * k / 8]) : corner(a0, L.d, b0, N.d, [n.x, n.z]);
-      for (let k = 1; k < cv.length - 1; k++) ring.push(cv[k]);
+      const cv = gap > 2.7 && gap < 3.25 ? Array.from({ length: kk + 1 }, (_, k) => [a0[0] + (b0[0] - a0[0]) * k / kk, a0[1] + (b0[1] - a0[1]) * k / kk]) : corner(a0, L.d, b0, N.d, [n.x, n.z], kk);
+      for (let k = 1; k < cv.length - 1; k++) ring.push({ p: cv[k], t: [0, 0], a: aL + (aN - aL) * k / (cv.length - 1) });
       // is this corner the island side of a roundabout?
       let island = false;
       if (C) { const mid = cv[cv.length >> 1]; const tc = [C[0] - n.x, C[1] - n.z], tm = [mid[0] - n.x, mid[1] - n.z]; island = tc[0] * tm[0] + tc[1] * tm[1] > 0 && L.e.ring && N.e.ring; }
@@ -546,7 +793,7 @@ export function buildRoads(net, M, opt = {}) {
         // the sidewalk's outer edge follows the kerb a sidewalk-width out (worked out on its own, it could swing
         // the other way round and paint sidewalk over the whole junction)
         const cn = normals(cv), mid = cv.length >> 1, out = (cn[mid][0] * (cv[mid][0] - n.x) + cn[mid][1] * (cv[mid][1] - n.z)) >= 0 ? 1 : -1;
-        const co = off(cv, cn, out * WALK_W); co[0] = a1; co[co.length - 1] = b1;
+        const co = walkEdge(cv, cn, out, a1, b1);
         // where a crosswalk meets this corner: a sloped curb ramp down to the street with a yellow warning pad (one for
         // each leg's crossing). The sidewalk is cut back over the ramp and the curb drops with it.
         const RD = 1.5, ramp = new Set();
@@ -563,7 +810,7 @@ export function buildRoads(net, M, opt = {}) {
           const q0 = pd(.25, -.7), q1 = pd(.25, .7), q2 = pd(.9, .7), q3 = pd(.9, -.7);
           const i0 = TP.v(q0[0], yAt(.25), q0[1]), i1 = TP.v(q1[0], yAt(.25), q1[1]), i2 = TP.v(q2[0], yAt(.9), q2[1]), i3 = TP.v(q3[0], yAt(.9), q3[1]); TP.up(i0, i1, i2); TP.up(i0, i2, i3);
         }
-        const inner = cv.map((q, k) => ramp.has(k) ? [q[0] + cn[k][0] * out * RD, q[1] + cn[k][1] * out * RD] : q);
+        const inner = cv.map((q, k) => { const d = ramp.has(k) ? RD : BEV; return [q[0] + cn[k][0] * out * d, q[1] + cn[k][1] * out * d]; });
         W.stripUV(inner, co, Y_WALK);
         const yc = k => ramp.has(k) ? Y_ROAD + .014 : Y_WALK;
         for (let k = 0; k + 1 < cv.length; k++) {
@@ -572,12 +819,15 @@ export function buildRoads(net, M, opt = {}) {
             const a = cv[k], b = cv[k + 1], ai = inner[k], bi2 = inner[k + 1];
             const i = RA.v(a[0], yc(k), a[1]), j = RA.v(b[0], yc(k + 1), b[1]), kk = RA.v(bi2[0], Y_WALK, bi2[1]), mm = RA.v(ai[0], Y_WALK, ai[1]); RA.up(i, j, kk); RA.up(i, kk, mm);
             K.wallY(b, a, Y_ROAD - .02, yc(k + 1), yc(k));
-          } else { K.wall(cv[k + 1], cv[k], Y_ROAD - .02, Y_WALK); const c2 = off([cv[k], cv[k + 1]], [cn[k], cn[k + 1]], out * CW); CT.flat(cv[k], cv[k + 1], c2[1], c2[0], Y_WALK + .004); }
+          } else { kerb(cv[k + 1], cv[k]); const c2 = off([cv[k], cv[k + 1]], [cn[k], cn[k + 1]], out * CW); CT.flat(inner[k], inner[k + 1], c2[1], c2[0], Y_WALK + .004); }
         }
         GU.stripUV(off(cv, cn, -out * GW), cv, Y_ROAD + .006, GW);
       }
     }
-    A.fan([n.x, n.z], ring, Y_ROAD - .004);
+    { const ci = A.v(n.x, Y_ROAD - .004, n.z);
+      const ids = ring.map(q => { A.curX = [q.a, 0, 0]; return A.v(q.p[0], Y_ROAD - .004, q.p[1], q.t[0], 1, q.t[1]); });
+      for (let k = 0; k < ids.length; k++) A.up(ci, ids[k], ids[(k + 1) % ids.length]);
+      A.curX = [aJ, 0, 0]; }
     // stop lines + zebra crossings (a road being built: its own leg's are painted with the rest of its lines)
     if (n.edges.size >= 3) for (const L of legs) {
       if (L.e.ring) continue;
@@ -642,9 +892,105 @@ export function buildRoads(net, M, opt = {}) {
     for (let o = -hw + .9; o < hw - .6; o += 1.4) { const a = [p[0] - p[3] * o, p[1] + p[2] * o], b = [p[0] - p[3] * (o + .55), p[1] + p[2] * (o + .55)];
       MK.flat([a[0] - p[2] * .5, a[1] - p[3] * .5], [b[0] - p[2] * .5, b[1] - p[3] * .5], [b[0] + p[2] * .5, b[1] + p[3] * .5], [a[0] + p[2] * .5, a[1] + p[3] * .5], Y_ROAD + HUMP_H + .02); }
   });
-  // roundabout islands
+  // roundabouts laid out with flared mouths (round 57); any other ring the old way below
+  for (const L of RL.values()) {
+    drawRing(L);
+    for (const m of L.mouths) into(m.legs.map(l => siteOf(l.e.id)).find(Boolean) || null, () => drawMouth(L, m));
+  }
+  function drawRing(L) {
+    const { C, Rk, O, mouths, rid } = L, pt = (a, r) => [C[0] + Math.cos(a) * r, C[1] + Math.sin(a) * r];
+    const sn = [...nodes.values()].filter(n => n.ring === rid && n.edges.size >= 3);
+    const near = (x, z) => { let f = 0; for (const n of sn) f = Math.max(f, 1 - Math.max(0, Math.hypot(x - n.x, z - n.z) - (n.trim || 0)) / 16); return f; };
+    // round the outer edge: each mouth's span, then the curb from it to the next mouth
+    const angs = [], curbs = [];
+    if (!mouths.length) curbs.push(arcAngs(O, 0, 2 * Math.PI));
+    for (let i = 0; i < mouths.length; i++) {
+      const m = mouths[i], nx = mouths[(i + 1) % mouths.length], b = m.th + ((nx.th - m.th + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI) + (nx.aLo - nx.th);
+      const ms = arcAngs(O, m.aLo, m.aHi), cs = arcAngs(O, m.aHi, b);
+      angs.push(...(angs.length ? ms.slice(1) : ms), ...cs.slice(1)); curbs.push(cs);
+    }
+    if (!mouths.length) angs.push(...curbs[0]);
+    // the carriageway: one surface from under the island's curb out to the outer curb
+    A.curX = [L.age, 1, 0];
+    const ids = angs.map(a => { const o = O.at(a), i = pt(a, Rk - .1);
+      A.curX = [L.age, 1, near(o[0], o[1])]; const j = A.v(o[0], Y_ROAD - .003, o[1], 0, 1, 0, o[0] / 10, o[1] / 10);
+      A.curX = [L.age, 1, near(i[0], i[1])]; return [j, A.v(i[0], Y_ROAD - .003, i[1], 0, 1, 0, i[0] / 10, i[1] / 10)]; });
+    for (let k = 0; k + 1 < ids.length; k++) { A.up(ids[k][0], ids[k + 1][0], ids[k + 1][1]); A.up(ids[k][0], ids[k + 1][1], ids[k][1]); }
+    A.curX = [L.age, 0, 0];
+    // the outer curb and sidewalk between the mouths (meeting each mouth's curb square on, radially)
+    for (const cs of curbs) { const p = cs.map(a => O.at(a)), a0 = cs[0], a1 = cs.at(-1); curbRun(p, [[-Math.cos(a0), -Math.sin(a0)], [-Math.cos(a1), -Math.sin(a1)]]); }
+    // the island: a raised curb with a bevelled edge, a concrete apron inside it, grass in the middle
+    const Ni = Math.max(40, Math.min(120, Math.ceil(2 * Math.PI * Rk / 1.2))), isl = [];
+    for (let k = 0; k < Ni; k++) isl.push(pt(k / Ni * Math.PI * 2, Rk));
+    IS.fan(C, isl, Y_WALK + .02);
+    const tw = (q, f) => [C[0] + (q[0] - C[0]) * f, C[1] + (q[1] - C[1]) * f], outer = isl.map(q => tw(q, (Rk - BEV) / Rk)), inner = isl.map(q => tw(q, .9));
+    W.stripUV([...outer, outer[0]], [...inner, inner[0]], Y_WALK + .03);
+    for (let k = 0; k < Ni; k++) kerb(isl[k], isl[(k + 1) % Ni], Y_WALK + .03, Y_WALK + .03);
+    // paint: a yellow edge line along the island (the driver's left), dashes between two ring lanes
+    const pj = 1 - .14 * L.age, circ = r => { const o = [], n = 120; for (let k = 0; k <= n; k++) o.push(pt(k / n * Math.PI * 2, r)); return o; };
+    MK.cur = MY.cur = [pj, pj, pj];
+    line(MY, circ(Rk + .45), .13, Y_MARK);
+    for (const e of L.re) if ((e.nl || 1) > 1) dashes(MK, off(e.pts, normals(e.pts), (e.oneway || 1) * (laneOff(e, 0) + laneOff(e, 1)) / 2), .13, 2.5, 3.5, Y_MARK, .5);
+    // landscaping: a ring of shrubs and a few limestone boulders on the island
+    const ri = Rk * .9 - 1.2;
+    if (ri > 2) {
+      const n = Math.max(5, Math.round(ri * 1.2));
+      for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + rid, d = ri * (.55 + .35 * ((k * 7) % 3) / 2); deco.push([C[0] + Math.cos(a) * d, C[1] + Math.sin(a) * d, k % 3 === 0 ? 1 : 0, .7 + ((k * 13) % 5) / 10]); }
+      deco.push([C[0], C[1], 0, Math.min(2, ri * .35)]);
+    }
+  }
+  // one mouth: its asphalt (the road's own crown and age where it meets the road, the ring's along the ring), the curbs
+  // swinging out on their fillets into the ring's curb, the yield line (shark's teeth) across the way in, a painted
+  // splitter island down the middle of a two-way road
+  function drawMouth(L, m) {
+    const { O } = L, P = m.poly, aE = e => e.wid != null && e.oldHw && e.oldHw < hwOf(e) - .2 ? ageOf(e.wid) : ageOf(e.born);
+    const ends = m.legs.map(l => { const p = l.at(l.s0); return { l, x: p[0], z: p[1], d: [p[2], p[3]], r: [-p[3], p[2]], a: aE(l.e), crown: l.e.oneway ? 0 : .045 }; });
+    const ids = P.map(q => {
+      let y = Y_ROAD - .003, nx = 0, nz = 0, age = L.age;
+      if (Math.abs(O.out(q)) > .02) {
+        let E = ends[0], bd = 1e9; for (const F of ends) { const dd = Math.hypot(q[0] - F.x, q[1] - F.z); if (dd < bd) { bd = dd; E = F; } }
+        const lat = (q[0] - E.x) * E.r[0] + (q[1] - E.z) * E.r[1], alo = (q[0] - E.x) * E.d[0] + (q[1] - E.z) * E.d[1];
+        age = E.a;
+        if (Math.abs(alo) < .05 && Math.abs(Math.abs(lat) - E.l.hw) < .05) { y = Y_ROAD; const t = E.crown * Math.sign(lat); nx = E.r[0] * t; nz = E.r[1] * t; }   // (the road's own edge: its height and crown)
+      }
+      A.curX = [age, 1, 1]; return A.v(q[0], y, q[1], nx, 1, nz, q[0] / 10, q[1] / 10);
+    });
+    for (const t of m.tris) A.up(ids[t[0]], ids[t[1]], ids[t[2]]);
+    A.curX = [L.age, 0, 0];
+    if (D) { const di = P.map(q => D.v(q[0], Y_DIRT - .002, q[1])); for (const t of m.tris) D.up(di[t[0]], di[t[1]], di[t[2]]); }
+    curbRun(m.pLo.p, m.pLo.ends); curbRun(m.pHi.p, m.pHi.ends);
+    for (const c of m.corners) curbRun(c.cv, c.ends);
+    // shark's teeth across the way in, pointing at the drivers coming up to it, just ahead of where they wait
+    const latOf = (l, q) => { const p = l.at(m.n.trim || 0); return (q[0] - p[0]) * -p[3] + (q[1] - p[1]) * p[2]; };
+    for (const l of m.legs) {
+      const e = l.e; if (e.oneway && (e.oneway === 1) === l.fromA) continue;   // (one way out of the ring: nobody comes in)
+      const pl = 1 - .14 * aE(e); MK.cur = [pl, pl, pl];
+      const sB = (m.n.trim || 0) - .85, p = l.at(sB), d = [p[2], p[3]], r = [-p[3], p[2]];
+      const E = l.at(l.s0), onLeg = q => { const a = (q[0] - E[0]) * E[2] + (q[1] - E[1]) * E[3], b = (q[0] - E[0]) * -E[3] + (q[1] - E[1]) * E[2]; return a >= -.01 && a < 3 && Math.abs(b) <= l.hw; };   // (or on the road's own surface just past the mouth, where it bends)
+      const ins = q => (inPoly(P, q[0], q[1]) || onLeg(q)) && m.legs.every(k => k === l || Math.abs(latOf(k, q)) > k.hw + .3);
+      const at = (o, f = 0) => [p[0] + r[0] * o + d[0] * f, p[1] + r[1] * o + d[1] * f];
+      let nT = 0;
+      for (let o = e.oneway ? l.hw - .6 : -(m.split && m.split.L === l ? m.split.w + .15 : .15); o > -l.hw - 4; o -= .85) {
+        const b1 = at(o), b2 = at(o - .55), ap = at(o - .275, .75);
+        if (!(ins(b1) && ins(b2) && ins(ap) && ins(at(o - 1.1)) && ins(at(o - 1.1, .75)))) break;   // (and clear of the gutter)
+        MK.up(MK.v(b1[0], Y_MARK, b1[1]), MK.v(b2[0], Y_MARK, b2[1]), MK.v(ap[0], Y_MARK, ap[1])); nT++;
+      }
+      if (opt.debug) (opt.debug.teeth || (opt.debug.teeth = [])).push([L.rid, m.n.id, e.id, nT, +(m.n.trim || 0).toFixed(2), +l.s0.toFixed(2)]);
+    }
+    // the splitter island: a yellow outline, square across at the ring, tapering to a point up the road, chevrons inside
+    if (m.split) {
+      const { L: l, sb, tip, w } = m.split, pl = 1 - .14 * aE(l.e), ln = tip - sb, full = sb + .6 * ln;
+      const at = (s, o) => { const p = l.at(s); return [p[0] - p[3] * o, p[1] + p[2] * o]; }, wAt = s => s <= full ? w : w * (tip - s) / (tip - full);
+      MY.cur = [pl, pl, pl];
+      const N = Math.max(6, Math.ceil(ln / .8)), lf = [], rt = [];
+      for (let i = 0; i <= N; i++) { const s = sb + ln * i / N; lf.push(at(s, -wAt(s))); rt.push(at(s, wAt(s))); }
+      line(MY, lf, .13, Y_MARK); line(MY, rt, .13, Y_MARK); line(MY, [at(sb, -w - .065), at(sb, w + .065)], .13, Y_MARK);
+      for (let s = sb + .7; s + .8 < full; s += 1.5) { line(MY, [at(s, -w + .2), at(s + .8, 0)], .22, Y_MARK); line(MY, [at(s + .8, 0), at(s, w - .2)], .22, Y_MARK); }
+    }
+  }
+  // roundabout islands (a ring that couldn't be laid out with flared mouths)
   for (const [rid, C] of ringCenters) {
-    if (!C) continue;
+    if (!C || RL.has(rid)) continue;
     let rw = ONEWAY_W / 2, two = false; for (const e of net.edges.values()) if (e.ring === rid) { rw = hwOf(e); two = (e.nl || 1) > 1; break; }
     const R = net.ringR(rid) - rw - .05, pts = [];
     // ring markings drawn as whole circles (most of a ring is junction surface): edge line by the island, dashes between two lanes
@@ -712,6 +1058,7 @@ export function buildRoads(net, M, opt = {}) {
   }
   emit(g, { RA, A, W, K, MK, MY, GU, CT, TP, SH, GR, PW, ST, MASK, TX, inlets, holes, joints }, null);
   g.userData.reflectors = reflectors; g.userData.joints = joints; g.userData.lamps = lamps;
+  g.userData.rings = { laid: [...RL.keys()], all: [...ringCenters.keys()].filter(k => ringCenters.get(k)), mouths: [...RL.values()].map(L => L.mouths.map(m => ({ n: m.n.id, legs: m.legs.map(l => l.e.id), lo: m.lo.f().rf, hi: m.hi.f().rf, split: !!m.split }))) };   // (tests: which roundabouts got flared mouths)
   // each road being built: its own group, its pieces' sorted keys by kind, its street lights and reflectors kept back
   const out = new Map();
   for (const [key, k] of sites) { const sg = new THREE.Group(); out.set(key, { group: sg, layers: emit(sg, k, k.at), lamps: k.lamps, reflectors: k.reflectors, joints: k.joints }); g.add(sg); }
@@ -827,10 +1174,10 @@ const facadeOf = b => { const pal = FACADE[b.kind] || FACADE.shop; return pal[Ma
 function buildingMaterial(U, T, interior = false) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85, metalness: 0 });
   m.onBeforeCompile = sh => {
-    cloudUniforms(sh); sh.uniforms.uNight = U.uNight; sh.uniforms.tBrick = { value: T.brick }; sh.uniforms.tStone = { value: T.stone }; sh.uniforms.tStucco = { value: T.stucco }; sh.uniforms.tGravel = { value: T.gravel };
+    cloudUniforms(sh); sh.uniforms.uNight = U.uNight; sh.uniforms.uSun = U.uSun || { value: new THREE.Vector4(0, 1, 0, 0) }; sh.uniforms.tBrick = { value: T.brick }; sh.uniforms.tStone = { value: T.stone }; sh.uniforms.tStucco = { value: T.stucco }; sh.uniforms.tGravel = { value: T.gravel };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; attribute float aOpen; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vInfo = aInfo; vWall = aWall; vOpen = aOpen;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom;\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uSun; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom; float fRev; vec3 fRevN;\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vWn); float st = floor(vInfo.x + .5); float H = vInfo.y;
           vec4 vI = vec4(st, H, floor(vInfo.z * 1000. + .5) / 1000., floor(vInfo.w + .5));   // (interpolation noise would scramble the hashes)
@@ -849,24 +1196,50 @@ function buildingMaterial(U, T, interior = false) {
           float fh = st < .5 ? 3.6 : (st > 1.5 && st < 2.5 ? 2.9 : 3.3);
           float ww = st < .5 ? 1.55 : (st > 1.5 ? 3.4 : 2.9);
           vec2 cell = vec2(u / ww, (y - .9) / fh); vec2 g = fract(cell); vec2 id = floor(cell);
-          float win, band = 0., trim = 0.;
-          if (st < .5 && vI.z < .35) win = step(.05, g.x) * step(g.x, .95) * step(.14, g.y) * step(g.y, .93);          // glass office
-          else if (st < .5) win = step(.38, g.y) * step(g.y, .84) * step(.03, fract(u / 1.8));                          // ribbon windows
+          float fwU = fwidth(u);   // (metres per pixel along the wall)
+          // each window's opening in the wall (R: u0 to u1 along it, y0 to y1 up it) and how deep the glass sits back;
+          // gl: what divides the glass (0 nothing, 1 an office ribbon's mullions, 2 a shopfront's frames and transom bar); ck: 1 a grid of windows, 2 old downtown's
+          float win = 0., band = 0., trim = 0., dep = 0., gl = 0., ck = 0.; vec4 R = vec4(0.);
+          if (st < .5 && vI.z < .35) { win = step(.05, g.x) * step(g.x, .95) * step(.14, g.y) * step(g.y, .93);          // glass office
+                                       R = vec4((id.x + .05) * ww, (id.x + .95) * ww, .9 + (id.y + .14) * fh, .9 + (id.y + .93) * fh); dep = .07; ck = 1.; }
+          else if (st < .5) { win = step(.38, g.y) * step(g.y, .84); R = vec4(u - 50., u + 50., .9 + (id.y + .38) * fh, .9 + (id.y + .84) * fh); dep = .12; gl = 1.; }   // ribbon windows
           else if (st < 1.5) { win = step(.25, g.x) * step(g.x, .75) * step(.3, g.y) * step(g.y, .8);                   // apartments
-                               trim = step(.2, g.x) * step(g.x, .8) * step(.24, g.y) * step(g.y, .84) - win; }
+                               trim = step(.2, g.x) * step(g.x, .8) * step(.24, g.y) * step(g.y, .84) - win;
+                               R = vec4((id.x + .25) * ww, (id.x + .75) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .8) * fh); dep = .15; ck = 1.; }
           else if (st < 2.5) { float has = step(h21(id + vI.z * 13.), .62);                                          // a house: white-trimmed windows
                                win = step(.3, g.x) * step(g.x, .7) * step(.3, g.y) * step(g.y, .78) * has;
-                               trim = (step(.26, g.x) * step(g.x, .74) * step(.25, g.y) * step(g.y, .82)) * has - win; }
-          else if (st < 3.5) { float bay = fract(u / 6.), mul = fract(u / 1.5);
-                               win = step(.5, y) * step(y, 3.1) * step(.05, bay) * step(bay, .95) * step(.035, mul) * step(mul, .965) * (1. - step(2.45, y) * step(y, 2.55));   // shopfronts: glass between thin frames, a transom bar
-                               trim = step(.05, bay) * step(bay, .95) * step(y, 3.2) * (1. - win) * step(.3, y) * .55;                                                         // dark aluminium frames
-                               band = step(3.6, y) * step(y, H - .4) * step(.08, fract(u / 12.)) * step(fract(u / 12.), .7); } // sign band
-          else win = step(.4, y) * step(y, 4.2) * step(.44, fract(u / 46.)) * step(fract(u / 46.), .56);                // a big store's entrance
-          if (vI.w > 1.5) { win = 0.; trim = 0.; }   // a garage wing
-          else if (vI.w > .5 && st < 1.5 && y < 4.2) { win = step(.6, y) * step(.04, fract(u / 4.5)) * step(fract(u / 4.5), .96) * step(y, 3.5); trim = 0.; }   // town centre: shops downstairs
+                               trim = (step(.26, g.x) * step(g.x, .74) * step(.25, g.y) * step(g.y, .82)) * has - win;
+                               R = vec4((id.x + .3) * ww, (id.x + .7) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .78) * fh); dep = .13; ck = 1.; }
+          else if (st < 3.5) { float bay = fract(u / 6.);
+                               win = step(.5, y) * step(y, 3.1) * step(.05, bay) * step(bay, .95);                  // shopfronts: glass between thin frames, a transom bar (at the glass)
+                               trim = step(.05, bay) * step(bay, .95) * step(y, 3.2) * (1. - win) * step(.3, y) * .55;   // dark aluminium frames round it
+                               band = step(3.6, y) * step(y, H - .4) * step(.08, fract(u / 12.)) * step(fract(u / 12.), .7);   // sign band
+                               R = vec4((floor(u / 6.) + .05) * 6., (floor(u / 6.) + .95) * 6., .5, 3.1); dep = .2; gl = 2.; }
+          else { win = step(.4, y) * step(y, 4.2) * step(.44, fract(u / 46.)) * step(fract(u / 46.), .56);                // a big store's entrance
+                 R = vec4((floor(u / 46.) + .44) * 46., (floor(u / 46.) + .56) * 46., .4, 4.2); dep = .35; }
+          if (vI.w > 1.5) { win = 0.; trim = 0.; band = 0.; }   // a garage wing, a chimney, a stair bulkhead, a strip centre's tower
+          else if (vI.w > .5 && st < 1.5 && y < 4.2) { win = step(.6, y) * step(.04, fract(u / 4.5)) * step(fract(u / 4.5), .96) * step(y, 3.5); trim = 0.;   // town centre: shops downstairs
+            R = vec4((floor(u / 4.5) + .04) * 4.5, (floor(u / 4.5) + .96) * 4.5, .6, 3.5); dep = .2; gl = 0.; ck = 0.; }
           else if (old) { vec2 c2 = vec2(u / 2.2, (y - 4.2) / 3.4), g2 = fract(c2); id = floor(c2); g = g2;   // upstairs: tall narrow windows, a stone lintel over each, a sill under
-            win = step(.32, g2.x) * step(g2.x, .68) * step(.18, g2.y) * step(g2.y, .8); trim = step(.27, g2.x) * step(g2.x, .73) * (step(.8, g2.y) * step(g2.y, .9) + step(.12, g2.y) * step(g2.y, .18)); }
+            win = step(.32, g2.x) * step(g2.x, .68) * step(.18, g2.y) * step(g2.y, .8); trim = step(.27, g2.x) * step(g2.x, .73) * (step(.8, g2.y) * step(g2.y, .9) + step(.12, g2.y) * step(g2.y, .18));
+            R = vec4((id.x + .32) * 2.2, (id.x + .68) * 2.2, 4.2 + (id.y + .18) * 3.4, 4.2 + (id.y + .8) * 3.4); dep = .22; gl = 0.; ck = 2.; }
           win *= (1. - fRoof) * step(y, H - .9); band *= 1. - fRoof; trim = max(trim, 0.) * (1. - fRoof) * step(y, H - .7);
+          // the glass sits back in the wall: looking in at an angle the view meets a jamb, the head or the sill first (parallax), else the glass
+          // further along. Far off (a window a few pixels wide) the glass comes forward, so nothing shimmers; the shading below stays.
+          vec3 V = normalize(vWp - cameraPosition), tg = vec3(-n.z, 0., n.x);
+          float vx = dot(V, tg), vy = V.y, vz = max(.04, -dot(V, n));
+          float open = win, rev = 0., hd = dep, gu = u, gy = y; vec3 revN = n;
+          if (open > .5 && dep > 0.) {
+            float sD = dep * (1. - smoothstep(.05, .16, fwU)) / vz;
+            float sU = vx > 1e-4 ? (R.y - u) / vx : vx < -1e-4 ? (R.x - u) / vx : 1e9;
+            float sY = vy > 1e-4 ? (R.w - y) / vy : vy < -1e-4 ? (R.z - y) / vy : 1e9;
+            float sE = max(0., min(sU, sY));
+            if (sE < sD) { rev = 1.; revN = sU < sY ? -sign(vx) * tg : vec3(0., -sign(vy), 0.); hd = sE * vz; gu = u + vx * sE; gy = y + vy * sE; }
+            else { gu = u + vx * sD; gy = y + vy * sD; }
+          }
+          if (ck > 1.5) g = fract(vec2(gu / 2.2, (gy - 4.2) / 3.4)); else if (ck > .5) g = fract(vec2(gu / ww, (gy - .9) / fh));   // (the glass's own spot, for the room behind)
+          float mull = gl > 1.5 ? 1. - step(.035, fract(gu / 1.5)) * step(fract(gu / 1.5), .965) * (1. - step(2.45, gy) * step(gy, 2.55)) : gl > .5 ? 1. - step(.03, fract(gu / 1.8)) : 0.;
+          win = open * (1. - rev) * (1. - mull);
           float slab = (1. - fRoof) * step(st, .5) * (1. - step(.06, abs(fract((y - .9) / fh + .02) - .02)));
           fWin = win;
           // which windows are lit: shops by their opening hours (aOpen), homes and flats by how many of the family are home and awake
@@ -878,13 +1251,12 @@ function buildingMaterial(U, T, interior = false) {
           if (win > .5) {
             bool shop = shopFront > .5;
             float cw = shop ? 6. : ww, chh = shop ? 3.4 : fh, D = shop ? 8. : st < .5 ? 5. : 3.8;
-            float px = shop ? (fract(u / 6.) - .5) * 6. : (g.x - .5) * cw, py = shop ? y - .1 : g.y * chh;
-            vec3 V = normalize(vWp - cameraPosition), tg = vec3(-n.z, 0., n.x);
-            float vx = dot(V, tg), vy = V.y, vz = max(.06, -dot(V, n));
-            float tB = D / vz, tS = ((vx > 0. ? cw * .5 : -cw * .5) - px) / (abs(vx) < 1e-4 ? 1e-4 : vx), tF = ((vy > 0. ? chh - .2 : 0.) - py) / (abs(vy) < 1e-4 ? -1e-4 : vy);
+            float px = shop ? (fract(gu / 6.) - .5) * 6. : (g.x - .5) * cw, py = shop ? gy - .1 : g.y * chh;
+            float vzI = max(.06, vz);
+            float tB = D / vzI, tS = ((vx > 0. ? cw * .5 : -cw * .5) - px) / (abs(vx) < 1e-4 ? 1e-4 : vx), tF = ((vy > 0. ? chh - .2 : 0.) - py) / (abs(vy) < 1e-4 ? -1e-4 : vy);
             tS = tS < 0. ? 1e9 : tS; tF = tF < 0. ? 1e9 : tF;
-            float t = min(tB, min(tS, tF)); vec3 hp = vec3(px + vx * t, py + vy * t, vz * t);
-            vec2 rid = shop ? vec2(floor(u / 6.), 0.) : id; float rh = h21(rid * 3.1 + vI.z * 17.);
+            float t = min(tB, min(tS, tF)); vec3 hp = vec3(px + vx * t, py + vy * t, vzI * t);
+            vec2 rid = shop ? vec2(floor(gu / 6.), 0.) : id; float rh = h21(rid * 3.1 + vI.z * 17.);
             vec3 wallc = mix(vec3(.78, .72, .62), mix(vec3(.62, .68, .72), vec3(.74, .7, .58), step(.75, rh)), step(.45, rh)) * (.82 + .18 * rh);
             vec3 rc;
             if (t == tB) { rc = wallc * .92;
@@ -904,7 +1276,18 @@ function buildingMaterial(U, T, interior = false) {
           #ifdef INTERIOR
           glass = mix(glass, fRoom * .5, .7);   // (the room shows through the glass in daylight, a little dim)
           #endif
-          diffuseColor.rgb = mix(diffuseColor.rgb, glass, win);
+          // in the recess: less sky reaches the glass up under the head and by the jambs; the reveal is the wall turned in (a stone sill under a
+          // house's or a flat's windows), darker deeper in; when the sun is on the wall, the head and jambs shade the glass and each other
+          float rAO = open > .5 ? 1. - .32 * (1. - smoothstep(0., dep * 1.3, R.w - gy)) - .14 * (1. - smoothstep(0., dep, min(gu - R.x, R.y - gu))) : 1.;
+          diffuseColor.rgb = mix(diffuseColor.rgb, glass * rAO, win);
+          diffuseColor.rgb = mix(diffuseColor.rgb, (gl > 1.5 ? vec3(.16, .17, .18) : vec3(.3, .31, .32)) * rAO, open * (1. - rev) * mull);   // mullions and the transom
+          if (rev > .5) diffuseColor.rgb = (revN.y > .5 && st > .5 && st < 2.5 ? vec3(.8, .78, .74) : wall * .92) * (1. - .3 * hd / max(dep, .01));
+          if (open > .5 && uSun.w > 0.) { vec3 L = uSun.xyz; float lz = dot(L, n);
+            if (lz > .02) { float s2 = hd / lz, qu = gu + dot(L, tg) * s2, qv = gy + L.y * s2;   // (back out toward the sun to the wall's face: still in the opening?)
+              float sh = (qu < R.x || qu > R.y || qv < R.z || qv > R.w) ? 1. : 0.;
+              if (rev > .5 && dot(revN, L) <= 0.) sh = 0.;   // (a face turned from the sun is dark anyway)
+              diffuseColor.rgb *= 1. - .5 * sh * uSun.w; } }
+          fRev = rev; fRevN = revN;
           diffuseColor.rgb = mix(diffuseColor.rgb, st > 2.5 && st < 3.5 ? vec3(.16, .17, .18) : vec3(.86, .85, .82), trim * .9);
           float corn = (1. - fRoof) * step(st, 3.5) * step(.5, st) * step(H - .55, y) * step(st, 1.5) + (1. - fRoof) * step(2.5, st) * step(H - .5, y);   // a cornice line along the top
           diffuseColor.rgb *= 1. - corn * .28;
@@ -930,6 +1313,7 @@ function buildingMaterial(U, T, interior = false) {
           float ao = clamp(y / 2.2, .62, 1.); diffuseColor.rgb *= mix(1., ao, 1. - fRoof) * (1. - csh(vWp.xz) * .4);
         }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .08, fWin);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (fRev > .5) normal = normalize((viewMatrix * vec4(fRevN, 0.)).xyz);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, .2, fWin);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
  { float k = h21(floor(vWp.xz * .7) + floor(vWp.y / 3.3)); vec3 lc = mix(vec3(1., .72, .42), vec3(.8, .86, 1.), step(.75, k));
@@ -947,32 +1331,79 @@ function roofMaterial(T) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85 });
   m.onBeforeCompile = sh => {
     cloudUniforms(sh); sh.uniforms.tShingle = { value: T.shingle };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRp; varying vec3 vRn;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 rp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vRp = rp.xyz; vRn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tShingle; varying vec3 vRp; varying vec3 vRn;\n' + PATCHY + CLOUD)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTrim; attribute vec3 aTrimC; varying vec3 vRp; varying vec3 vRn; varying float vTrim; varying vec3 vTrimC;')
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+ vec4 rp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vRp = rp.xyz; vRn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+ vTrim = aTrim; vTrimC = aTrimC;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tShingle; varying vec3 vRp; varying vec3 vRn; varying float vTrim; varying vec3 vTrimC;\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vRn); vec3 e = normalize(vec3(-n.z, 0., n.x) + vec3(1e-4, 0., 0.)); vec3 up = cross(n, e);
           vec2 ruv = vec2(dot(vRp, e), dot(vRp, up)) / 2.6;
-          diffuseColor.rgb *= texture2D(tShingle, ruv).rgb * 1.9 * (1. - csh(vRp.xz) * .45); }`);
+          vec3 tc = vTrimC * (1. - .65 * step(1.5, vTrim));   // painted trim and gutters (each house its own colour); a gutter's open top is dark inside
+          diffuseColor.rgb = mix(diffuseColor.rgb * texture2D(tShingle, ruv).rgb * 1.9, tc, step(.5, vTrim)) * (1. - csh(vRp.xz) * .45); }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .55, step(.5, vTrim));');
   };
   return m;
 }
-function gableGeo() {   // gable roof: base 1x1 at y=0, ridge the full length along x at y=1 (the triangular ends are wall: drawn with the walls)
-  const P = [], add = (...v) => P.push(...v), b0 = [-.5, 0, -.5], b1 = [.5, 0, -.5], b2 = [.5, 0, .5], b3 = [-.5, 0, .5], r0 = [-.5, 1, 0], r1 = [.5, 1, 0];
-  add(...b0, ...r1, ...b1, ...b0, ...r0, ...r1); add(...b2, ...r0, ...b3, ...b2, ...r1, ...r0); add(...b0, ...b1, ...b2, ...b0, ...b2, ...b3);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); return g;
-}
-function roofGeo() {   // hip roof: base 1x1 at y=0, short ridge along x at y=1, sloping on all four sides
-  const k = .22, P = [], add = (...v) => P.push(...v);
-  const b0 = [-.5, 0, -.5], b1 = [.5, 0, -.5], b2 = [.5, 0, .5], b3 = [-.5, 0, .5], r0 = [-k, 1, 0], r1 = [k, 1, 0];
-  add(...b0, ...r1, ...b1, ...b0, ...r0, ...r1);      // north slope
-  add(...b2, ...r0, ...b3, ...b2, ...r1, ...r0);      // south slope
-  add(...b3, ...r0, ...b0);                           // west hip
-  add(...b1, ...r1, ...b2);                           // east hip
-  // soffit: the underside of the overhang, so the eaves aren't see-through from below
-  add(...b0, ...b1, ...b2, ...b0, ...b2, ...b3);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+// Pitched roofs are closed solids: shingled slopes on a painted fascia board round the eaves and a boxed soffit under them
+// (aTrim 1 = painted trim: the shader gives it a trim colour in place of the shingles).
+const ROOF_FY = .085;   // the fascia board's height, as a share of the roof's height (about .15-.26 m)
+function roofSolid(F) {   // F: triangles [a, b, c, trim], counter-clockwise seen from outside
+  const P = [], T = [];
+  for (const [a, b, c, t] of F) { P.push(...a, ...b, ...c); T.push(t, t, t); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aTrim', new THREE.Float32BufferAttribute(T, 1));
   g.computeVertexNormals(); return g;
+}
+const quadF = (F, a, b, c, d, t) => F.push([a, b, c, t], [a, c, d, t]);
+// gable roof: base 1x1 at y=0, ridge the full length along x at y=1. Eaves along the long sides are boxed in
+// (soffit strips, a pocket wall inside the building), the ends are the rake: a board the deck's thickness with the
+// deck's underside behind it, so the gable wall (drawn with the walls, under the underside) shows set back under the rake.
+// a box of 12 triangles (counter-clockwise seen from outside); top: the trim value for its top face
+function boxF(F, x0, x1, y0, y1, z0, z1, t, top = t) {
+  quadF(F, [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], top); quadF(F, [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], t);
+  quadF(F, [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], t); quadF(F, [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1], t);
+  quadF(F, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], t); quadF(F, [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0], t);
+}
+const GUT = [.0075, .6];   // gutters on the fascia: how far out (share of the roof's size), how tall (share of the fascia)
+// gable roof: base 1x1 at y=0, ridge the full length along x at y=1. Eaves along the long sides are boxed in
+// (soffit strips, a pocket wall inside the building), the ends are the rake: a board the deck's thickness with the
+// deck's underside behind it, so the gable wall (drawn with the walls, under the underside) shows set back under the rake.
+function gableGeo(gutters = true) {
+  const f = ROOF_FY, zi = .36, uz = (1 - f) * (1 - 2 * zi), F = [];
+  const P = (s, y, z) => [s * .5, y, z];
+  const Ea = s => P(s, f, -.5), Eb = s => P(s, f, .5), Ba = s => P(s, 0, -.5), Bb = s => P(s, 0, .5), Rt = s => P(s, 1, 0), Ru = s => P(s, 1 - f, 0);
+  const Ia = s => P(s, 0, -zi), Ib = s => P(s, 0, zi), Ja = s => P(s, uz, -zi), Jb = s => P(s, uz, zi);
+  quadF(F, Ea(-1), Rt(-1), Rt(1), Ea(1), 0); quadF(F, Eb(1), Rt(1), Rt(-1), Eb(-1), 0);           // the two slopes
+  quadF(F, Ba(-1), Ea(-1), Ea(1), Ba(1), 1); quadF(F, Bb(1), Eb(1), Eb(-1), Bb(-1), 1);           // fascia boards
+  quadF(F, Ba(-1), Ba(1), Ia(1), Ia(-1), 1); quadF(F, Ib(-1), Ib(1), Bb(1), Bb(-1), 1);           // soffit strips
+  quadF(F, Ia(-1), Ia(1), Ja(1), Ja(-1), 1); quadF(F, Ib(1), Ib(-1), Jb(-1), Jb(1), 1);           // the soffit boxes' inner sides
+  quadF(F, Ja(-1), Ja(1), Ru(1), Ru(-1), 1); quadF(F, Jb(1), Jb(-1), Ru(-1), Ru(1), 1);           // the deck's underside
+  const end = [[Ea(1), Rt(1), Ru(1)], [Ea(1), Ru(1), Ja(1)], [Ea(1), Ja(1), Ba(1)], [Ba(1), Ja(1), Ia(1)],
+    [Eb(1), Bb(1), Jb(1)], [Eb(1), Jb(1), Ru(1)], [Eb(1), Ru(1), Rt(1)], [Bb(1), Ib(1), Jb(1)]];    // the rake end (+x); the other end is its mirror
+  const mir = v => [-v[0], v[1], v[2]];
+  for (const [a, b, c] of end) F.push([a, b, c, 1], [mir(a), mir(c), mir(b), 1]);
+  if (gutters) { const g = GUT[0], gh = GUT[1] * f; boxF(F, -.5, .5, 0, gh, -.5 - g, -.5, 1, 2); boxF(F, -.5, .5, 0, gh, .5, .5 + g, 1, 2); }   // along both eaves
+  return roofSolid(F);
+}
+function roofGeo(gutters = true) {   // hip roof: base 1x1 at y=0, short ridge along x at y=1, sloping on all four sides from the fascia's top
+  const k = .22, f = ROOF_FY, F = [];
+  const B0 = [-.5, 0, -.5], B1 = [.5, 0, -.5], B2 = [.5, 0, .5], B3 = [-.5, 0, .5], E0 = [-.5, f, -.5], E1 = [.5, f, -.5], E2 = [.5, f, .5], E3 = [-.5, f, .5], R0 = [-k, 1, 0], R1 = [k, 1, 0];
+  quadF(F, E0, R0, R1, E1, 0); quadF(F, E2, R1, R0, E3, 0);     // north and south slopes
+  F.push([E3, R0, E0, 0], [E1, R1, E2, 0]);                    // west and east hips
+  quadF(F, B0, E0, E1, B1, 1); quadF(F, B2, E2, E3, B3, 1); quadF(F, B1, E1, E2, B2, 1); quadF(F, B3, E3, E0, B0, 1);   // fascia boards
+  quadF(F, B0, B1, B2, B3, 1);                                 // soffit: the underside of the overhang
+  if (gutters) { const g = GUT[0], gh = GUT[1] * f;            // gutters all the way round
+    boxF(F, -.5 - g, .5 + g, 0, gh, -.5 - g, -.5, 1, 2); boxF(F, -.5 - g, .5 + g, 0, gh, .5, .5 + g, 1, 2); boxF(F, -.5 - g, -.5, 0, gh, -.5, .5, 1, 2); boxF(F, .5, .5 + g, 0, gh, -.5, .5, 1, 2); }
+  return roofSolid(F);
+}
+// many small copies of one shape (scaled, standing upright) baked into a Geo with vertex colours (linear)
+function bake(G, geo, x, y, z, sx, sy, sz, c) {
+  const P = geo.attributes.position.array, N = geo.attributes.normal.array, k0 = G.p.length / 3;
+  for (let k = 0; k < P.length; k += 3) {
+    G.p.push(x + P[k] * sx, y + P[k + 1] * sy, z + P[k + 2] * sz);
+    const nx = N[k] / sx, ny = N[k + 1] / sy, nz = N[k + 2] / sz, L = Math.hypot(nx, ny, nz) || 1; G.n.push(nx / L, ny / L, nz / L); G.uv.push(0, 0); G.c.push(c[0], c[1], c[2]);
+  }
+  for (const i of geo.index.array) G.i.push(k0 + i);
 }
 // ---------- trees ----------
 // A crown is a cluster of round lobes (low-poly, with sphere normals so it shades softly); the leafy look comes from the shader.
@@ -1255,23 +1686,26 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   };
   // buildings
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
-  const NB = B.length + B.filter(b => b.kind === 'house').length;   // houses may get a garage wing
+  const NB = B.length + B.filter(b => b.kind === 'house').length * 3 + B.filter(b => b.kind !== 'house').length * 2;   // houses may get a garage wing and a chimney (two boxes); others a stair bulkhead or a tower
   const info = new Float32Array(NB * 4), wallA = new Float32Array(NB);
   const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T, Q.shadows > 1)), Math.max(1, NB));
   bm.geometry = box.clone(); bm.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4)); bm.geometry.setAttribute('aWall', new THREE.InstancedBufferAttribute(wallA, 1));
   const openA = new THREE.InstancedBufferAttribute(new Float32Array(NB).fill(.5), 1); openA.setUsage(THREE.DynamicDrawUsage); bm.geometry.setAttribute('aOpen', openA); g.userData.openA = openA; g.userData.openOf = [];   // (who's in: updated by the game every few minutes)
   bm.castShadow = bm.receiveShadow = true;
   const houses = B.filter(b => b.roof);
-  const rm = new THREE.InstancedMesh(roofGeo(), M.roof || (M.roof = roofMaterial(T)), Math.max(1, houses.length * 2));
+  const nRm = Math.max(1, houses.length * 2 + B.filter(b => b.kind === 'shop').length * 2);   // (hip roofs: houses, garage wings, the towers on strip centres)
+  const rm = new THREE.InstancedMesh(roofGeo(), M.roof || (M.roof = roofMaterial(T)), nRm), rTrim = new Float32Array(nRm * 3);
+  rm.geometry.setAttribute('aTrimC', new THREE.InstancedBufferAttribute(rTrim, 3)); rm.userData.tileAttrs = true;   // (each roof's trim colour: map tiles copy it)
   let bi = B.length;   // next free building instance (garage wings)
   rm.castShadow = rm.receiveShadow = true;
-  const bits = [], awn = [], signs = [], doors = [], chim = [], shrubs = [], mulchBeds = [], mulch = new Geo(), par = new Geo(true), dishes = [];
+  const bits = [], awn = [], signs = [], doors = [], shrubs = [], mulchBeds = [], mulch = new Geo(), par = new Geo(true), dishes = [], pipes = [], whirly = [];
   let ri = 0;
   const AWN = [[.24, .2, .17], [.12, .25, .2], [.36, .12, .1], [.12, .16, .26], [.55, .45, .3], [.2, .2, .2]];
   // some houses are two storeys (picked by their id: nothing saved changes)
   const tall = b => b.kind === 'house' && b.roof && ((b.id * 2654435761) >>> 0) % 100 < 26;
   const gable = b => b.kind === 'house' && b.roof && ((b.id * 40503 + 17) >>> 0) % 100 < 42;
-  const gm = new THREE.InstancedMesh(gableGeo(), M.roof || (M.roof = roofMaterial(T)), Math.max(1, houses.length)); let gi = 0; gm.castShadow = gm.receiveShadow = true;
+  const gm = new THREE.InstancedMesh(gableGeo(), M.roof || (M.roof = roofMaterial(T)), Math.max(1, houses.length)), gTrim = new Float32Array(Math.max(1, houses.length) * 3); let gi = 0; gm.castShadow = gm.receiveShadow = true;
+  gm.geometry.setAttribute('aTrimC', new THREE.InstancedBufferAttribute(gTrim, 3)); gm.userData.tileAttrs = true;
   B.forEach((b0, i) => {
     const b = tall(b0) ? { ...b0, h: b0.h + 2.7 } : b0;
     const ry = -(b.rot || 0), bc = Math.cos(b.rot || 0), bs = Math.sin(b.rot || 0);   // b.rot turns its own x axis to (cos, sin) on the ground
@@ -1291,17 +1725,63 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       parkKit(b, at, ry, boxesC, mulch, yard); return;
     }
     if (b.roof) {
-      const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3;
-      dummy.position.set(b.x, b.h, b.z); dummy.rotation.set(0, ry + (along ? 0 : Math.PI / 2), 0); dummy.scale.set((along ? b.w : b.d) + .9, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix();
-      const isG = gable(b); if (isG) { dummy.scale.set((along ? b.w : b.d) + .5, rh, (along ? b.d : b.w) + .9); dummy.updateMatrix(); gm.setMatrixAt(gi, dummy.matrix); }   // a gable roof: the ends are wall
-      else rm.setMatrixAt(ri, dummy.matrix);
-      if (isG) { const c0 = facadeOf(b), pc0 = [c0[0] * .97, c0[1] * .97, c0[2] * .97], L0 = (along ? b.w : b.d) / 2, D0 = (along ? b.d : b.w) / 2 + .45, ax = along ? [bc, bs] : [-bs, bc], ay = along ? [-bs, bc] : [bc, bs];
-        for (const sd of [-1, 1]) { const e0 = [b.x + ax[0] * L0 * sd + ay[0] * -D0, b.z + ax[1] * L0 * sd + ay[1] * -D0], e1 = [b.x + ax[0] * L0 * sd + ay[0] * D0, b.z + ax[1] * L0 * sd + ay[1] * D0], top = [b.x + ax[0] * L0 * sd, b.z + ax[1] * L0 * sd];
-          const nx = ax[0] * sd, nz = ax[1] * sd, k0 = par.v(e0[0], b.h, e0[1], nx, 0, nz, 0, 0, pc0), k1 = par.v(e1[0], b.h, e1[1], nx, 0, nz, 0, 0, pc0), k2 = par.v(top[0], b.h + rh, top[1], nx, 0, nz, 0, 0, pc0); par.i.push(k0, k1, k2, k0, k2, k1); } }
+      // OH = how far the eaves stand out from the walls, RK = the rake (a gable roof's ends); the roof's own frame: ax along the ridge, ay across
+      const along = b.w >= b.d, rh = 1.8 + b.tone * 1.3, RL = along ? b.w : b.d, RD = along ? b.d : b.w, OH = b.kind === 'house' ? .6 : .75, RK = .35, isG = gable(b);
+      const ax = along ? [bc, bs] : [-bs, bc], ay = along ? [-bs, bc] : [bc, bs], HX = RL / 2 + (isG ? RK : OH), HZ = RD / 2 + OH, yawA = Math.atan2(-ax[1], ax[0]), yawR = ry + (along ? 0 : Math.PI / 2);
+      const RP = (lx, lz) => [b.x + ax[0] * lx + ay[0] * lz, b.z + ax[1] * lx + ay[1] * lz];
+      const roofY = (lx, lz) => { const ux = Math.abs(lx) / (2 * HX), uz = Math.abs(lz) / (2 * HZ), yu = isG ? 1 - 2 * uz : Math.min(1 - 2 * uz, (.5 - ux) / .28); return b.h + rh * (ROOF_FY + (1 - ROOF_FY) * Math.max(0, Math.min(1, yu))); };   // the roof's top at a spot
+      const fn = ay[0] * F.n[0] + ay[1] * F.n[1], sb = Math.abs(fn) > .5 ? (fn > 0 ? -1 : 1) : hr(131) < .5 ? 1 : -1;   // which slope is at the back (away from the street)
+      const tcS = [[.9, .9, .87], [.86, .82, .7], [.33, .26, .2], [.55, .55, .53]][hr(100) < .55 ? 0 : hr(100) < .75 ? 1 : hr(100) < .9 ? 2 : 3];   // painted trim and gutters: white, cream, dark brown or grey
+      col.setRGB(tcS[0], tcS[1], tcS[2], THREE.SRGBColorSpace); const tcL = [col.r, col.g, col.b];
+      dummy.position.set(b.x, b.h, b.z); dummy.rotation.set(0, yawR, 0); dummy.scale.set(2 * HX, rh, 2 * HZ); dummy.updateMatrix();
+      if (isG) { gm.setMatrixAt(gi, dummy.matrix); gTrim.set(tcL, gi * 3); } else { rm.setMatrixAt(ri, dummy.matrix); rTrim.set(tcL, ri * 3); }
+      if (isG) {   // the gable ends: wall up to the deck's underside (the rake stands out past them), a louvred attic vent on most
+        const c0 = facadeOf(b), pc0 = [c0[0] * .97, c0[1] * .97, c0[2] * .97], L0 = RL / 2, D0 = RD / 2 + OH, yt = b.h + rh * (1 - ROOF_FY);
+        for (const sd of [-1, 1]) { const e0 = RP(L0 * sd, -D0), e1 = RP(L0 * sd, D0), top = RP(L0 * sd, 0);
+          const nx = ax[0] * sd, nz = ax[1] * sd, k0 = par.v(e0[0], b.h, e0[1], nx, 0, nz, 0, 0, pc0), k1 = par.v(e1[0], b.h, e1[1], nx, 0, nz, 0, 0, pc0), k2 = par.v(top[0], yt, top[1], nx, 0, nz, 0, 0, pc0); par.i.push(k0, k1, k2, k0, k2, k1);
+          if (hr(97) < .65 && rh > 2) { const vy = b.h + rh * .32, vh = Math.min(.75, rh * .3), vw = vh * (hr(98) < .5 ? 1.3 : .8), vc = hr(99) < .6 ? tcS : [.3, .25, .2];
+            boxesC.push([top[0] + nx * .03, vy, top[1] + nz * .03, vw, vh, .07, Math.atan2(-ay[1], ay[0]), ...vc], [top[0] + nx * .055, vy + .08, top[1] + nz * .055, vw - .16, vh - .16, .02, Math.atan2(-ay[1], ay[0]), .16, .15, .14]); } } }
       const rc = [[.34, .33, .32], [.44, .38, .32], [.55, .53, .5], [.4, .34, .28], [.6, .57, .52], [.36, .36, .38]][Math.floor(b.tone * 97) % 6]; col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace); if (isG) gm.setColorAt(gi++, col); else rm.setColorAt(ri++, col);   // composition shingles (a metal roof on some gables)
       if (isG && hr(92) < .3) gm.setColorAt(gi - 1, col.setRGB(.62, .64, .66, THREE.SRGBColorSpace));
-      if (b.kind === 'house') { const ex = (along ? b.w : b.d) / 2 + .45, ez = (along ? b.d : b.w) / 2 + .45, ax = along ? [bc, bs] : [-bs, bc], ay = along ? [-bs, bc] : [bc, bs];
-        eaves.push({ bid: b.id, y: b.h - .05, pts: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [b.x + ax[0] * ex * u + ay[0] * ez * v, b.z + ax[1] * ex * u + ay[1] * ez * v]), ridge: rh, isG }); }
+      if (b.kind === 'house') { const ex = RL / 2 + (isG ? .03 : OH), ez = RD / 2 + OH;   // (lights along a gable end run along the wall's top)
+        eaves.push({ bid: b.id, y: b.h - .05, pts: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => RP(ex * u, ez * v)), ridge: rh, isG }); }
+      // where a house's garage wing stands (nothing hangs on the wall there)
+      const wingG = b.kind === 'house' && F.hw > 6.2 && F.hf > 3.5 && hr(9) < .7, goG = Math.max(-F.hw + 2.6, Math.min(F.hw - 2.6, (b.tone < .5 ? -1 : 1) * Math.max(0, F.hw - 2.9)));
+      const inWing = (x, z) => { if (!wingG) return false; const dx = x - b.x, dz = z - b.z, n2 = dx * F.n[0] + dz * F.n[1], t2 = dx * F.t[0] + dz * F.t[1]; return n2 > F.hf + 1.2 - Math.min(7, F.hf * 2 - .5) - .5 && n2 < F.hf + 1.8 && Math.abs(t2 - goG) < 3.7; };
+      { // downspouts from the gutters: an elbow back under the eave, down the wall, out onto a concrete splash block (at the back, or the back corners when the long walls are the sides)
+        const dc = hr(101) < .75 ? tcS : [c[0] * .9, c[1] * .9, c[2] * .9];
+        const ends = Math.abs(fn) > .5 ? [[sb, RL > 13 ? [-1, 1] : [hr(102) < .5 ? -1 : 1]]] : [-1, 1].map(sz => [sz, [-Math.sign(ax[0] * F.n[0] + ax[1] * F.n[1]) || 1]]);
+        for (const [sz, xs] of ends) for (const sx of xs) {
+          const lx = sx * (RL / 2 - .3), P = d2 => RP(lx, sz * (RD / 2 + d2)), p0 = P(.06);
+          if (inWing(p0[0], p0[1])) continue;
+          const p1 = P(OH / 2), p2 = P(OH - .07), p3 = P(.26), p4 = P(.8);
+          boxesC.push([p0[0], .14, p0[1], .08, b.h - .5, .07, yawA, ...dc], [p1[0], b.h - .36, p1[1], .08, .08, OH - .02, yawA, ...dc], [p2[0], b.h - .36, p2[1], .08, .36, .08, yawA, ...dc],
+                      [p3[0], .1, p3[1], .08, .08, .44, yawA, ...dc], [p4[0], 0, p4[1], .3, .05, .6, yawA, .66, .65, .62]);
+        } }
+      if (b.kind === 'house' && hr(1) < .45) {   // a fireplace chimney: masonry up past the ridge, a concrete crown, clay flue pots or a black metal cap
+        const ext = isG && hr(2) < .6, cm = c[3] > .5 || hr(103) < .5 ? c : [.66, .38, .29, 1];   // (on a gable end, outside the wall, or up through the roof; a stucco house: stucco or brick)
+        const cw = 1.25 + hr(104) * .4, cd = .8 + hr(105) * .15, sx = hr(106) < .5 ? 1 : -1;
+        const lx = ext ? sx * (RL / 2 + cd / 2) : sx * RL * (.12 + hr(107) * .16), lz = ext ? (hr(108) - .5) * RD * .3 : sb * (.5 + hr(108) * 1.1);
+        const top = roofY(Math.max(0, Math.abs(lx) - 3), Math.max(0, Math.abs(lz) - 3)) + .55 + hr(109) * .4;   // (clear of the roof within 3 m)
+        const put = (x, z, w, h, d, y0) => { dummy.position.set(x, y0, z); dummy.rotation.set(0, yawR, 0); dummy.scale.set(w, h, d); dummy.updateMatrix(); bm.setMatrixAt(bi, dummy.matrix); bm.setColorAt(bi, col.setRGB(cm[0], cm[1], cm[2], THREE.SRGBColorSpace)); wallA[bi] = cm[3]; info.set([2, y0 + h, b.tone, 2], bi * 4); bi++; };
+        const cx = ext ? sx * (RL / 2 + (cd - .12) / 2) : lx, C = RP(cx, lz), wx = ext ? cd - .12 : cw, wz = ext ? cw : cd;   // the stack (sizes along the ridge, across it)
+        if (ext) { const Pb = RP(lx, lz); put(Pb[0], Pb[1], cd, b.h * .62, cw + .5, 0); put(C[0], C[1], wx, top, wz, 0); }   // the firebox, wider, and the stack
+        else put(C[0], C[1], wx, top - b.h + .05, wz, b.h - .05);
+        boxesC.push([C[0], top, C[1], wx + .14, .09, wz + .14, yawA, .62, .61, .58]);
+        if (hr(110) < .6) for (let k = 0, nf = hr(111) < .5 ? 1 : 2; k < nf; k++) { const o2 = nf > 1 ? (k - .5) * Math.min(.45, (ext ? wz : wx) * .4) : 0, Q2 = ext ? RP(cx, lz + o2) : RP(cx + o2, lz); boxesC.push([Q2[0], top + .09, Q2[1], .24, .28 + hr(112 + k) * .15, .24, yawA, .6, .34, .22]); }
+        else boxesC.push([C[0], top + .09, C[1], Math.min(.62, wx), .04, Math.min(.62, wz), yawA, .14, .14, .14], [C[0], top + .13, C[1], Math.min(.5, wx - .1), .22, Math.min(.5, wz - .1), yawA, .08, .08, .08], [C[0], top + .35, C[1], Math.min(.7, wx + .08), .05, Math.min(.7, wz + .08), yawA, .14, .14, .14]);
+      }
+      { // on the back slope: plumbing vents, a furnace flue with its rain cap, and box vents, a whirlybird or two or a ridge vent near the top
+        const onS = (lx, lz) => { const p = RP(lx, lz); return [p[0], roofY(lx, lz), p[1]]; }, many = Math.max(1, Math.round(RL / 13));
+        const zl = [-ax[1], ax[0]], tilt = Math.atan2(rh * (1 - ROOF_FY), HZ) * Math.sign((ay[0] * zl[0] + ay[1] * zl[1]) * sb);   // (box vents lie on the slope)
+        for (let k = 0, nv = (1 + Math.floor(hr(115) * 2.4)) * many; k < nv; k++) { const p = onS((hr(116 + k) - .5) * RL * .7, sb * HZ * (.32 + hr(121 + k) * .36)); pipes.push([p[0], p[1] - .12, p[2], .09, .46, .16, .16, .16]); }
+        if (b.kind === 'house' && hr(124) < .55) { const p = onS((hr(125) - .5) * RL * .45, sb * HZ * (.22 + hr(126) * .22)), fh = .75 + hr(127) * .35; pipes.push([p[0], p[1] - .12, p[2], .15, fh + .12, .6, .6, .58], [p[0], p[1] + fh - .02, p[2], .34, .1, .7, .7, .68]); }
+        const vk = hr(128);
+        if (vk < .25 && b.kind === 'house') for (let k = 0, n2 = hr(129) < .5 ? 1 : 2; k < n2; k++) { const p = onS((k - (n2 - 1) / 2) * Math.min(3.5, RL * .28) + (hr(130) - .5), sb * HZ * .2); whirly.push([p[0], p[1] - .08, p[2]]); }   // wind turbines
+        else if (vk < .78 || !isG) for (let k = 0, n2 = (2 + Math.floor(hr(129) * 3)) * many; k < n2; k++) { const p = onS((k - (n2 - 1) / 2) * Math.min(1.5, RL * .7 / n2), sb * HZ * .17); boxesC.push([p[0], p[1] - .04, p[2], .5, .2, .48, yawA, .2, .2, .21, tilt]); }   // box vents
+        else { const p = RP(0, 0); boxesC.push([p[0], b.h + rh - .03, p[1], RL * .72, .09, .34, yawA, rc[0] * .8, rc[1] * .8, rc[2] * .8]); }   // a ridge vent along the top
+        if (b.kind === 'house' && hr(6) < .3) { const p = onS((hr(7) < .5 ? 1 : -1) * RL * .32, sb * HZ * .58); dishes.push([p[0], p[1] - .06, p[2], Math.atan2(F.n[1], -F.n[0]) + 2.4, .8]); }   // a satellite dish
+      }
       if (b.kind === 'house') {
         // garage door on the driveway side, front door on the other; a chimney on some
         const side = b.tone < .5 ? -1 : 1, o = side * Math.max(0, F.hw - 2.9), go = Math.max(-F.hw + 2.6, Math.min(F.hw - 2.6, o));
@@ -1312,7 +1792,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
           const cxw = b.x + F.n[0] * gz + F.t[0] * gx, czw = b.z + F.n[1] * gz + F.t[1] * gx, yaw = Math.atan2(-F.n[1], F.n[0]);
           dummy.position.set(cxw, 0, czw); dummy.rotation.set(0, yaw, 0); dummy.scale.set(gd, gh, gw); dummy.updateMatrix(); bm.setMatrixAt(bi, dummy.matrix); bm.setColorAt(bi, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); wallA[bi] = c[3];
           info.set([2, gh, b.tone, 2], bi * 4); bi++;
-          dummy.position.set(cxw, gh, czw); dummy.rotation.set(0, yaw + Math.PI / 2, 0); dummy.scale.set(gw + .8, 1.5, gd + .8); dummy.updateMatrix(); rm.setMatrixAt(ri, dummy.matrix); rm.setColorAt(ri++, col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace));
+          dummy.position.set(cxw, gh, czw); dummy.rotation.set(0, yaw + Math.PI / 2, 0); dummy.scale.set(gw + 1, 1.6, gd + 1); dummy.updateMatrix(); rm.setMatrixAt(ri, dummy.matrix); rTrim.set(tcL, ri * 3); rm.setColorAt(ri++, col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace));
         }
         if (F.hw > 3.2) {   // the garage door (it rolls up when a car comes or goes: the game moves it), a dark garage behind it
           garages.push({ i: doors.length, bid: b.id, x: b.x + F.n[0] * (F.hf + wf + .04) + F.t[0] * go, z: b.z + F.n[1] * (F.hf + wf + .04) + F.t[1] * go, yaw: Math.atan2(-F.t[1], F.t[0]), w: 4.8, h: 2.25 });
@@ -1338,8 +1818,6 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
           else { const sw = Q2(F.hf + .6, fo - pw * .45); boxesC.push([sw[0], .75, sw[1], 1.6, .12, .5, yawP, .82, .8, .74], [sw[0], 1.75, sw[1], .03, 1, .03, yawP, .2, .2, .2]); }
         }
         { const lp = [b.x + F.n[0] * (F.hf + .1) + F.t[0] * (fo + .8), b.z + F.n[1] * (F.hf + .1) + F.t[1] * (fo + .8)]; porchLights.push([lp[0], 1.95, lp[1], Math.atan2(F.n[0], F.n[1]), b.id]); }
-        if (hr(6) < .3) { const p = at(-F.n[0] * 0 + (along ? 0 : 0), 0), bx = b.x - F.n[0] * (F.hf - .6) + F.t[0] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1), bz = b.z - F.n[1] * (F.hf - .6) + F.t[1] * (F.hw - 1.2) * (hr(7) < .5 ? 1 : -1); void p; dishes.push([bx, b.h + .3, bz, Math.atan2(F.n[1], -F.n[0]) + 2.4, .8]); }   // a satellite dish at the back
-        if (hr(1) < .35) { const ex = (along ? b.w : b.d) / 2 - .5, p = along ? at(ex * (hr(2) < .5 ? 1 : -1), 0) : at(0, ex * (hr(2) < .5 ? 1 : -1)); chim.push([p[0], p[1], 1.3, b.h + rh * .75 + .9, 1.1, ry, hr(3)]); }
         // foundation shrubs along the front
         { const a0 = -F.hw + .6, a1 = F.hw - .6, gs0 = go - (wing ? 3.9 : 2.8), gs1 = go + (wing ? 3.9 : 2.8);   // a mulch bed, broken by the garage
           for (const [u0, u1] of F.hw > 3.2 ? [[a0, Math.min(a1, gs0)], [Math.max(a0, gs1), a1]] : [[a0, a1]]) if (u1 - u0 > 1.2) {
@@ -1350,18 +1828,21 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         for (let k = 0; k < nsh; k++) { const a = -F.hw + 1 + (k + .5) / nsh * (F.hw * 2 - 2); if (Math.abs(a - go) < (wing ? 3.9 : 2.8) && F.hw > 3.2) continue; shrubs.push([b.x + F.n[0] * (F.hf + .9) + F.t[0] * a, b.z + F.n[1] * (F.hf + .9) + F.t[1] * a, .8 + hr(k + 5) * .5]); }
       }
     } else {
-      // parapet round a flat roof, the wall colour, with a lighter coping on top
-      const pc = [c[0] * .92, c[1] * .92, c[2] * .92], pi = [.3 + c[0] * .25, .3 + c[1] * .25, .3 + c[2] * .25], cc = [.52, .51, .49], ph = b.kind === 'house' ? 0 : .9, th = .3;
-      if (ph) {   // with a cornice: the top band stands a little proud of the wall
-        const cx = .2, cy = b.h - .4;
-        const outer = [at(-b.w / 2 - cx, -b.d / 2 - cx), at(b.w / 2 + cx, -b.d / 2 - cx), at(b.w / 2 + cx, b.d / 2 + cx), at(-b.w / 2 - cx, b.d / 2 + cx)];
-        const corners = [at(-b.w / 2, -b.d / 2), at(b.w / 2, -b.d / 2), at(b.w / 2, b.d / 2), at(-b.w / 2, b.d / 2)];
-        const inner = [at(-b.w / 2 + th, -b.d / 2 + th), at(b.w / 2 - th, -b.d / 2 + th), at(b.w / 2 - th, b.d / 2 - th), at(-b.w / 2 + th, b.d / 2 - th)];
+      // parapet round a flat roof, the wall colour, with a lighter coping on top; its top band stands proud of the wall as a cornice:
+      // deeper and in two steps downtown, a thin metal coping on offices, a tall plain band on stores
+      const pc = [c[0] * .92, c[1] * .92, c[2] * .92], pi = [.3 + c[0] * .25, .3 + c[1] * .25, .3 + c[2] * .25], th = .3;
+      const ph = b.kind === 'house' ? 0 : b.kind === 'shop' || b.kind === 'big' ? 1 + hr(140) * .5 : b.kind === 'office' ? .7 + hr(140) * .45 : .8 + hr(140) * .4;
+      const cc = b.kind === 'office' && !core ? [.66, .67, .68] : [.52, .51, .49];
+      if (ph) {
+        const cx = core ? .34 + hr(141) * .2 : b.kind === 'office' ? .12 : .18 + hr(141) * .14, cy = Math.min(b.h - .05, b.h + ph - (core ? .85 + hr(142) * .45 : b.kind === 'office' ? .4 : 1.1 + hr(142) * .4));   // (never above the wall's top: no gap under it)
+        const ring = d2 => [at(-b.w / 2 - d2, -b.d / 2 - d2), at(b.w / 2 + d2, -b.d / 2 - d2), at(b.w / 2 + d2, b.d / 2 + d2), at(-b.w / 2 - d2, b.d / 2 + d2)];
+        const outer = ring(cx), corners = ring(0), inner = ring(-th), step2 = ring(cx * .5);
         for (let k = 0; k < 4; k++) {
           const o0 = outer[k], o1 = outer[(k + 1) % 4], a0 = corners[k], a1 = corners[(k + 1) % 4], i0 = inner[k], i1 = inner[(k + 1) % 4];
           wallQ(par, o0, o1, cy, b.h + ph, pc, 1); wallQ(par, i0, i1, b.h, b.h + ph, pi, -1);
           flatBoth(par, a0, a1, o1, o0, cy, pc);      // underside of the cornice
           par.flat(o0, o1, i1, i0, b.h + ph, cc);
+          if (core) { const s0 = step2[k], s1 = step2[(k + 1) % 4]; wallQ(par, s0, s1, cy - .32, cy, pc, 1); flatBoth(par, a0, a1, s1, s0, cy - .32, pc); }   // a second, smaller step under it
         }
       }
       if (core && ph && F.hw > 3) {   // downtown: an old-style false front, the street wall carried up above the roof, stepped up in the middle
@@ -1397,6 +1878,26 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
         for (let k = 0; k < 2 + Math.floor(hr(40) * 4); k++) { const p = at((hr(41 + k) - .5) * (b.w - 3), (hr(51 + k) - .5) * (b.d - 3)); bits.push([p[0], b.h, p[1], .3, .6 + hr(61 + k) * .6, .3, ry, .45]); }
         if (hr(70) < .55) { const p = at((hr(71) - .5) * (b.w - 3), (hr(72) - .5) * (b.d - 3)); dishes.push([p[0], b.h, p[1], hr(73) * 6.28, 1 + hr(74) * .5]); }
         if (b.kind === 'big') for (let x = -b.w / 2 + 8; x < b.w / 2 - 6; x += 12) for (let z = -b.d / 2 + 8; z < b.d / 2 - 6; z += 14) { const p = at(x, z); bits.push([p[0], b.h, p[1], 2.4, .25, 2.4, ry, -1]); }
+      }
+      if (ph) {   // more on the roof: a stair bulkhead on taller buildings or a roof hatch, scuppers and downspouts down the back wall, a restaurant's kitchen fans
+        const P = (n2, t2) => [b.x + F.n[0] * n2 + F.t[0] * t2, b.z + F.n[1] * n2 + F.t[1] * t2], yawT = Math.atan2(-F.t[1], F.t[0]);
+        if (b.h > 9 && b.kind !== 'big' && F.hw > 5 && F.hf > 5) {   // the stair to the roof: a small box with a door
+          const bt = (hr(143) < .5 ? -1 : 1) * (F.hw - 3.2), bn = -F.hf + 2.6, bp = P(bn, bt);
+          dummy.position.set(bp[0], b.h, bp[1]); dummy.rotation.set(0, ry, 0); dummy.scale.set(3.4, 2.9, 3.4); dummy.updateMatrix(); bm.setMatrixAt(bi, dummy.matrix); bm.setColorAt(bi, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); wallA[bi] = c[3]; info.set([1, b.h + 2.9, b.tone, 2], bi * 4); bi++;
+          boxesC.push([bp[0], b.h + 2.9, bp[1], 3.6, .1, 3.6, ry, .5, .5, .5]);
+          const dp = P(bn + 1.72, bt); boxesC.push([dp[0], b.h, dp[1], 1, 2.1, .05, yawT, .34, .35, .37]);
+        } else if (b.kind !== 'big' && F.hw > 3 && F.hf > 3) { const hp2 = P(-F.hf + 2, (hr(144) - .5) * F.hw); boxesC.push([hp2[0], b.h, hp2[1], .95, .32, .95, yawT, .52, .53, .52]); }
+        if (!core) for (const sd of [-1, 1]) {   // a scupper through the parapet, its collector box, the downspout
+          const t2 = sd * (F.hw - 1.2), cpt = P(-F.hf - .14, t2), dpt = P(-F.hf - .08, t2), dcol = [.42, .4, .37];
+          boxesC.push([cpt[0], b.h - .55, cpt[1], .4, .45, .28, yawT, ...dcol], [dpt[0], .05, dpt[1], .13, b.h - .55, .13, yawT, ...dcol]);
+        }
+        if (b.biz && (b.biz.t === 'diner' || b.biz.t === 'cafe')) for (let k = 0, nk = 1 + (hr(145) < .5 ? 1 : 0); k < nk; k++) { const fp = P(-F.hf * .3 + k * 2.2, (hr(146 + k) - .5) * F.hw); whirly.push([fp[0], b.h - .05, fp[1], 2.1, 1.4]); }   // kitchen exhaust fans
+        if (b.kind === 'shop' && !core && F.hw > 9) for (let k = 0, nT = F.hw > 16 ? 2 : 1; k < nT; k++) {   // a raised tower over a bay of the strip centre, capped with a little hip roof
+          const tt = nT > 1 ? (k - .5) * F.hw * .95 : (hr(147) - .5) * F.hw * .6, tw = 6.2, td = 3.6, y0 = 3.45, y1 = b.h + ph + 1.5 + hr(148) * .9, tp = P(F.hf + .45 - td / 2, tt);
+          dummy.position.set(tp[0], y0, tp[1]); dummy.rotation.set(0, Math.atan2(-F.t[1], F.t[0]), 0); dummy.scale.set(tw, y1 - y0, td); dummy.updateMatrix(); bm.setMatrixAt(bi, dummy.matrix); bm.setColorAt(bi, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); wallA[bi] = c[3]; info.set([3, y1, b.tone, 2], bi * 4); bi++;
+          const trc = [[.6, .33, .22], [.22, .32, .27], [.36, .36, .38]][Math.floor(hr(149) * 3)], ttc = [.88, .87, .84];
+          dummy.position.set(tp[0], y1, tp[1]); dummy.scale.set(tw + 1, 1.7, td + 1); dummy.updateMatrix(); rm.setMatrixAt(ri, dummy.matrix); col.setRGB(ttc[0], ttc[1], ttc[2], THREE.SRGBColorSpace); rTrim.set([col.r, col.g, col.b], ri * 3); rm.setColorAt(ri++, col.setRGB(trc[0], trc[1], trc[2], THREE.SRGBColorSpace));
+        }
       }
       // shopfront canopy along the street side of stores and town-centre buildings
       if ((b.kind === 'shop' || b.kind === 'big' || core) && F.hw > 4 && !(b.biz && b.biz.t === 'church')) {
@@ -1438,10 +1939,15 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     doors.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[4], 0); dummy.scale.set(q[2], q[3], 1); dummy.updateMatrix(); dm.setMatrixAt(i, dummy.matrix); dm.setColorAt(i, q[5] ? col.setRGB(.25 + (i % 3) * .1, .16, .1, THREE.SRGBColorSpace) : col.setRGB(.93, .92, .88, THREE.SRGBColorSpace)); });
     dm.receiveShadow = true; g.add(dm);
   }
-  if (chim.length) {
-    const cm = new THREE.InstancedMesh(box, M.chimney || (M.chimney = new THREE.MeshStandardMaterial({ color: 0x9c8f80, roughness: .95 })), chim.length);
-    chim.forEach((q, i) => { dummy.position.set(q[0], 0, q[1]); dummy.rotation.set(0, q[5], 0); dummy.scale.set(q[2], q[3], q[4]); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); });
-    cm.castShadow = true; cm.receiveShadow = true; g.add(cm);
+  // on the pitched roofs: round pipes (plumbing vents, flues and their rain caps) and whirlybird turbines, baked into one mesh (one draw for them all)
+  if (!M.bits) M.bits = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, metalness: .3 });
+  if (pipes.length || whirly.length) {
+    const kit = new Geo(true), pg = M.pipeGeo || (M.pipeGeo = new THREE.CylinderGeometry(.5, .5, 1, 8).translate(0, .5, 0));
+    const wg = M.whirlyGeo || (M.whirlyGeo = mergeGeometries([new THREE.CylinderGeometry(.13, .15, .2, 10).translate(0, .1, 0), new THREE.SphereGeometry(.2, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, .95, 1).translate(0, .2, 0), new THREE.CylinderGeometry(.2, .2, .12, 12, 1, true).translate(0, .26, 0)]));
+    for (const q of pipes) { col.setRGB(q[5], q[6], q[7], THREE.SRGBColorSpace); bake(kit, pg, q[0], q[1], q[2], q[3], q[4], q[3], [col.r, col.g, col.b]); }
+    col.setRGB(.74, .75, .76, THREE.SRGBColorSpace); for (const q of whirly) bake(kit, wg, q[0], q[1], q[2], q[3] || 1, q[4] || 1, q[3] || 1, [col.r, col.g, col.b]);   // (scaled up: a kitchen's exhaust fan)
+    const km = new THREE.Mesh(kit.build(), M.kit || (M.kit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35 })));
+    km.castShadow = Q.shadows > 1; km.receiveShadow = true; g.add(km);
   }
   // lots: parking, parks, yards
   const fuel = [], bollards = [];
@@ -1681,10 +2187,10 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
       // the back yard's extent (for the family dog), and the front lawn (for the sprinklers)
       { const c1 = q(-(hf + bk) / 2, 0); yards.push({ bid: b.id, x: c1[0], z: c1[1], fx: fxv, fz: fzv, hd: (bk - hf) / 2 - .8, hw: half - .8 });
         if (len > 2.5) { const c2 = q(hf + len / 2, -(b.tone < .5 ? -1 : 1) * Math.max(0, hp - 2.9) * 0 - (b.tone < .5 ? -1 : 1) * half * .45); lawns.push({ bid: b.id, x: c2[0], z: c2[1], r: Math.min(len / 2, half * .45) }); } }
-      // small things round the house: an AC unit on the side, downspouts at the corners, a hose reel, a basketball hoop on some driveways, a kid's bike on the lawn
+      // small things round the house: an AC unit on the side, the electric meter, a hose reel, a basketball hoop on some driveways, a kid's bike on the lawn
       { const yh = k => (((b.id + 3) * 2246822519 ^ k * 3266489917) >>> 0) % 1000 / 1000, ang = Math.atan2(-fzv, fxv), sd2 = b.tone < .5 ? 1 : -1;
         const ac = q(-hf * .4, sd2 * (hp + .55)); boxesC.push([ac[0], 0, ac[1], .85, .8, .85, ang, .78, .78, .76], [ac[0], .8, ac[1], .75, .04, .75, ang, .2, .2, .2]);
-        for (const [t2, s2] of [[hf - .05, hp - .05], [hf - .05, -hp + .05], [-hf + .05, hp - .05], [-hf + .05, -hp + .05]]) { const dp = q(t2, s2); boxesC.push([dp[0], 0, dp[1], .1, b.h + (tall(b) ? 2.7 : 0) - .1, .1, ang, .9, .9, .88]); }
+        { const mt = q(-hf * .05, sd2 * (hp + .07)), cd2 = q(-hf * .05, sd2 * (hp + .035)), hh = b.h + (tall(b) ? 2.7 : 0); boxesC.push([mt[0], 1.25, mt[1], .3, .42, .14, ang, .64, .66, .64], [cd2[0], 1.67, cd2[1], .05, hh - 1.75, .05, ang, .62, .63, .62]); }   // the electric meter, its conduit up to the eave
         const hr2 = q(hf + .2, -sd2 * (hp - .6)); boxesC.push([hr2[0], 0, hr2[1], .5, .55, .25, ang, .2, .45, .25]);
         if (yh(1) < .22 && len > 6) { const hp2 = q(hf + len - 1.2, (b.tone < .5 ? -1 : 1) * (Math.max(0, hp - 2.9) + 2.9)); hoops.push([hp2[0], hp2[1], ang + Math.PI]); }
         if (yh(2) < .18 && len > 3) { const bp = q(hf + len * .5, -(b.tone < .5 ? -1 : 1) * half * .5); boxesC.push([bp[0], .02, bp[1], 1.6, .5, .08, ang + yh(3) * 3, ...[[.8, .1, .1], [.1, .3, .8], [.9, .6, .1]][Math.floor(yh(4) * 3)]]); }
@@ -1836,8 +2342,8 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   }
   if (boxesC.length) {   // odds and ends: dock pads, trailers and their cabs, dumpsters, an ice chest and an air pump
     const xm = new THREE.InstancedMesh(box, M.oddsMat || (M.oddsMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .65, metalness: .15 })), boxesC.length);
-    boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(0, q[6], 0); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });
-    dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
+    boxesC.forEach((q, i) => { dummy.position.set(q[0], q[1], q[2]); dummy.rotation.set(q[10] || 0, q[6], 0, 'YXZ'); dummy.scale.set(q[3], q[4], q[5]); dummy.updateMatrix(); xm.setMatrixAt(i, dummy.matrix); xm.setColorAt(i, col.setRGB(q[7], q[8], q[9], THREE.SRGBColorSpace)); });   // (q[10]: tipped back on a roof's slope)
+    dummy.rotation.set(0, 0, 0, 'XYZ'); dummy.scale.set(1, 1, 1); xm.castShadow = true; xm.receiveShadow = true; g.add(xm);
   }
   if (parked.length) {   // in parking lots and on driveways: a mix of sedans, SUVs, pickups, hatchbacks and vans (by where it stands)
     const looks = Object.keys(carGeos), by = {};

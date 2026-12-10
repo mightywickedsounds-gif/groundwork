@@ -76,7 +76,8 @@ sun.castShadow = Q.shadows > 0;
 if (Q.shadow) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); }
 sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
 const U = { uWind: { value: 0 }, uDry: { value: 0 }, uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 },
-  uWet: { value: 0 }, uPud: { value: 0 }, uRainA: { value: 0 } };   // (the water on the ground: weather.js)
+  uWet: { value: 0 }, uPud: { value: 0 }, uRainA: { value: 0 },   // (the water on the ground: weather.js)
+  uSun: { value: new THREE.Vector4(0, 1, 0, 0) } };   // (toward the sun or moon, and how strong its light is: shadows inside window recesses)
 const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
@@ -463,6 +464,8 @@ function tileUp(G, pick, small) {
     for (const idx of cells.values()) {
       const t = new THREE.InstancedMesh(shareGeo(m.geometry, G), m.material, idx.length);   // (each tile its own geometry object over the same buffers: the graphics driver keeps one setup per tile instead of redoing it for every tile, every frame)
       idx.forEach((i, j) => { t.instanceMatrix.array.set(e.subarray(i * 16, i * 16 + 16), j * 16); if (ic) t.setColorAt(j, _tc.fromArray(ic.array, i * 3)); });
+      if (m.userData.tileAttrs) for (const k in m.geometry.attributes) { const a = m.geometry.attributes[k]; if (!a.isInstancedBufferAttribute) continue;   // (its own per-instance values, e.g. a roof's trim colour: the tile's share of them)
+        const n = a.itemSize, arr = new a.array.constructor(idx.length * n); idx.forEach((i, j) => arr.set(a.array.subarray(i * n, i * n + n), j * n)); t.geometry.setAttribute(k, new THREE.InstancedBufferAttribute(arr, n)); }
       t.castShadow = m.castShadow; t.receiveShadow = m.receiveShadow; t.customDepthMaterial = m.customDepthMaterial; t.renderOrder = m.renderOrder;
       t.computeBoundingSphere(); m.add(t); if (sm) lod.push(t);
     }
@@ -974,10 +977,28 @@ function parade(ev, t, person) {
 }
 const reflGeo = new THREE.BoxGeometry(.11, .025, .11), reflMatW = new THREE.MeshBasicMaterial({ color: 0xcfd3d6, toneMapped: false }), reflMatY = new THREE.MeshBasicMaterial({ color: 0xd8b23a, toneMapped: false });
 const ruralE = e => city && !city.inCity(e.cx, e.cz) && !city.inCity(e.pts[0][0], e.pts[0][1]) && !city.inCity(e.pts[e.pts.length - 1][0], e.pts[e.pts.length - 1][1]);   // a country road
+// buildings and lots, for the roads' drawing (a roundabout's flared corners keep their sidewalks clear of them): a 24 m grid
+function keepOut() {
+  if (!city) return null;
+  const G = new Map(), put = (x, z, hw, hd, rot) => { const r = Math.hypot(hw, hd), q = [x, z, hw, hd, Math.cos(rot), Math.sin(rot)];
+    for (let i = Math.floor((x - r) / 24); i <= Math.floor((x + r) / 24); i++) for (let j = Math.floor((z - r) / 24); j <= Math.floor((z + r) / 24); j++) { const k = i * 100003 + j; let c = G.get(k); if (!c) G.set(k, c = []); c.push(q); } };
+  for (const b of city.buildings) put(b.x, b.z, b.w / 2 + .6, b.d / 2 + .6, b.rot || 0);
+  for (const l of city.lots) put(l.x, l.z, l.w / 2 + .2, l.d / 2 + .2, l.rot || 0);
+  return (x, z) => { const c = G.get(Math.floor(x / 24) * 100003 + Math.floor(z / 24)); if (c) for (const q of c) { const dx = x - q[0], dz = z - q[1]; if (Math.abs(dx * q[4] + dz * q[5]) < q[2] && Math.abs(-dx * q[5] + dz * q[4]) < q[3]) return true; } return false; };
+}
+// what stands round each roundabout drawn with flared corners: when it changes, the corners are worked out again
+function ringSig() {
+  const R = roadsG && roadsG.userData.rings; if (!city || !R || !R.laid.length) return '';
+  let s = ''; for (const id of R.laid) { const c = net.ringCenter(id); if (!c) continue; const r = net.ringR(id) + 30;
+    for (const b of city.buildings) if (Math.abs(b.x - c[0]) < r + b.w && Math.abs(b.z - c[1]) < r + b.w) s += b.id + ',';
+    for (const l of city.lots) if (Math.abs(l.x - c[0]) < r + l.w && Math.abs(l.z - c[1]) < r + l.w) s += 'l' + Math.round(l.x * 10) + ':' + Math.round(l.z * 10) + ','; s += '|'; }
+  return s;
+}
 function rebuildRoads() {
   if (net.built !== net.ver) net.rebuild();
   updateCorridors();
-  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges, sites: siteMap() });
+  disposeGroup(roadsG); roadsG = buildRoads(net, M, { lights: true, coreR: city ? city.coreR : 0, rural: ruralE, day: S ? S.time / DAY : 0, school: net.schoolEdges, sites: siteMap(), keep: keepOut() });
+  roadsG.userData.ringSig = ringSig();
   for (const j of builds) if (j.kind === 'road') revealBuild(j);   // (a road being built: only what its crews have done so far)
   buildWork(); buildSchoolZone();
   if (railG) { disposeGroup(railG.group); railG = null; }
@@ -1105,6 +1126,7 @@ function treeCheck() {
 }
 function rebuildCity() {
   if (life) life.sync();
+  if (roadsG && roadsG.userData.rings && roadsG.userData.rings.laid.length && ringSig() !== roadsG.userData.ringSig) rebuildRoads();   // (a building or lot came or went by a roundabout)
   if (sceneryG && sceneryG.userData.signMat) { sceneryG.userData.signMat.map.dispose(); sceneryG.userData.signMat.dispose(); }
   if (sceneryG && sceneryG.userData.bladeTex) sceneryG.userData.bladeTex.dispose();
   if (sceneryG && sceneryG.userData.pylonMat) { sceneryG.userData.pylonMat.map.dispose(); sceneryG.userData.pylonMat.dispose(); }
@@ -1128,7 +1150,7 @@ function rebuildCity() {
   disposeGroup(cityG); builtMonth = dateOf(S.time).month; cityG = buildCity(city, M, U, Q, parkedGeos, { wild: city.wild().filter(t => (!countryG.userData.inLake || !countryG.userData.inLake(t[0], t[1], 3)) && !(railG && nearRail(t[0], t[1], 7))).concat(countryG.userData.trees || []), more: sceneryG.userData.trees, treeOK: (treeOKfn = treeCheck()), net, hide, month: builtMonth });
   // the town's trees, fences, shrubs, lawns and the like go into map tiles too, so what's off screen (or outside the
   // shadow's reach) isn't drawn; not the garage doors (they move) or anything with its own per-building data
-  { tileUp(cityG, m => m !== cityG.userData.doorMesh && (m.userData.parked || !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute)), () => false);
+  { tileUp(cityG, m => m !== cityG.userData.doorMesh && (m.userData.parked || m.userData.tileAttrs || !Object.values(m.geometry.attributes).some(a => a.isInstancedBufferAttribute)), () => false);
     const L = cityG.userData.treeLOD; if (L) for (const t of L.slice()) for (const c of t.m.children) if (c.isInstancedMesh) L.push({ m: c, full: c.geometry, lite: shareGeo(t.lite, cityG) }); }
   buildSites();
   const LL = cityG.userData.lotLights;   // parking lot lights: a glowing head and a pool of light at night
@@ -2750,6 +2772,7 @@ function lighting(hour, t = performance.now() / 1000) {
   if (goldK > 0) sun.color.lerp(GOLD_C, .4 * goldK);   // (the title: a deeper evening gold)
   // shadows: never from a sun lower than ~10 degrees (endless shadows); the moon at night
   if (night > .5) lightDir.copy(moonDir); else lightDir.set(sunDir.x, Math.max(.18, sunDir.y), sunDir.z).normalize();
+  U.uSun.value.set(lightDir.x, lightDir.y, lightDir.z, Math.min(1, sun.intensity / 3.7) * (1 - night));
   if (csm) { csm.lightDirection.copy(lightDir).negate(); for (const l of csm.lights) { l.intensity = sun.intensity; l.color.copy(sun.color); } sun.visible = false; }
   sun.position.set(cam.x + lightDir.x * 700, lightDir.y * 700, cam.z + lightDir.z * 700);
   sun.target.position.set(cam.x, 0, cam.z);
@@ -3655,7 +3678,7 @@ window.FT = {
   dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
-  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get water() { return water; }, get lightning() { return lightning; }, get FOG() { return FOG; }, GF, get glints() { return glints; }, get spray() { return spray; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
+  get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get water() { return water; }, get lightning() { return lightning; }, get FOG() { return FOG; }, GF, get glints() { return glints; }, get spray() { return spray; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, get roadsG() { return roadsG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
   // roads being built (round 56): each job's clock, its edges, how much of each piece shows, the machines and cones out
   get builds() { return builds; }, finishBuilds, get dust() { return dust; }, JOB, LJOB, set buildHold(v) { buildHold = v; }, undo,
   buildState() {
