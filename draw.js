@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ONEWAY_W, WALK_W, LANE_W, along, halfW, laneOff, rng, closestOnPoly, edgeH, FLAT, HUMP_H, HUMP_L } from './net.js';
 import { frame as FR, layout as LAYOUT, entries as ENTRIES, pumpZone } from './parking.js';
+import { WET } from './weather.js';
 
 
 const Y_ROAD = .03, Y_WALK = .16, Y_MARK = .045;
@@ -115,19 +116,42 @@ float pn1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); 
 export const CLOUD = `uniform float uTime; uniform float uCloudSh; uniform float uCover; uniform float uLeaf;
 float csh(vec2 p) { vec2 q = p / 480. + vec2(uTime * .0085, uTime * .003);
   float n = pn1(q) * .6 + pn1(q * 2.3 + 3.1) * .3 + pn1(q * 5.3 + 7.) * .1; return smoothstep(.64 - uCover * .2, .8 - uCover * .14, n) * uCloudSh; }`;
-let CU = null;   // the shared uniforms (time, cloud shadow strength)
-export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.uniforms.uCloudSh = CU.uCloudSh; sh.uniforms.uCover = CU.uCover; sh.uniforms.uLeaf = CU.uLeaf || { value: 0 }; } }
-function patchy(m, amt, scale = 14, tint = '') {
+let CU = null;   // the shared uniforms (time, cloud shadow strength, how wet the ground is)
+const ZERO = { value: 0 };
+export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.uniforms.uCloudSh = CU.uCloudSh; sh.uniforms.uCover = CU.uCover; sh.uniforms.uLeaf = CU.uLeaf || ZERO; sh.uniforms.uWet = CU.uWet || ZERO; sh.uniforms.uPud = CU.uPud || ZERO; sh.uniforms.uRainA = CU.uRainA || ZERO; } }
+// A ground surface in the rain (weather.js's water map): darker and glossy where it's wet, mirror-flat and darker still in
+// the puddles, with rain rings on the standing water close up. w = { dark (colour wet), pdark (in a puddle), gloss
+// (roughness wet), bias (+ dries sooner), pb (+ more puddles; -1 none) }, the last two as GLSL (they may use the shader's
+// own values). The water lies where the world-space map says, so the paint and the road under it agree.
+function wetCode(w) {
+  return {
+    col: `vec2 wq = wetAt(vPw, ${w.bias || '0.'}, ${w.pb || '0.'}); diffuseColor.rgb *= mix(1., ${(w.dark ?? .5).toFixed(2)}, wq.x) * mix(1., ${(w.pdark ?? .7).toFixed(2)}, wq.y);`,
+    rough: `roughnessFactor = mix(roughnessFactor, ${(w.gloss ?? .2).toFixed(2)}, wq.x); roughnessFactor = mix(roughnessFactor, .03, wq.y);`,
+    norm: `{ float wfp = length(fwidth(vPw)); if (wq.y > 0.) { vec2 rg = uRainA > 0. ? rings(vPw, uTime) * uRainA * (1. - smoothstep(.025, .07, wfp)) : vec2(0.);
+        normal = normalize(mix(normal, normalize(mat3(viewMatrix) * normalize(vec3(-rg.x * .45, 1., -rg.y * .45))), wq.y)); } }`,
+    spec: `material.specularColor = mix(material.specularColor, vec3(.035), wq.y);`,
+    env: `#if defined( RE_IndirectSpecular )\n radiance *= 1. + wq.y * .7 + wq.x * .15;\n#endif`,
+  };
+}
+function patchy(m, amt, scale = 14, tint = '', wet = null) {
+  const W = wet && wetCode(wet);
   m.onBeforeCompile = sh => {
     cloudUniforms(sh);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPw;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vPw = (modelMatrix * vec4(transformed, 1.)).xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPw;\n' + PATCHY + CLOUD)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPw;\n' + PATCHY + CLOUD + (W ? WET : ''))
       .replace('#include <map_fragment>', `#include <map_fragment>
         { float n = pn1(vPw / ${scale.toFixed(1)}) * .65 + pn1(vPw / ${(scale / 3.7).toFixed(2)}) * .35; diffuseColor.rgb *= (1. + (n - .5) * ${amt.toFixed(2)}) * (1. - csh(vPw) * .45); ${tint} }`);
+    if (W) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + W.col)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + W.rough)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + W.norm)
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + W.spec)
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + W.env);
   };
-  m.customProgramCacheKey = () => 'patchy' + amt + scale + tint;
+  m.customProgramCacheKey = () => 'patchy' + amt + scale + tint + (wet ? JSON.stringify(wet) : '');
   return m;
 }
+// how each surface takes the rain
+const WET_ROAD = { dark: .4, pdark: .55, gloss: .26 }, WET_CONC = { dark: .7, pdark: .75, gloss: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, gloss: .3, bias: '.1' };
 export function makeMaterials(maxAniso = 8, U = null) {
   if (U) CU = U;
   const A = Math.min(8, maxAniso);
@@ -142,7 +166,8 @@ export function makeMaterials(maxAniso = 8, U = null) {
          float cr = (1. - smoothstep(.012, .028, abs(cn - .5) / max(cg, .02))) * step(.55, pn1(vPw / 3.1 + 7.)) * step(.03, cg);   // a thin line where the noise crosses the middle, in short pieces
          diffuseColor.rgb *= 1. - cr * zone * .3;
          vec2 cc = floor(vPw / 13.), ff = fract(vPw / 13.); float hh = ph1(cc + 4.);
-         if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); } }`),
+         if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); } }`,
+      { ...WET_ROAD, bias: 'wTrk * .22' }),   // (the wheel paths dry first: the tyres wring them out)
     // sidewalks: poured concrete in 1.5 m panels (tooled joints, broom finish), each panel a slightly different shade, a little dirt
     walk: patchy(new THREE.MeshStandardMaterial({ map: walkTex(true), roughness: .93, color: 0xd6d3cc }), .16, 11,
       // each panel its own shade; on some a stain (spilled drinks, rust, oil from a parked bike), on some a crack across
@@ -150,11 +175,11 @@ export function makeMaterials(maxAniso = 8, U = null) {
          diffuseColor.rgb *= .94 + ph1(pc + 3.7) * .1;
          if (hh > .82) { vec2 sc = vec2(ph1(pc + 1.3), ph1(pc + 2.9)) * .5 + .25; float d = length((pf - sc) * vec2(1., 1.3)) + (pn1(vPw * 2.3) - .5) * .12; diffuseColor.rgb *= 1. - (.1 + .1 * ph1(pc + 4.)) * smoothstep(.22, .04, d); }
          if (hh < .11) { float a = (ph1(pc + 6.) - .5) * 1.4, y = .25 + .5 * ph1(pc + 5.) + (pf.x - .5) * a + (pn1(vPw * 9.) - .5) * .06; diffuseColor.rgb *= 1. - .5 * (1. - smoothstep(.006, .016, abs(pf.y - y))); }
-         if (hh > .11 && hh < .15) { float x = .2 + .6 * ph1(pc + 8.) + (pn1(vPw * 7.) - .5) * .08; diffuseColor.rgb *= 1. - .45 * (1. - smoothstep(.006, .016, abs(pf.x - x))) * step(pf.y, .7); } }`),
+         if (hh > .11 && hh < .15) { float x = .2 + .6 * ph1(pc + 8.) + (pn1(vPw * 7.) - .5) * .08; diffuseColor.rgb *= 1. - .45 * (1. - smoothstep(.006, .016, abs(pf.x - x))) * step(pf.y, .7); } }`, WET_CONC),
     curb: new THREE.MeshStandardMaterial({ color: 0xb4b1a8, roughness: .9 }),
-    mark: patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5),   // paint a little worn
-    markY: patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5),
-    lot: patchy(new THREE.MeshStandardMaterial({ map: lotMap, roughness: .9, color: 0xa6a4a0 }), .4, 9),
+    mark: patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, '', WET_PAINT),   // paint a little worn
+    markY: patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, '', WET_PAINT),
+    lot: patchy(new THREE.MeshStandardMaterial({ map: lotMap, roughness: .9, color: 0xa6a4a0 }), .4, 9, '', WET_ROAD),
     island: new THREE.MeshStandardMaterial({ color: 0x5d7a3a, roughness: 1 }),
     pole: new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: .5, metalness: .6 }),
     tex: { brick: photo('brick', A), stone: photo('stone', A), stucco: photo('stucco', A), gravel: photo('gravel', A), shingle: photo('shingle', A), lawn: photo('lawn', A) },
@@ -162,13 +187,14 @@ export function makeMaterials(maxAniso = 8, U = null) {
   // road paint: its vertex colour says how worn it is (new: bright and whole; old: dimmer, chipped and worn through in places)
   const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
      float chip = smoothstep(.72 - wear * .26, .78 - wear * .26, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
-  M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
-  M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR);
+  M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
+  M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
   // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
   { const pa = M.asphalt.onBeforeCompile;
     M.asphalt.onBeforeCompile = sh => { pa(sh);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vRoad;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vRoad = aRoad;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoad;').replace('#include <color_fragment>', `#include <color_fragment>
+        float wTrk = 0.;
         { float ageF = vRoad.x, mode = vRoad.y;
           diffuseColor.rgb *= mix(.5, 1., ageF);
           if (mode > .1 && mode < .9) {
@@ -176,7 +202,7 @@ export function makeMaterials(maxAniso = 8, U = null) {
             if (mode < .35) x = mod(abs(lat), 3.5) - 1.75;
             else if (mode < .6) x = abs(lat) < 1.75 ? 9. : mod(abs(lat) - 1.75, 3.5) - 1.75;
             else x = mod(lat, 3.5) - 1.75;
-            float wt = (1. - smoothstep(.14, .42, abs(abs(x) - .86))) * (.6 + .4 * pn1(vPw * .7));
+            float wt = (1. - smoothstep(.14, .42, abs(abs(x) - .86))) * (.6 + .4 * pn1(vPw * .7)); wTrk = wt;
             float od = (1. - smoothstep(.08, .36, abs(x))) * smoothstep(.35, .75, pn1(vPw * 1.9) * .6 + pn1(vPw * 5.) * .4);
             diffuseColor.rgb *= (1. - .11 * wt * (.3 + .7 * ageF)) * (1. - .2 * od * ageF) * (1. - .3 * vRoad.z * (1. - smoothstep(.3, 1.4, abs(x))) * smoothstep(.3, .7, pn1(vPw * 1.3)) * (.3 + .7 * ageF));
             // utility work: a trench cut across the road now and then (darker, newer asphalt with sealed edges), a long one
@@ -192,7 +218,7 @@ export function makeMaterials(maxAniso = 8, U = null) {
     };
     M.asphalt.customProgramCacheKey = () => 'asphalt-aged'; }
   // the same concrete for slabs laid out in world space (house driveways, decks), and a plain one with no joints (gutters, curbs)
-  M.slab = patchy(new THREE.MeshStandardMaterial({ map: (() => { const t = M.walk.map.clone(); t.repeat.set(10 / 1.5, 10 / 1.5); t.needsUpdate = true; return t; })(), roughness: .93, color: 0xd6d3cc }), .2, 9);
+  M.slab = patchy(new THREE.MeshStandardMaterial({ map: (() => { const t = M.walk.map.clone(); t.repeat.set(10 / 1.5, 10 / 1.5); t.needsUpdate = true; return t; })(), roughness: .93, color: 0xd6d3cc }), .2, 9, '', WET_CONC);
   M.plainMap = walkTex(false);
   // mown lawns (yards, grass strips, islands): the same grass as the fields, a little greener and finer (watered and cut)
   M.tex.grass = (() => { const t = TL.load('assets/grass.jpg'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = A; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(1.1, 1.1); return t; })();
@@ -623,7 +649,7 @@ export function buildRoads(net, M, opt = {}) {
       stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilFail: THREE.ReplaceStencilOp })));
     m.renderOrder = -10; m.frustumCulled = false; g.add(m);
   }
-  if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4)));
+  if (RA.p.length) add(RA, M.ramp || (M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC)));
   g.userData.reflectors = reflectors; g.userData.joints = joints;
   if (joints.length) {   // the joints: dark steel finger plates across the deck
     const jm = new THREE.InstancedMesh(M.jointGeo || (M.jointGeo = new THREE.BoxGeometry(.32, .02, 1)), M.jointMat || (M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 })), joints.length), d = new THREE.Object3D();
@@ -631,7 +657,7 @@ export function buildRoads(net, M, opt = {}) {
   }
   add(A, M.asphalt); add(W, M.walk); add(K, M.curb); add(MK, M.roadMark); add(MY, M.roadMarkY); add(IS, M.island);
   add(PW, M.parkway || (M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5)));
-  if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6)));
+  if (SH.p.length) add(SH, M.shoulder || (M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD)));
   if (GR.p.length) add(GR, M.gravelEdge || (M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3)));
   if (TP.p.length) add(TP, M.tactile || (M.tactile = (() => {   // truncated domes: a grid of little bumps on yellow
     const S = 64, cv2 = document.createElement('canvas'); cv2.width = cv2.height = S; const g2 = cv2.getContext('2d'); g2.fillStyle = '#d9a514'; g2.fillRect(0, 0, S, S);
@@ -642,8 +668,10 @@ export function buildRoads(net, M, opt = {}) {
     // a soft shadow in the corner where the gutter meets the curb; fallen leaves and grit collect there (more in autumn)
     `{ float cv = clamp(vMapUv.y, 0., 1.); diffuseColor.rgb *= 1. - .38 * smoothstep(.35, 1., cv);
        vec2 lc = floor(vPw * 6.), lp = fract(vPw * 6.) - .5; float lh = ph1(lc + 1.7), dens = (.06 + uLeaf * .55) * smoothstep(.2, .95, cv) * (.35 + pn1(vPw / 5.));
-       if (lh < dens && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`)));
-  add(CT, M.curbTop || (M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3)));
+       if (lh < dens && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`,
+    // (the rain runs off the road into the gutter: it stays wet longest there, with water standing along the curb)
+    { dark: .62, pdark: .7, gloss: .16, bias: '-.25 * clamp(vMapUv.y, 0., 1.)', pb: '.34 * smoothstep(.2, 1., clamp(vMapUv.y, 0., 1.)) - .04' })));
+  add(CT, M.curbTop || (M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3, '', { dark: .74, gloss: .35, pb: '-1.' })));
   // the grates and covers: small textured plates just above the road
   const plate = (list, w, dd, key, draw) => {
     if (!list.length) return;
@@ -2118,23 +2146,71 @@ export function readGLB(buf, each) {
   for (const ni of json.scenes[json.scene || 0].nodes) visit(ni, null);
 }
 const joinParts = parts => { const out = {}; for (const [look, gs] of Object.entries(parts)) { const g = mergeGeometries(gs); g.computeBoundingSphere(); out[look] = g; } return out; };
+// Wipers: the blades modelled on each car's cowl (material 'trim', across the foot of the windscreen) are found here and
+// given their pivot and the slope of the glass (aWh = pivot, 10 + rake; 20 + rake on the back window), so the shader can
+// sweep them across the glass (aWheel.z = where the wipers are in their cycle, from game.js). The model's own blades sit
+// at WIPE[look] (x, height, slope of the windscreen in radians up from flat, as measured off the model's glass);
+// hatchbacks, SUVs and police cars also get a wiper on the back window (WIPE_R: pivot x, height, slope, blade length:
+// short enough to stay on the glass standing straight up).
+const WIPE = { car: [1.08, .99, .6], hatch: [.95, .99, .65], suv: [1.15, 1.2, .72], police: [1.15, 1.2, .79], pickup: [1.14, 1.28, .95], van: [2.12, 1.35, 1.04] };
+const WIPE_R = { hatch: [-2.015, 1.146, .9, .35], suv: [-2.345, 1.33, 1.08, .43], police: [-2.395, 1.32, 1.08, .43] };
+function tagWipers(look, g) {
+  const w = WIPE[look], P = g.attributes.position, wa = g.attributes.aWh; if (!w || !P || !wa) return null;
+  const sides = [[], []], piv = [];
+  for (let i = 0; i < P.count; i++) { const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    if (Math.abs(x - w[0]) < .045 && y > w[1] - .02 && y < w[1] + .04 && Math.abs(z) < .8) sides[z < .025 ? 0 : 1].push(i); }
+  for (const L of sides) {
+    if (L.length < 4) continue;
+    let z0 = 1e9, cx = 0, cy = 0; for (const i of L) { z0 = Math.min(z0, P.getZ(i)); cx += P.getX(i); cy += P.getY(i); }
+    cx /= L.length; cy /= L.length; piv.push([cx, cy, z0 + .03]);
+    for (const i of L) wa.setXYZW(i, cx, cy, z0 + .03, 10 + w[2]);   // (pivot at the driver's end of each blade)
+  }
+  return piv.length === 2 ? piv : null;
+}
+function rearWiper(look, like) {
+  const w = WIPE_R[look]; if (!w) return null;
+  const [x, y, r, L] = w, gs = [new THREE.BoxGeometry(.024, .022, L).translate(0, 0, L / 2 + .02), new THREE.BoxGeometry(.045, .04, .06)];   // blade (resting along the bottom of the glass), the pivot cap
+  const g = mergeGeometries(gs.map(b => b.toNonIndexed())).rotateZ(r).translate(x, y, 0);   // (lying on the glass)
+  const n = g.attributes.position.count, c = new Float32Array(n * 3).fill(.022), l = new Float32Array(n).fill(7), rm = new Float32Array(n * 2), wa = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { rm.set([.55, 0], i * 2); wa.set([x, y, 0, 20 + r], i * 4); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2)); g.setAttribute('aWh', new THREE.BufferAttribute(wa, 4));
+  for (const k of Object.keys(g.attributes)) if (!like.attributes[k]) g.deleteAttribute(k);
+  for (const k of Object.keys(like.attributes)) if (!g.attributes[k]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * like.attributes[k].itemSize), like.attributes[k].itemSize));
+  return like.index ? g.setIndex([...Array(n).keys()]) : g;
+}
+// Rain on the glass: every window beads up in the rain (the shader finds which window a bit of glass is in from its
+// slope), and where a wiper has just been it's clear. The glass carries its wipers: aWh = the left front pivot (x, height,
+// z), w = 40 + the gap to the right pivot in 2 cm steps + the windscreen's slope / 2 (500: none); its colour = the back
+// wiper's pivot x, height, and its blade length in cm + the back window's slope / 10 (the glass's own colour is set in
+// the shader).
+function wetGlass(look, g, piv) {
+  const wa = g.attributes.aWh, c = g.attributes.color, F = WIPE[look], R = WIPE_R[look];
+  for (let i = 0; i < wa.count; i++) {
+    if (piv && F) wa.setXYZW(i, piv[0][0], piv[0][1], piv[0][2], 40 + Math.round((piv[1][2] - piv[0][2]) / .02) + F[2] / 2); else wa.setXYZW(i, 0, 0, 0, 500);
+    if (R) c.setXYZ(i, R[0], R[1], Math.round(R[3] * 100) + R[2] / 10); else c.setXYZ(i, 0, 0, 0);
+  }
+}
 export function glbVehicles(buf) {
-  const parts = {};
+  const parts = {}, piv = {}, glass = {};
   readGLB(buf, (look, part, prims) => {
     // wheels (parts named wheelF.. / wheelR..) carry their hub centre so the shader can spin them; F = steers
     let hub = null;
     if (/^wheel[FR]/.test(part)) { const b = new THREE.Box3(); for (const { g } of prims) { g.computeBoundingBox(); b.union(g.boundingBox); } hub = b.getCenter(new THREE.Vector3()); }
     for (const { nm, pb, g } of prims) {
       const bc = pb.baseColorFactor || [1, 1, 1, 1], n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n), rm = new Float32Array(n * 2), wa = new Float32Array(n * 4);
-      const paintIt = nm === 'paint', lk = paintIt ? 0 : LAMP[nm] || 7, rough = paintIt ? 0 : Math.max(.02, pb.roughnessFactor ?? 1), metal = pb.metallicFactor ?? 1;
+      const paintIt = nm === 'paint', lk = paintIt ? 0 : LAMP[nm] || 7, rough = paintIt ? 0 : Math.max(.02, pb.roughnessFactor ?? 1), metal = nm === 'glass' ? -1 : pb.metallicFactor ?? 1;   // (metal -1 = glass, for the rain on it)
       for (let i = 0; i < n; i++) {
         if (paintIt) c.set([1, 1, 1], i * 3); else c.set([bc[0], bc[1], bc[2]], i * 3); l[i] = lk; rm[i * 2] = rough; rm[i * 2 + 1] = metal;
         if (hub) wa.set([hub.x, hub.y, hub.z, part[5] === 'F' ? 2 : 1], i * 4);
       }
       g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2)); g.setAttribute('aWh', new THREE.BufferAttribute(wa, 4));
+      if (nm === 'trim' && !look.includes('@')) { const p = tagWipers(look, g); if (p) piv[look] = p; }
+      if (nm === 'glass' && !look.includes('@')) (glass[look] || (glass[look] = [])).push(g);
       (parts[look] || (parts[look] = [])).push(g);
     }
   });
+  for (const [look, gs] of Object.entries(glass)) for (const g of gs) wetGlass(look, g, piv[look]);
+  for (const look of Object.keys(WIPE_R)) if (parts[look]) { const g = rearWiper(look, parts[look][0]); if (g) parts[look].push(g); }
   return joinParts(parts);
 }
 // people modelled in Blender (tools/blender/people.py -> assets/models/people.glb): "walker" and "seated"; parts legL/legR/armL/armR
@@ -2198,8 +2274,8 @@ export function refit(fleet, geos) {
 export function vehicleMaterial(U, fine = true) {
   const m = fine ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .32, metalness: .35, clearcoat: .9, clearcoatRoughness: .12 }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .3, metalness: .4 });
   m.onBeforeCompile = sh => {
-    sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; attribute vec2 aRM; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec2 aWheel;\n#endif')
+    sh.uniforms.uNight = U.uNight; sh.uniforms.uTime = U.uTime; sh.uniforms.uRainA = U.uRainA || { value: 0 };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLight; attribute float aBrake; attribute vec2 aRM; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;\n#ifdef WHEELS\nattribute vec4 aWh; attribute vec3 aWheel; varying vec4 vGl; varying float vWp;\n#endif')
       .replace('#include <color_vertex>', `#include <color_vertex>
         #if defined(USE_INSTANCING_COLOR) && defined(USE_COLOR)
         if (aLight > .5) vColor.xyz = color.xyz;
@@ -2207,17 +2283,74 @@ export function vehicleMaterial(U, fine = true) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vLight = aLight; vBrake = aBrake; vOp = position; vRM = aRM;
         #ifdef WHEELS
-        if (aWh.w > .5) {   // a wheel: spin it about its axle as the car rolls; the front ones also turn with the steering
+        vGl = aWh; vWp = aWheel.z;
+        if (aWh.w > 9.5 && aWh.w < 29.5) {   // a wiper blade: swept across the glass about its pivot (the windscreen's, or the back window's, slope)
+          float rear = step(19.5, aWh.w), rk = aWh.w - 10. - 10. * rear, cr = cos(rk), sr = sin(rk);
+          vec3 u = vec3(mix(-cr, cr, rear), sr, 0.), nn = vec3(mix(sr, -sr, rear), cr, 0.);   // up the glass; out of it
+          #ifdef USE_INSTANCING
+          vec4 wq = modelMatrix * instanceMatrix * vec4(aWh.xyz, 1.);
+          #else
+          vec4 wq = modelMatrix * vec4(aWh.xyz, 1.);
+          #endif
+          float wk = max(1.9, distance(wq.xyz, cameraPosition) * .06);   // (a little chunkier than life, and never under about two pixels wide: they read from the chase camera)
+          vec3 p = transformed - aWh.xyz; float a = p.z, cu = dot(p, u) * wk, cn = dot(p, nn) * 1.5;
+          // aWheel.z = the share of each cycle spent sweeping (x 100, whole part) + how far through the cycle; 0 = off
+          float f = floor(aWheel.z) * .01, us = f > 0. ? fract(aWheel.z) / f : 2.;
+          float th = (us < 1. ? .81 - .81 * cos(us * 6.2832) : 0.) * (1. + .65 * rear), c = cos(th), s = sin(th);
+          transformed = aWh.xyz + vec3(0., 0., a * c - cu * s) + u * (a * s + cu * c) + nn * (cn + .014 * step(.01, th));
+        } else
+        if (aWh.w > .5 && aWh.w < 2.5) {   // a wheel: spin it about its axle as the car rolls; the front ones also turn with the steering
           vec3 p = transformed - aWh.xyz; float a = -aWheel.x, cs = cos(a), sn = sin(a);
           p.xy = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
           if (aWh.w > 1.5) { float st = aWheel.y, c2 = cos(st), s2 = sin(st); p.xz = vec2(p.x * c2 + p.z * s2, -p.x * s2 + p.z * c2); }
           transformed = aWh.xyz + p;
         }
         #endif`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform float uTime; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      uniform float uNight; uniform float uTime; uniform float uRainA; varying float vLight; varying float vBrake; varying vec3 vOp; varying vec2 vRM;
+      #ifdef WHEELS
+      varying vec4 vGl; varying float vWp;
+      // how long ago (in sweeps, about a second each) a wiper last went over the glass at d from its pivot: blade length L,
+      // sweeping from along the bottom of the glass (+z) up toward u, as far as th; tc = time into its cycle of C; 1e3 = never
+      float wipeT(vec3 d, vec3 u, float L, float th, float tc, float C) {
+        float a = d.z, b = dot(d, u); if (a * a + b * b > L * L || b < -.04) return 1e3;
+        float phi = atan(max(b, 0.), a); if (phi > th) return 1e3;
+        float t1 = acos(clamp(1. - 2. * phi / th, -1., 1.)) / 6.2832, t2 = 1. - t1;   // (up, and back down)
+        return tc >= t2 ? tc - t2 : tc >= t1 ? tc - t1 : tc + C - t2;
+      }
+      #endif`)
       // (models from Blender carry their own roughness and metal per part; the paint keeps the material's, with the clear coat)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (vRM.x > 0.) roughnessFactor = vRM.x;')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (vRM.x > 0.) metalnessFactor = vRM.y;')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (vRM.x > 0.) roughnessFactor = vRM.x;
+        #ifdef WHEELS
+        vec3 gdx = dFdx(vOp), gdy = dFdy(vOp);   // (worked out for every pixel: derivatives inside a branch aren't to be trusted)
+        if (vRM.y < -.5) {   // glass (its colour carries the back wiper: the glass itself is this dark tint)
+          diffuseColor.rgb = vec3(.012, .015, .02);
+          if (uRainA > 0.) {   // in the rain: beaded with drops that catch the light, clear where a wiper has just been
+            vec3 fn = normalize(cross(gdx, gdy));   // (this window's slope, from the glass itself)
+            float bead = 1., f = floor(vWp) * .01;
+            if (f > 0.) {
+              float C = 1. / f, tc = fract(vWp) * C, tw = 1e3;
+              if (fn.x > .3 && fn.y > .1 && vGl.w > 39.5 && vGl.w < 499.5) {   // the windscreen: two blades side by side
+                float q = vGl.w - 40., rk = fract(q) * 2.; vec3 u = vec3(-cos(rk), sin(rk), 0.), d = vOp - vGl.xyz;
+                tw = min(wipeT(d, u, .68, 1.62, tc, C), wipeT(d - vec3(0., 0., floor(q) * .02), u, .68, 1.62, tc, C));
+              } else if (fn.x < -.3 && fn.y > .05 && vColor.r < -.5) {   // the back window
+                float rb = fract(vColor.b) * 10.; vec3 u = vec3(cos(rb), sin(rb), 0.);
+                tw = wipeT(vOp - vec3(vColor.rg, 0.), u, floor(vColor.b) * .01 + .03, 2.67, tc, C);
+              }
+              bead = clamp(tw / (2.8 - 1.8 * uRainA), 0., 1.);   // (beads back over a second or two, sooner in a downpour)
+            }
+            // the drops: two sizes, each anywhere in its cell and its own size (no rows)
+            float dp = 0.;
+            for (int k = 0; k < 2; k++) { float sc = k == 0 ? 41. : 23.; vec3 cq = vOp * sc + float(k) * 3.7, ci = floor(cq); float hh = fract(sin(dot(ci, vec3(12.99, 78.23, 37.71))) * 43758.5);
+              float r = .1 + .17 * fract(hh * 91.7); dp = max(dp, smoothstep(r, r * .45, length(fract(cq) - .5 - (fract(hh * vec3(7.1, 13.7, 3.3)) - .5) * (.9 - 2. * r))) * step(k == 0 ? .35 : .72, hh)); }
+            dp = mix(dp, .3, smoothstep(.012, .04, length(abs(gdx) + abs(gdy))));   // (far off: an even sheen, no glitter)
+            float dr = clamp(bead * min(1., uRainA * 1.6) * (.55 + .9 * dp), 0., 1.);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.1, .11, .125), dr); roughnessFactor = mix(roughnessFactor, .45, dr);
+          }
+        }
+        #endif`)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (vRM.x > 0.) metalnessFactor = max(vRM.y, 0.);')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nif (vRM.x > 0.) material.clearcoat = 0.;\n#endif')
       // the paint: road dirt and dust splashed up the lower body and sills, a little more on the lighter colours to the eye
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -2269,7 +2402,7 @@ export function makeFleet(geos, mat, max) {
   for (const k of Object.keys(geos)) {
     const geo = geos[k].clone(), brake = new THREE.InstancedBufferAttribute(new Float32Array(max), 1); brake.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aBrake', brake);
-    const whl = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2); whl.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aWheel', whl);
+    const whl = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3); whl.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aWheel', whl);   // (roll, steer, wipers)
     const m = new THREE.InstancedMesh(geo, mat, max); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
     m.setColorAt(0, new THREE.Color(1, 1, 1));
     out[k] = m;
