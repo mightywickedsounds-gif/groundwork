@@ -39,6 +39,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
       for (const e of es) for (const sd of [1, -1]) {
         const q = FT.along(e.pts, e.cum, e.len / 2), r = [-q[3] * sd, q[2] * sd], at = k => [q[0] + r[0] * k, q[1] + r[1] * k];
         const n0 = FT.builds.length, a = at(9), z = at(140);
+        __snd.magic = 0; __snd.thump = 0;   // (counted from here: the town running at 1x may sparkle on its own, e.g. a milestone)
         FT.T.pts = []; FT.click(a[0], a[1]); FT.click(z[0], z[1]);
         if (FT.builds.length > n0) return { a, z, dir: r, e: e.id };
         FT.T.pts = [];
@@ -76,7 +77,7 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
     await shot('3-painting');
     const pt2 = await at(4.95), LM2 = pt2.jobs[0].lay;
     check(tag + ': the stop line and the crosswalk at the junction go on last', LM2.paint[0] === LM2.paint[1], JSON.stringify(LM2.paint));
-    const end = await p.evaluate(() => { const j = FT.builds[FT.builds.length - 1], ids = [...j.ids]; j.t = 5.2; FT.render(); FT.render(); const es = ids.map(id => FT.net.edges.get(id)); return { left: FT.builds.length, open: es.every(e => !e.bld), shut: FT.net.nShut, magic: __snd.magic, st: FT.buildState() }; });
+    const end = await p.evaluate(() => { const j = FT.builds[FT.builds.length - 1], ids = [...j.ids], m0 = __snd.magic; j.t = 5.2; FT.render(); FT.render(); const es = ids.map(id => FT.net.edges.get(id)); return { left: FT.builds.length, open: es.every(e => !e.bld), shut: FT.net.nShut, magic: __snd.magic - m0, st: FT.buildState() }; });
     check(tag + ': done: open to traffic, the sparkle, machines gone', end.left === 0 && end.open && end.shut === 0 && end.magic === 1 && Object.values(end.st.mesh).every(v => v === 0), JSON.stringify(end));
     await shot('4-done');
 
@@ -163,6 +164,18 @@ const TYPES = { js: 'text/javascript', mjs: 'text/javascript', jpg: 'image/jpeg'
         return { started: 1, was, left: FT.builds.length, closed: FT.net.closed.size, cones: FT.buildState().mesh.cone, magic: __snd.magic - m0 };
       }, wd.e);
       check(tag + ': undo in the middle of widening: the cones go, nothing stays closed', un && un.started && (un.was.closed > 0 || un.was.cones > 0) && un.left === 0 && un.closed === 0 && un.cones === 0 && un.magic <= 1, JSON.stringify(un));
+      // the same with lanes closed: undo back to one lane each way, widen again (a lane added each way, coned off and
+      // closed), undo while it's closed
+      const un2 = await p.evaluate(e => {
+        FT.undo(); FT.render(); FT.setTool('lanes'); const ed = FT.net.edges.get(e); if (!ed || (ed.nl || 1) !== 1) return { nl: ed && ed.nl };
+        const q = FT.along(ed.pts, ed.cum, ed.len / 2); FT.hover(q[0], q[1]); const m0 = __snd.magic, n0 = FT.builds.length; FT.click(q[0], q[1]);
+        const j = FT.builds.length > n0 ? FT.builds[FT.builds.length - 1] : null; if (!j) return { started: 0 };
+        j.t = 1; FT.render(); const was = { keys: j.keys.length, closed: FT.net.closed.size, cones: FT.buildState().mesh.cone };
+        FT.undo(); FT.render(); FT.render(); FT.setTool('');
+        const inCl = [...FT.net.lanes.values()].filter(l => l.cl).length;
+        return { started: 1, was, left: FT.builds.length, closed: FT.net.closed.size, inCl, cones: FT.buildState().mesh.cone, magic: __snd.magic - m0, nl: FT.net.edges.get(e).nl };
+      }, wd.e);
+      check(tag + ': undo while new lanes are closed: they go, nothing stays closed', un2.started && un2.was.keys >= 2 && un2.was.closed > 0 && un2.was.cones > 10 && un2.left === 0 && un2.closed === 0 && un2.inCl === 0 && un2.cones === 0 && un2.magic <= 1 && (un2.nl || 1) === 1, JSON.stringify(un2));
     }
     await ctx.close();
   }
