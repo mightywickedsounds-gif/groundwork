@@ -221,6 +221,9 @@ const SHOTS = {
     if (S.gameDay) await R.ev(h => { const L = FT.life; let d = Math.floor(FT.S.time / 480); while (L.gameOf(d) !== 19) d++; FT.S.time = d * 480 + (h - 6) / 24 * 480; FT.step(6 * 20); }, S.hour);
     const info = S.setup ? await R.ev(S.setup, S.arg) : null;
     if (info) console.log(name, 'setup', JSON.stringify(info).slice(0, 200));
+    // the clock must be running: anything that paused it on the way (a day's summary, a sign) is put away
+    const st = await R.ev(() => { const was = { speed: FT.S.speed, open: [...document.querySelectorAll('.screen.show, #daySum.show')].map(e => e.id) }; FT.tr.enter(); if (!FT.S.speed) FT.setSpeed(1); return was; });
+    if (!st.speed || st.open.length) console.log(name, 'was paused or had a sign up:', JSON.stringify(st));
     const n = S.frames, cursor = [];
     for (let i = 0; i < n + 2; i++) {   // (2 frames to settle first: buildings, shadows, instance lists)
       const k = Math.max(0, i - 2), t = n > 1 ? k / (n - 1) : 0;
