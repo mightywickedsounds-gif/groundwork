@@ -184,7 +184,7 @@ function wetCode(w) {
     rough: `roughnessFactor = mix(roughnessFactor, ${(w.wetRough ?? .2).toFixed(2)}, wq.x); roughnessFactor = mix(roughnessFactor, .03, wq.y);`,
     norm: `{ float wfp = length(fwidth(vPw)); if (wq.y > 0.) { vec2 rg = uRainA > 0. ? rings(vPw, uTime) * uRainA * (1. - smoothstep(.025, .07, wfp)) : vec2(0.);
         normal = normalize(mix(normal, normalize(mat3(viewMatrix) * normalize(vec3(-rg.x * .45, 1., -rg.y * .45))), wq.y)); } }`,
-    spec: `material.specularColor = mix(material.specularColor, vec3(.035), wq.y);`,
+    spec: `material.specularColor = mix(material.specularColor, vec3(${(w.pspec ?? .035).toFixed(3)}), wq.y);`,
     // the sky in the water, greyed a little (the film is dirty and the road under it grey: pure sky turned a wet road navy).
     // A puddle also mirrors what stands along the street: seen at a low angle it shows the dark line of trees and houses,
     // not the bright sky at the horizon (the reflections only hold the sky, which made puddles look like pale paint).
@@ -193,7 +193,7 @@ function wetCode(w) {
     // of ground in it too (round 63) the edge between mirrored sky and mirrored trees was a ragged shape fixed to the
     // ground, which at a low angle (the sky in it near white) showed as a pale patch in the gutter where a curb drops to a ramp
     env: `#if defined( RE_IndirectSpecular )\n radiance = mix(radiance, vec3(dot(radiance, vec3(.2126, .7152, .0722))), max(wq.x * .6, wq.y * .35)); radiance *= 1. + wq.y * .1 + wq.x * .15;
- if (wq.y > 0.) { vec3 pr = inverseTransformDirection(-geometryViewDir, viewMatrix); pr.y = abs(pr.y); vec2 pq = pr.xz / max(length(pr.xz), 1e-3);
+ if (${w.low ? 'false' : 'wq.y > 0.'}) { vec3 pr = inverseTransformDirection(-geometryViewDir, viewMatrix); pr.y = abs(pr.y); vec2 pq = pr.xz / max(length(pr.xz), 1e-3);
   float sk = .07 + .2 * pn1(pq * 6. + vPw / ${SKY_SPAN.toFixed(1)}) + .07 * pn1(pq * 27.);
   radiance *= mix(vec3(1.), vec3(.17, .2, .16), (1. - smoothstep(sk - .06, sk + .09, pr.y)) * wq.y); }\n#endif`,
   };
@@ -216,6 +216,10 @@ function patchy(m, amt, scale = 14, tint = '', wet = null) {
   return m;
 }
 // how each surface takes the rain
+// Low (no detail maps, no shading pass): seen from above, the near-black puddles of round 63 read as oil stains there, with
+// nothing round them to say "water". On Low they're a lighter wet grey (.75 of the wet road, not .3), a little shinier (.06, not .035) and show the plain sky
+// (low: no mirrored skyline, the High work), so from above they read as a sheen of water.
+const WET_ROAD_LOW = { dark: .45, pdark: .75, wetRough: .26, pspec: .06, low: true };
 const WET_ROAD = { dark: .4, pdark: .3, wetRough: .26 }, WET_CONC = { dark: .7, pdark: .75, wetRough: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, wetRough: .3, bias: '.1', even: true };
 export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (detail: with the normal and roughness maps; off on the low setting)
   if (U) CU = U;
@@ -232,7 +236,7 @@ export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (det
          diffuseColor.rgb *= 1. - cr * zone * .3; gRgh -= cr * zone * .3;   // (the sealant is smooth tar: it shines)
          vec2 cc = floor(vPw / 13.), ff = fract(vPw / 13.); float hh = ph1(cc + 4.);
          if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); gRgh += r * .06; } }`,
-      { ...WET_ROAD, bias: 'wTrk * .22' }),   // (the wheel paths dry first: the tyres wring them out)
+      { ...(detail ? WET_ROAD : WET_ROAD_LOW), bias: 'wTrk * .22' }),   // (the wheel paths dry first: the tyres wring them out)
     // sidewalks: poured concrete in 1.5 m panels (tooled joints, broom finish), each panel a slightly different shade, a little dirt
     walk: patchy(new THREE.MeshStandardMaterial({ map: walkTex(true), roughness: .93, color: 0xd6d3cc }), .16, 11,
       // each panel its own shade; on some a stain (spilled drinks, rust, oil from a parked bike), on some a crack across
@@ -244,7 +248,7 @@ export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (det
     curb: new THREE.MeshStandardMaterial({ color: 0xb4b1a8, roughness: .9 }),
     mark: patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, '', WET_PAINT),   // paint a little worn
     markY: patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, '', WET_PAINT),
-    lot: patchy(new THREE.MeshStandardMaterial({ map: lotMap, roughness: .9, color: 0xa6a4a0 }), .4, 9, '', WET_ROAD),
+    lot: patchy(new THREE.MeshStandardMaterial({ map: lotMap, roughness: .9, color: 0xa6a4a0 }), .4, 9, '', detail ? WET_ROAD : WET_ROAD_LOW),
     island: new THREE.MeshStandardMaterial({ color: 0x5d7a3a, roughness: 1 }),
     pole: new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: .5, metalness: .6 }),
     tex: { brick: photo('brick', A), stone: photo('stone', A), stucco: photo('stucco', A), gravel: photo('gravel', A), shingle: photo('shingle', A), lawn: photo('lawn', A) },
@@ -256,11 +260,15 @@ export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (det
   // Round 65: the chips were soft blobs 10 to 30 cm across in a flat light grey (.26), lighter than the asphalt, so worn
   // crossings looked like camouflage, wet or dry. Now old paint is a little thinner all over (the road shows through), and
   // its chips are flecks a few centimetres across (three sizes of noise, the finest fading out where a pixel covers more
-  // than a few millimetres, so it doesn't shimmer far off) with a crisp edge, at about the asphalt's own darkness (.06);
-  // how many there are drifts softly over a metre or so, so some parts of a stripe are more worn than others without blobs.
+  // than a few millimetres, so it doesn't shimmer far off) with a crisp edge, at about the asphalt's own darkness (.06).
+  // Round 66: how much of the paint is chipped is set as a share (cov) and turned into the noise's threshold (the noise is
+  // close to a bell curve, mean .5, spread .132: t = .5 + .132 * z, z from the share). Old paint loses about 1%, the bars
+  // in the wheel paths (wear 1) about 4%, and in some places (heavy: about one crossing in six, over 30 m) up to 30%.
   const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float fine = 1. - clamp(length(fwidth(vPw)) * 160. - .3, 0., 1.);
-     float n = pn1(vPw * 14.) * .5 + pn1(vPw * 41.) * .3 + (pn1(vPw * 113.) * fine + .5 * (1. - fine)) * .2, t = .74 - wear * (.12 + .16 * pn1(vPw * 1.3 + 4.1)), e = fwidth(n) + .006;
-     float chip = smoothstep(t - e, t + e, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .06, .065), max(chip * min(1., wear * 1.3), wear * .22)); }`;
+     float n = pn1(vPw * 14.) * .5 + pn1(vPw * 41.) * .3 + (pn1(vPw * 113.) * fine + .5 * (1. - fine)) * .2, e = fwidth(n) + .006;
+     float heavy = smoothstep(.62, .85, pn1(vPw / 30. + 7.3)), cov = max(wear * wear * (.04 + .26 * heavy) + .002 * wear, .0005);
+     float t = .5 + .132 * (sqrt(-2. * log(cov)) - .8);
+     float chip = smoothstep(t - e, t + e, n) * step(.01, wear); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .06, .065), max(chip, wear * .12)); }`;
   M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
   M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
   // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
@@ -1177,7 +1185,7 @@ function roadMats(M) {
   M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC); relief(M, M.ramp, 'walk', .9, 10 / 1.5);
   M.jointGeo = new THREE.BoxGeometry(.32, .02, 1); M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 });
   M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5);
-  M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD); relief(M, M.shoulder, 'asphalt', .9, .85);
+  M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', M.detail ? WET_ROAD : WET_ROAD_LOW); relief(M, M.shoulder, 'asphalt', .9, .85);
   M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3);
   M.tactile = (() => {   // truncated domes: a grid of little bumps on yellow
     const S = 64, cv2 = document.createElement('canvas'); cv2.width = cv2.height = S; const g2 = cv2.getContext('2d'); g2.fillStyle = '#d9a514'; g2.fillRect(0, 0, S, S);
@@ -1260,9 +1268,9 @@ function buildingMaterial(U, T, interior = false) {
   m.onBeforeCompile = sh => {
     cloudUniforms(sh); sh.uniforms.uNight = U.uNight; sh.uniforms.uSun = U.uSun || { value: new THREE.Vector4(0, 1, 0, 0) }; sh.uniforms.tBrick = { value: T.brick }; sh.uniforms.tStone = { value: T.stone }; sh.uniforms.tStucco = { value: T.stucco }; sh.uniforms.tGravel = { value: T.gravel };
     if (T.relief) { sh.uniforms.tBrickD = { value: T.relief.brick }; sh.uniforms.tStoneD = { value: T.relief.stone }; }
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; attribute float aOpen; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vInfo = aInfo; vWall = aWall; vOpen = aOpen;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uSun; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom; float fRev; vec3 fRevN;\n#ifdef RELIEF\nuniform sampler2D tBrickD, tStoneD; vec3 fBump; float fBumpR;\n' + DETAIL_AT + '#endif\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; attribute float aOpen; attribute vec4 aWing; varying vec4 vWing; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vWing = aWing; vInfo = aInfo; vWall = aWall; vOpen = aOpen;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uSun; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec4 vWing; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom; float fRev; vec3 fRevN;\n#ifdef RELIEF\nuniform sampler2D tBrickD, tStoneD; vec3 fBump; float fBumpR;\n' + DETAIL_AT + '#endif\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vWn); float st = floor(vInfo.x + .5); float H = vInfo.y;
           vec4 vI = vec4(st, H, floor(vInfo.z * 1000. + .5) / 1000., floor(vInfo.w + .5));   // (interpolation noise would scramble the hashes)
@@ -1280,7 +1288,12 @@ function buildingMaterial(U, T, interior = false) {
           diffuseColor.rgb = wall;
           float fh = st < .5 ? 3.6 : (st > 1.5 && st < 2.5 ? 2.9 : 3.3);
           float ww = st < .5 ? 1.55 : (st > 1.5 ? 3.4 : 2.9);
-          vec2 cell = vec2(u / ww, (y - .9) / fh); vec2 g = fract(cell); vec2 id = floor(cell);
+          // y0: where the rows of windows start. A house's rows were set from .9 m up whatever the wall's height, so on a two-storey
+          // house about 6.6 m tall the upper windows' heads (6.06 m) ran up past the wall's top less .9 m, where they were cut off,
+          // and under the eave's soffit the window looked half hidden (round 66). Now a house's rows start low enough that the top
+          // row's head sits .95 m under the eave (never above .9 m, so taller houses are as before).
+          float y0 = st > 1.5 && st < 2.5 ? min(.9, H - .95 - ((H > 5.5 ? 2. : 1.) - .22) * fh) : .9;
+          vec2 cell = vec2(u / ww, (y - y0) / fh); vec2 g = fract(cell); vec2 id = floor(cell);
           float fwU = fwidth(u);   // (metres per pixel along the wall)
           // a window's or its frame's edge, softened over about a pixel: a hard step() inside one triangle gets no help from the
           // multisampling, so the frames' edges were jagged stairs close up. cwA = how far cell moves across a pixel (taken from
@@ -1291,15 +1304,21 @@ function buildingMaterial(U, T, interior = false) {
           // gl: what divides the glass (0 nothing, 1 an office ribbon's mullions, 2 a shopfront's frames and transom bar); ck: 1 a grid of windows, 2 old downtown's
           float win = 0., band = 0., trim = 0., dep = 0., gl = 0., ck = 0.; vec4 R = vec4(0.);
           if (st < .5 && vI.z < .35) { win = step(.05, g.x) * step(g.x, .95) * step(.14, g.y) * step(g.y, .93);          // glass office
-                                       R = vec4((id.x + .05) * ww, (id.x + .95) * ww, .9 + (id.y + .14) * fh, .9 + (id.y + .93) * fh); dep = .07; ck = 1.; }
-          else if (st < .5) { win = step(.38, g.y) * step(g.y, .84); R = vec4(u - 50., u + 50., .9 + (id.y + .38) * fh, .9 + (id.y + .84) * fh); dep = .12; gl = 1.; }   // ribbon windows
+                                       R = vec4((id.x + .05) * ww, (id.x + .95) * ww, y0 + (id.y + .14) * fh, y0 + (id.y + .93) * fh); dep = .07; ck = 1.; }
+          else if (st < .5) { win = step(.38, g.y) * step(g.y, .84); R = vec4(u - 50., u + 50., y0 + (id.y + .38) * fh, y0 + (id.y + .84) * fh); dep = .12; gl = 1.; }   // ribbon windows
           else if (st < 1.5) { win = BOXAA(vec4(.25, .75, .3, .8));                                                     // apartments
                                trim = BOXAA(vec4(.2, .8, .24, .84)) - win;
-                               R = vec4((id.x + .25) * ww, (id.x + .75) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .8) * fh); dep = .15; ck = 1.; }
+                               R = vec4((id.x + .25) * ww, (id.x + .75) * ww, y0 + (id.y + .3) * fh, y0 + (id.y + .8) * fh); dep = .15; ck = 1.; }
           else if (st < 2.5) { float has = step(h21(id + vI.z * 13.), .62);                                          // a house: white-trimmed windows
+                               // round 66: none under the garage wing's roof. The wing stands out past the house's side, so its roof
+                               // (eaves at 2.9 m) runs along that side wall for several metres, and a window there sat half under it.
+                               // vWing = the wing roof's centre and its depth along the front's normal (xy, zw; 7.4 m wide), or none
+                               if (dot(vWing.zw, vWing.zw) > 4.) { float hd = length(vWing.zw); vec2 nn = vWing.zw / hd;
+                                 vec2 pc = vWp.xz + vec2(-n.z, n.x) * ((id.x + .5) * ww - u) - vWing.xy;   // (the window's middle)
+                                 has *= 1. - step(abs(dot(pc, nn)), hd + .8) * step(abs(dot(pc, vec2(-nn.y, nn.x))), 4.5) * step(y0 + (id.y + .3) * fh, 4.5); }
                                win = BOXAA(vec4(.3, .7, .3, .78)) * has;
                                trim = BOXAA(vec4(.26, .74, .25, .82)) * has - win;
-                               R = vec4((id.x + .3) * ww, (id.x + .7) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .78) * fh); dep = .13; ck = 1.; }
+                               R = vec4((id.x + .3) * ww, (id.x + .7) * ww, y0 + (id.y + .3) * fh, y0 + (id.y + .78) * fh); dep = .13; ck = 1.; }
           else if (st < 3.5) { float bay = fract(u / 6.);
                                win = step(.5, y) * step(y, 3.1) * step(.05, bay) * step(bay, .95);                  // shopfronts: glass between thin frames, a transom bar (at the glass)
                                trim = step(.05, bay) * step(bay, .95) * step(y, 3.2) * (1. - win) * step(.3, y) * .55;   // dark aluminium frames round it
@@ -1327,7 +1346,7 @@ function buildingMaterial(U, T, interior = false) {
             if (sE < sD) { rev = 1.; revN = sU < sY ? -sign(vx) * tg : vec3(0., -sign(vy), 0.); hd = sE * vz; gu = u + vx * sE; gy = y + vy * sE; }
             else { gu = u + vx * sD; gy = y + vy * sD; }
           }
-          if (ck > 1.5) g = fract(vec2(gu / 2.2, (gy - 4.2) / 3.4)); else if (ck > .5) g = fract(vec2(gu / ww, (gy - .9) / fh));   // (the glass's own spot, for the room behind)
+          if (ck > 1.5) g = fract(vec2(gu / 2.2, (gy - 4.2) / 3.4)); else if (ck > .5) g = fract(vec2(gu / ww, (gy - y0) / fh));   // (the glass's own spot, for the room behind)
           float mull = gl > 1.5 ? 1. - step(.035, fract(gu / 1.5)) * step(fract(gu / 1.5), .965) * (1. - step(2.45, gy) * step(gy, 2.55)) : gl > .5 ? 1. - step(.03, fract(gu / 1.8)) : 0.;
           win = open * (1. - rev) * (1. - mull);
           float slab = (1. - fRoof) * step(st, .5) * (1. - step(.06, abs(fract((y - .9) / fh + .02) - .02)));
@@ -1794,9 +1813,9 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
   // buildings
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
   const NB = B.length + B.filter(b => b.kind === 'house').length * 3 + B.filter(b => b.kind !== 'house').length * 2;   // houses may get a garage wing and a chimney (two boxes); others a stair bulkhead or a tower
-  const info = new Float32Array(NB * 4), wallA = new Float32Array(NB);
+  const info = new Float32Array(NB * 4), wallA = new Float32Array(NB), wingA = new Float32Array(NB * 4);
   const bm = new THREE.InstancedMesh(box, M.building || (M.building = buildingMaterial(U, T, Q.shadows > 1)), Math.max(1, NB));
-  bm.geometry = box.clone(); bm.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4)); bm.geometry.setAttribute('aWall', new THREE.InstancedBufferAttribute(wallA, 1));
+  bm.geometry = box.clone(); bm.geometry.setAttribute('aInfo', new THREE.InstancedBufferAttribute(info, 4)); bm.geometry.setAttribute('aWall', new THREE.InstancedBufferAttribute(wallA, 1)); bm.geometry.setAttribute('aWing', new THREE.InstancedBufferAttribute(wingA, 4));
   const openA = new THREE.InstancedBufferAttribute(new Float32Array(NB).fill(.5), 1); openA.setUsage(THREE.DynamicDrawUsage); bm.geometry.setAttribute('aOpen', openA); g.userData.openA = openA; g.userData.openOf = [];   // (who's in: updated by the game every few minutes)
   bm.castShadow = bm.receiveShadow = true;
   const houses = B.filter(b => b.roof);
@@ -1899,6 +1918,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
           const cxw = b.x + F.n[0] * gz + F.t[0] * gx, czw = b.z + F.n[1] * gz + F.t[1] * gx, yaw = Math.atan2(-F.n[1], F.n[0]);
           dummy.position.set(cxw, 0, czw); dummy.rotation.set(0, yaw, 0); dummy.scale.set(gd, gh, gw); dummy.updateMatrix(); bm.setMatrixAt(bi, dummy.matrix); bm.setColorAt(bi, col.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)); wallA[bi] = c[3];
           info.set([2, gh, b.tone, 2], bi * 4); bi++;
+          wingA.set([cxw, czw, F.n[0] * (gd + 1) / 2, F.n[1] * (gd + 1) / 2], i * 4);   // (its roof, for the house's windows)
           dummy.position.set(cxw, gh, czw); dummy.rotation.set(0, yaw + Math.PI / 2, 0); dummy.scale.set(gw + 1, 1.6, gd + 1); dummy.updateMatrix(); rm.setMatrixAt(ri, dummy.matrix); rTrim.set(tcL, ri * 3); rm.setColorAt(ri++, col.setRGB(rc[0], rc[1], rc[2], THREE.SRGBColorSpace));
         }
         if (F.hw > 3.2) {   // the garage door (it rolls up when a car comes or goes: the game moves it), a dark garage behind it
