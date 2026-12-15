@@ -164,6 +164,10 @@ const POST = Q.post ? (() => {
   // spot darker than what's round it is lifted to the darkest of its neighbours: 8 looks 3 pixels out (near) and 8 more
   // 1.8 times as far (far), and it takes the lighter of the two rings' darkest. A dark line or corner has more dark along it
   // in both rings, so it stays.
+  // Round 65: it only lifts a real speck now. The lift fades in from a gap of .04 to .12 below the neighbours (small dips are
+  // left as they were: lifting each of them by a few levels left the curb's own shadow dotted, about 1,000 pixels in a close
+  // still against about 150 now), and only where the lightest of the near ring is clearly lighter than the spot (so the
+  // middle of a dark patch 6 to 10 pixels across, whose near ring is all dark but whose far ring lies outside it, keeps it).
   // This replaces three.js's own GTAOBlendShader (lib/three is r160, addons/shaders/GTAOShader.js): that one is only the
   // last line's mix of white and the shading by `intensity`, with the same uniforms (intensity, tDiffuse) and varying (vUv).
   // A newer three.js may rename them: AO_BLEND_FOR checks the version and leaves three.js's shader in place if it changed.
@@ -175,15 +179,17 @@ const POST = Q.post ? (() => {
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       vec2 px = 1. / vec2(textureSize(tDiffuse, 0));
-      vec2 m = vec2(1.);   // x: the darkest of the near ring, y: of the far ring (in a row of specks the next one may lie just where the near pair looks)
+      vec3 m = vec3(1., 1., 0.);   // x: the darkest of the near ring, y: of the far ring (in a row of specks the next one may lie just where the near pair looks), z: the lightest of the near ring
       for (int i = 0; i < 4; i++) {
         float a = float(i) * .7854;
         vec2 d = vec2(cos(a), sin(a)) * px * 3., e = d * 1.8;
         float near = min(texture2D(tDiffuse, vUv + d).r, texture2D(tDiffuse, vUv - d).r);
         float far = min(texture2D(tDiffuse, vUv + e).r, texture2D(tDiffuse, vUv - e).r);
-        m = min(m, vec2(near, far));
+        m.xy = min(m.xy, vec2(near, far));
+        m.z = max(m.z, max(texture2D(tDiffuse, vUv + d).r, texture2D(tDiffuse, vUv - d).r));
       }
-      vec3 ao = max(c.rgb, vec3(max(m.x, m.y)));
+      float lift = max(m.x, m.y) - c.r;
+      vec3 ao = c.rgb + max(lift, 0.) * smoothstep(.04, .12, lift) * smoothstep(.04, .12, m.z - c.r);
       gl_FragColor = vec4(mix(vec3(1.), ao, intensity), c.a);   // (three.js's own last line, with the cleaned shading)
     }`;
   else console.warn('GTAO blend: written for three.js r' + AO_BLEND_FOR + ', this is r' + THREE.REVISION + ': using three.js\'s own (curb specks may come back)');
