@@ -176,7 +176,11 @@ export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.u
 const SKY_SPAN = 140;   // (metres: how far along the street the mirrored skyline changes much)
 function wetCode(w) {
   return {
-    col: `vec2 wq = wetAt(vPw, ${w.bias || '0.'}, ${w.pb || '0.'}); diffuseColor.rgb *= mix(1., ${(w.dark ?? .5).toFixed(2)}, wq.x) * mix(1., ${(w.pdark ?? .7).toFixed(2)}, wq.y);`,
+    // even (paint): the film follows only wetAt's widest drying pattern (9 m), with a soft edge. Paint is smooth and pale,
+    // so the road's patchy drying (lumps under a metre, a 10 cm edge) showed on a crossing as sharp camouflage blotches,
+    // matt white against shiny grey. Water standing on it (wq.y) still wets it fully.
+    col: `vec2 wq = wetAt(vPw, ${w.bias || '0.'}, ${w.pb || '0.'});${w.even ? ` if (uWet > 0.) { float se = pn1(vPw / 9.3 + 1.7) * .55 + .225 + ${w.bias || '0.'}, th = uWet * 1.35 - .2;
+      wq.x = max(1. - smoothstep(th - .3, th + .3, se), wq.y); }` : ''} diffuseColor.rgb *= mix(1., ${(w.dark ?? .5).toFixed(2)}, wq.x) * mix(1., ${(w.pdark ?? .7).toFixed(2)}, wq.y);`,
     rough: `roughnessFactor = mix(roughnessFactor, ${(w.wetRough ?? .2).toFixed(2)}, wq.x); roughnessFactor = mix(roughnessFactor, .03, wq.y);`,
     norm: `{ float wfp = length(fwidth(vPw)); if (wq.y > 0.) { vec2 rg = uRainA > 0. ? rings(vPw, uTime) * uRainA * (1. - smoothstep(.025, .07, wfp)) : vec2(0.);
         normal = normalize(mix(normal, normalize(mat3(viewMatrix) * normalize(vec3(-rg.x * .45, 1., -rg.y * .45))), wq.y)); } }`,
@@ -212,7 +216,7 @@ function patchy(m, amt, scale = 14, tint = '', wet = null) {
   return m;
 }
 // how each surface takes the rain
-const WET_ROAD = { dark: .4, pdark: .3, wetRough: .26 }, WET_CONC = { dark: .7, pdark: .75, wetRough: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, wetRough: .3, bias: '.1' };
+const WET_ROAD = { dark: .4, pdark: .3, wetRough: .26 }, WET_CONC = { dark: .7, pdark: .75, wetRough: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, wetRough: .3, bias: '.1', even: true };
 export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (detail: with the normal and roughness maps; off on the low setting)
   if (U) CU = U;
   const A = Math.min(8, maxAniso);
@@ -249,8 +253,14 @@ export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (det
   relief(M, M.lot, 'asphalt', .9, 1.1); relief(M, M.walk, 'walk', .9);   // (the sidewalk's own map: its joints lie on the painted ones)
   if (M.detail) M.tex.relief = Object.fromEntries(['brick', 'stone', 'shingle'].map(k => [k, detailMap(k, A)]));   // (walls and roofs: laid out in their own shaders)
   // road paint: its vertex colour says how worn it is (new: bright and whole; old: dimmer, chipped and worn through in places)
-  const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
-     float chip = smoothstep(.72 - wear * .26, .78 - wear * .26, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
+  // Round 65: the chips were soft blobs 10 to 30 cm across in a flat light grey (.26), lighter than the asphalt, so worn
+  // crossings looked like camouflage, wet or dry. Now old paint is a little thinner all over (the road shows through), and
+  // its chips are flecks a few centimetres across (three sizes of noise, the finest fading out where a pixel covers more
+  // than a few millimetres, so it doesn't shimmer far off) with a crisp edge, at about the asphalt's own darkness (.06);
+  // how many there are drifts softly over a metre or so, so some parts of a stripe are more worn than others without blobs.
+  const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float fine = 1. - clamp(length(fwidth(vPw)) * 160. - .3, 0., 1.);
+     float n = pn1(vPw * 14.) * .5 + pn1(vPw * 41.) * .3 + (pn1(vPw * 113.) * fine + .5 * (1. - fine)) * .2, t = .74 - wear * (.12 + .16 * pn1(vPw * 1.3 + 4.1)), e = fwidth(n) + .006;
+     float chip = smoothstep(t - e, t + e, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06, .06, .065), max(chip * min(1., wear * 1.3), wear * .22)); }`;
   M.roadMark = patchy(new THREE.MeshStandardMaterial({ color: 0xe6e5df, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
   M.roadMarkY = patchy(new THREE.MeshStandardMaterial({ color: 0xe2b53a, vertexColors: true, roughness: .65, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), .3, 2.5, WEAR, WET_PAINT);
   // the asphalt's age, tyre tracks in the wheel paths, an oil line down the middle of each lane, dark oily patches where cars stop
@@ -2794,6 +2804,7 @@ export function vehicleGeos() {
 // A part's material name says what it is: paint (tinted with the car's colour), L1..L6 lamps (head, tail, left/right blinker,
 // red/blue emergency), rev (reversing lamp), anything else keeps its own colour, roughness and metal (aRM).
 // Wheels are parts named wheelF.. / wheelR..: each keeps its hub centre (aWh) so the shader can spin and steer it.
+const WHITE_TOP = [.68, .6];   // a white body's top: its colour (share of the model's white) and roughness
 const LAMP = { L1: 1, L2: 2, L3: 3, L4: 4, L5: 5, L6: 6, rev: 8 };
 // read a GLB: calls each(look, part, prims) for every node named "<look>|<part>"; prims = [{ nm: material name, pb: its
 // colour/roughness/metal, g: the geometry (position, normal, index) already moved into place }]
@@ -2893,8 +2904,12 @@ export function glbVehicles(buf) {
     for (const { nm, pb, g } of prims) {
       const bc = pb.baseColorFactor || [1, 1, 1, 1], n = g.attributes.position.count, c = new Float32Array(n * 3), l = new Float32Array(n), rm = new Float32Array(n * 2), wa = new Float32Array(n * 4);
       const paintIt = nm === 'paint', lk = paintIt ? 0 : LAMP[nm] || 7, rough = paintIt ? 0 : Math.max(.02, pb.roughnessFactor ?? 1), metal = nm === 'glass' ? -1 : pb.metallicFactor ?? 1;   // (metal -1 = glass, for the rain on it)
+      const N = g.attributes.normal;
       for (let i = 0; i < n; i++) {
         if (paintIt) c.set([1, 1, 1], i * 3); else c.set([bc[0], bc[1], bc[2]], i * 3); l[i] = lk; rm[i * 2] = rough; rm[i * 2 + 1] = metal;
+        // the roof of a white body (the school bus's roof, a box truck's or an ambulance's top) is weathered: the model's
+        // white (.86, a fresh side panel) on a flat top square to the midday sun came out as a blank white block from above
+        if (nm === 'white' && N && N.getY(i) > .6) { c.set([bc[0] * WHITE_TOP[0], bc[1] * WHITE_TOP[0], bc[2] * WHITE_TOP[0]], i * 3); rm[i * 2] = WHITE_TOP[1]; }
         if (hub) wa.set([hub.x, hub.y, hub.z, part[5] === 'F' ? 2 : 1], i * 4);
       }
       g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aLight', new THREE.BufferAttribute(l, 1)); g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2)); g.setAttribute('aWh', new THREE.BufferAttribute(wa, 4));

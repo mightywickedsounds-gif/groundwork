@@ -902,6 +902,17 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 65: worn paint flecks, weathered white roofs, gentler curb clean-up, tidier wall maps (version 91)
+
+- **Version 91:** the game's version number and its offline cache go from 90 to 91.
+- **Worn crossings and stop lines:** the camouflage look came from the worn-paint chips, not the rain: they were soft blobs 10 to 30 cm across in a flat light grey, lighter than the road, and they showed dry too. Old paint is now a little thinner all over, and its chips are ragged flecks a few centimetres across, about as dark as the asphalt, a little denser in some parts of a stripe than others. The finest flecks fade out further off so they don't shimmer.
+- **Wet paint** darkens evenly: its wet film follows only the wide drying pattern (about 9 m), not the fine one, so a stripe no longer goes dark and pale in patches.
+- **White roofs on vehicles:** the bus roof (and the tops of the box truck and the ambulance) used the model's clean white, which facing the sun came out as a blank white block. This is older than round 59 (it came with the vehicle models). Upward faces of a vehicle's white parts are now a weathered off-white, a little rougher.
+- **Curb clean-up step** (High setting) now lifts only real specks: the lift fades in only when a pixel is clearly darker than its neighbours, and not where the nearest ring of neighbours is all dark (the middle of a dark patch). Round 64's version lifted many pixels along the curb's own shadow by a few levels, which left that shadow dotted. In a close still of a dry curb, about 1,040 pixels were lifted before and about 150 now, with the real specks still lifted.
+- **Wall and roof maps** (`tools/textures/make_maps.py`): brick looks again with keener cuts wherever a brick is still more than 2.6 times the usual size (merged bricks: 3.7% before, none now); stone drops short dead-end joint stubs and stray joint bits round chipped stones (12 marks); shingle rows vary more in height (`tall` .22 to .32) so a far roof doesn't read as even stripes. The average roughness of each map is unchanged, so `DETAIL_ROUGH` stays. Two runs give byte-identical files.
+- **Pictures in the shared project folder** pick up an extra metadata block after they're saved there (not from the script). Clean copies of the four changed maps (`brick_d.jpg`, `shingle.jpg`, `shingle_d.jpg`, `stone_d.jpg`) are kept in a zip beside the round, and `strip_app11.py` removes the block from any picture.
+- Tests: the changed files pass a syntax check; the offline test passes on version 91; stills on High of a wet crossing, a bus by day, a dry curb with the clean-up on, as in round 64 and off, a far shingle roof, stone and brick walls close, a wet road by day and night, and one wet road on Low. Not checked: phones, speed.
+
 ### Round 64: softer puddle edges, no pale patch at the ramps, smoother windows (version 90)
 
 - **Version 90:** the game's version number and its offline cache go from 89 to 90.

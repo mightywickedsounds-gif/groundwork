@@ -36,14 +36,15 @@ SIZE = 512      # pixels (--size; the lengths below are in pixels of a 512 pictu
 # asphalt: broad = features wider than this are stains, not relief; fine = softening against JPEG noise
 # the others: feat = what tells a joint from a face; broad as above; run = how far a joint is followed along itself;
 # wide = the joint's width; mend = the longest gaps closed in a joint, along a bed and up a joint between
-# two units; least = the shortest upright joint kept; cut = where the joint starts and is at its full depth; again = a keener
-# cut for units left too big, too_big = how many times the usual (median) size that is; speck = patches smaller than this
-# (pixels of a 512 picture) are dirt, not units; groove, face, lift, lean = how much the
+# two units; least = the shortest upright joint kept; cut = where the joint starts and is at its full depth; again = keener
+# cuts, tried in turn, for units left too big, too_big = how many times the usual (median) size that is; speck = patches smaller than this
+# (pixels of a 512 picture) are dirt, not units; stub, stray (stone) = the longest one-ended upright and the biggest lone
+# bit of joint taken out as marks, not joints; groove, face, lift, lean = how much the
 # joint's depth, the photo's own texture on the face, each unit's height and each unit's lean count; chisel = tool marks
 PHOTOS = {
     'asphalt': dict(broad=10, fine=.6, slope=.16, rough=(.64, .96)),
-    'brick':   dict(feat='pale', speck=40, broad=14, run=4, wide=1.0, mend=(14, 7), least=4, again=(.08, .45), too_big=2.6, cut=(.15, .55), groove=1.0, face=.10, lift=.22, lean=.30, chisel=0, slope=.34, rough=(.64, .96)),
-    'stone':   dict(feat='buff', speck=40, broad=34, run=6, wide=2.2, mend=(30, 24), least=20, again=None, cut=(.25, .76), groove=1.3, face=.30, lift=.35, lean=.7, chisel=.16, slope=.27, rough=(.60, .95)),
+    'brick':   dict(feat='pale', speck=40, broad=14, run=4, wide=1.0, mend=(14, 7), least=4, again=((.08, .45), (.05, .38), (.03, .3), (.015, .22)), too_big=2.6, cut=(.15, .55), groove=1.0, face=.10, lift=.22, lean=.30, chisel=0, slope=.34, rough=(.64, .96)),
+    'stone':   dict(feat='buff', speck=40, broad=34, run=6, wide=2.2, mend=(30, 24), least=20, again=None, stub=30, stray=150, cut=(.25, .76), groove=1.3, face=.30, lift=.35, lean=.7, chisel=.16, slope=.27, rough=(.60, .95)),
     'shingle': dict(feat='dark', speck=40, broad=12, run=3, wide=1.0, mend=(12, 9), least=4, again=None, cut=(.12, .7), groove=.8, face=.14, lift=.40, lean=.45, chisel=0, slope=.34, rough=(.68, .95)),
 }
 # laying a photo afresh. courses = how many there are up the picture (pixels of a 512 picture from here on)
@@ -51,7 +52,7 @@ PHOTOS = {
 # shingle: tabs = how many across, vary = how much their widths differ, tall = how much the courses' heights do (each course also slides along by any amount)
 RELAY = {
     'stone':   dict(courses=11, step=(3.5, 7.5), every=150),
-    'shingle': dict(courses=27, tabs=30, vary=.42, tall=.22),
+    'shingle': dict(courses=27, tabs=30, vary=.42, tall=.32),
 }
 # which of concrete.py's surfaces, how much its relief is exaggerated (a 1 m view never shows half a millimetre), and the
 # roughness to stretch it to (None = as baked; else its 2nd percentile, average and 98th)
@@ -103,7 +104,7 @@ def drop_short(line, length):
     return line
 
 
-def joints(f, s):
+def joints(f, s, apart=False):
     """0 on the faces, 1 in the joints: lines that stand out from both their sides, followed along their own direction so
     they come out whole and crisp (beds run across, the joints between units up and down). Each kind is mended by itself:
     together, two joints either side of a narrow brick would run into one"""
@@ -112,30 +113,62 @@ def joints(f, s):
     bed = blur(f, run, .8 * w) - side(blur(f, run, w), 0)
     up = blur(f, .8 * w, run * .5) - side(blur(f, w, run * .5), 1)
     along, rise = s['mend']
-    bed = mend(smooth(bed, *s['cut']), along, 1); up = smooth(up * .9, *s['cut'])
-    return np.maximum(bed, drop_short(mend(up, rise, 0), s['least']))
+    bed = mend(smooth(bed, *s['cut']), along, 1); up = drop_short(mend(smooth(up * .9, *s['cut']), rise, 0), s['least'])
+    return (bed, up) if apart else np.maximum(bed, up)
 
 
 def all_joints(f, s):
-    """the joints, then a second, keener look inside any unit still far too big: two bricks whose joint was too faint"""
-    j = joints(f, s)
-    if not s['again']: return j
-    n = units(j); size = np.bincount(n.ravel()); size[0] = 0
-    usual = np.median(size[size > s['speck'] * (SIZE / 512) ** 2]); big = size > s['too_big'] * usual
-    return np.where(big[n], np.maximum(j, joints(f, {**s, 'cut': s['again']})), j)
+    """the joints, then keener looks inside any unit still far too big (two bricks whose joint was too faint), each
+    keener than the last and only where the one before left a unit too big; then (stone) tidied"""
+    bed, up = joints(f, s, True); j = tidy(bed, up, s) if s.get('stray') else np.maximum(bed, up)
+    for cut in s['again'] or ():
+        n = units(j); size = np.bincount(n.ravel()); size[0] = 0
+        usual = np.median(size[size > s['speck'] * (SIZE / 512) ** 2]); big = size > s['too_big'] * usual
+        if not big[1:].any(): break
+        j = np.where(big[n], np.maximum(j, joints(f, {**s, 'cut': cut})), j)
+    return j
 
 
-def units(joint):
-    """number every brick, stone or tab (a patch of face closed in by joints; they carry on over the picture's edges)"""
-    free = joint < .5; n = np.where(free, np.arange(1, free.size + 1).reshape(free.shape), 0)
+def patches(mask):
+    """number every patch of a mask (0 = outside it; they carry on over the picture's edges)"""
+    n = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
     while True:
         m = n
         for ax in (0, 1):
             for d in (1, -1): m = np.maximum(m, np.roll(m, d, ax))
-        m = np.where(free, m, 0)
+        m = np.where(mask, m, 0)
         if (m == n).all(): break
         n = m
-    return np.unique(n, return_inverse=True)[1].reshape(free.shape)      # 0 = joint
+    return np.unique(n, return_inverse=True)[1].reshape(mask.shape)
+
+
+def grow(mask, n, axes=(0, 1)):
+    out = mask.copy()
+    for ax in axes:
+        for d in range(-n, n + 1): out = out | np.roll(mask, d, ax)
+    return out
+
+
+def tidy(bed, up, s):
+    """stone: the marks round chipped stones that aren't joints taken out. A short upright that meets a bed at one end
+    only (a stub hanging off it into a stone, shorter than stub), and a lone bit of joint that meets nothing (smaller than
+    stray). The longer one-ended uprights stay: most are real joints whose other bed the photo shows faintly"""
+    k = SIZE / 512; U = up >= .5; B = bed >= .5; n = patches(U); N = n.max() + 1; at = n.ravel()
+    w = np.exp(2j * np.pi * np.mgrid[:SIZE, :SIZE][0] / SIZE); mid = np.bincount(at, w.real.ravel(), N) + 1j * np.bincount(at, w.imag.ravel(), N)
+    oy = np.angle(w * np.conj(mid[n])) / (2 * np.pi) * SIZE      # (up and down from the upright's middle, in pixels)
+    meet = grow(B, round(4 * k), (0,)) & U & ~B; top, bot = np.zeros(N, bool), np.zeros(N, bool)
+    np.logical_or.at(top, n[meet & (oy < 0)], True); np.logical_or.at(bot, n[meet & (oy > 0)], True)
+    lo, hi = np.full(N, 1e9), np.full(N, -1e9); np.minimum.at(lo, at, oy.ravel()); np.maximum.at(hi, at, oy.ravel())
+    stub = U & ((top != bot) & (hi - lo < s['stub'] * k))[n] & (n > 0)
+    j = np.maximum(bed, up * (1 - grow(stub, round(2 * k), (1,))))
+    J = j >= .5; m = patches(J); size = np.bincount(m.ravel()); size[0] = 1 << 40
+    lone = J & (size < s['stray'] * k * k)[m]
+    return j * (1 - grow(lone, round(2 * k)))
+
+
+def units(joint):
+    """number every brick, stone or tab (a patch of face closed in by joints; they carry on over the picture's edges)"""
+    return patches(joint < .5)      # 0 = joint
 
 
 def open_photo(path):
