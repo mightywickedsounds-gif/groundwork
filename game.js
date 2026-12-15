@@ -2490,9 +2490,15 @@ function flare(x, y, z, sz, c) {
   dummy.quaternion.identity();
 }
 // a car's lit lamps: brake lights at the back, the blinker on its side front and back (flashing)
+// Round 66: the glow's size follows how far the camera is from the car (it was set by the zoom alone, at least .9 m, so in
+// a close view it was a red patch as big as the lamp's whole corner, poking out beside the car), and a brake light's glow
+// fades out as the car turns its front to the camera (the lamp shines backwards; seen from in front, only the edges of the
+// glow showed past the body, as red smears down its sides).
 function carFlares(x, y, z, hx, hz, len, w, brake, sig, t) {
-  const sz = Math.max(.9, Math.min(2.4, cam.dist * .007)), on = (t * 1.4) % 1 < .5, h = len / 2 + .05, sw = w / 2 - .3, rx = -hz, rz = hx;   // (rx, rz: to the right)
-  if (brake) for (const sd of [-1, 1]) flare(x - hx * h + rx * sw * sd, y + .75, z - hz * h + rz * sw * sd, sz, RED);
+  const P = camera.position, dc = Math.hypot(x - P.x, y - P.y, z - P.z) || 1;
+  const sz = Math.max(.3, Math.min(2.4, dc * .009)), on = (t * 1.4) % 1 < .5, h = len / 2 + .05, sw = w / 2 - .3, rx = -hz, rz = hx;   // (rx, rz: to the right)
+  const back = (-((P.x - x) * hx + (P.z - z) * hz) + Math.max(0, P.y - y) * .6) / dc, bk = Math.min(1, Math.max(0, (back + .15) / .5));   // (1 seen from behind or from well above, 0 from in front at street level)
+  if (brake && bk > .02) for (const sd of [-1, 1]) flare(x - hx * h + rx * sw * sd, y + .75, z - hz * h + rz * sw * sd, sz * bk, RED);
   if (sig && on) { const sd = sig === 1 ? -1 : 1; for (const f of [h, -h]) flare(x + hx * f + rx * (w / 2 - .1) * sd, y + .7, z + hz * f + rz * (w / 2 - .1) * sd, sz * .8, AMBER);
     if (sig === 3) for (const f of [h, -h]) flare(x + hx * f - rx * (w / 2 - .1) * sd, y + .7, z + hz * f - rz * (w / 2 - .1) * sd, sz * .8, AMBER); }
 }
