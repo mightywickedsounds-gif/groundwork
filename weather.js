@@ -19,15 +19,19 @@ float pn1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); 
 // uWet = the road's wetness (1 while it rains, falling as it dries), uPud = the standing water (rises with the rain,
 // goes down slowly). The road dries in patches: where `s` is high first (bias + = dries sooner: the crown of the road,
 // paint); puddles sit where `z` is high (pb + = more water: gutters) and keep a damp rim round them.
+// A puddle's edge is a shallow margin some 10-20 cm wide where the water thins out (PUD_EDGE, in z), not a cut line: a hard
+// edge (it was .012 wide, a centimetre or two) drew every puddle as a dark stain with a sharp, lumpy outline. The finest
+// noise (60 cm lumps) is kept small for the same reason; fwidth(z) keeps the edge at least a pixel wide far off.
+export const PUD_EDGE = .05;
 export const WET = `uniform float uWet; uniform float uPud; uniform float uRainA;
 vec2 wetAt(vec2 p, float bias, float pb) {
   if (uWet <= 0. && uPud <= 0.) return vec2(0.);
   float s = pn1(p / 9.3 + 1.7) * .55 + pn1(p / 2.9 + 8.1) * .3 + pn1(p * 1.3 + 4.4) * .15 + bias;
   float th = uWet * 1.35 - .2, f = 1. - smoothstep(th - .05, th + .05, s);
   vec2 q = p + (vec2(pn1(p / 3.3 + 5.2), pn1(p / 3.3 + 9.4)) - .5) * 3.;   // (bent edges: no two puddles the same shape)
-  float z = pn1(q / 6.1 + 3.3) * .62 + pn1(q / 2.2 + 7.7) * .28 + pn1(p * 1.7 + 1.1) * .1 + pb;
-  float pt = mix(.99, .69, uPud), w = smoothstep(pt, pt + .012, z) * step(.004, uPud);
-  f = max(f, smoothstep(pt - .08, pt, z) * step(.004, uPud));
+  float z = pn1(q / 6.1 + 3.3) * .62 + pn1(q / 2.2 + 7.7) * .33 + pn1(p * 1.7 + 1.1) * .05 + pb;
+  float pt = mix(.99, .69, uPud), e = ${PUD_EDGE.toFixed(3)} + fwidth(z), w = smoothstep(pt - e * .4, pt + e * .6, z) * step(.004, uPud);   // (the middle of the edge where it was: the same puddles, as big)
+  f = max(f, smoothstep(pt - .08 - e * .4, pt, z) * step(.004, uPud));
   return vec2(f, w);
 }
 // rain rings on standing water: the slope they give the surface (x, z), faded out where a pixel covers more than a few cm
@@ -161,20 +165,22 @@ export function makeGlints(max, U) {
   aL.setUsage(THREE.DynamicDrawUsage); aC.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aL', aL); g.setAttribute('aC', aC); g.instanceCount = 0;
   const mat = new THREE.ShaderMaterial({
     uniforms: { uWet: U.uWet, uPud: U.uPud, uRainA: U.uRainA, uTime: U.uTime, fogColor: { value: new THREE.Color() }, fogNear: { value: 1 }, fogFar: { value: 2 } },
-    vertexShader: `attribute vec4 aL; attribute vec4 aC; varying vec2 vQ; varying vec3 vCol; varying vec2 vW;
+    vertexShader: `attribute vec4 aL; attribute vec4 aC; varying vec2 vQ; varying vec3 vCol; varying vec2 vW; varying vec2 vS;
       #include <fog_pars_vertex>
       void main() {
         float ry = aL.w, h = max(aL.y - ry, .15); vec3 C = cameraPosition, M = vec3(aL.x, ry - h, aL.z);
         float t = (C.y - ry) / max(C.y - M.y, .001); vec3 P = C + (M - C) * t;
         vec2 d = P.xz - C.xz; float dl = length(d); d = dl > .001 ? d / dl : vec2(0., 1.);
-        float len = .8 + h * 1.9, wid = .28 + h * .07;
+        // (t = how far along the way to the mirrored lamp the road is: the nearer the eye, the smaller the image on the road.
+        // Without it a traffic light overhead lay across the road in front of the camera as wide as a painted line)
+        float len = (.8 + h * 1.9) * clamp(t * 1.5, .3, 1.), wid = (.28 + h * .07) * clamp(t * 1.4, .12, 1.); vS = aL.xz;
         vec2 xz = P.xz + d * (position.y - .12) * len + vec2(-d.y, d.x) * position.x * wid;
         vW = xz; vQ = position.xy * 2.; vCol = aC.rgb * aC.a;
         vec4 mvPosition = viewMatrix * vec4(xz.x, ry + .07, xz.y, 1.);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform float uTime; varying vec2 vQ; varying vec3 vCol; varying vec2 vW;
+    fragmentShader: `uniform float uTime; varying vec2 vQ; varying vec3 vCol; varying vec2 vW; varying vec2 vS;
       ${NOISE}
       ${WET}
       #include <fog_pars_fragment>
@@ -182,6 +188,7 @@ export function makeGlints(max, U) {
         vec2 w = wetAt(vW, 0., 0.); float k = max(w.x * .4, w.y);
         if (k < .01) discard;
         float s = exp(-vQ.x * vQ.x * 4.5) * (1. - smoothstep(.3, 1., abs(vQ.y))) * (.55 + .45 * exp(-vQ.y * vQ.y * 9.));
+        s *= .45 + .9 * pn1(vec2(vQ.x * 1.3, vQ.y * 7.) + vS);   // (the rough road breaks it into patches)
         s *= 1. - uRainA * .35 * w.y * (.5 + .5 * sin(vQ.y * 11. + uTime * 9. + vW.x * 3.));   // (rain breaking up the reflection in a puddle)
         gl_FragColor = vec4(vCol * s * k, 1.);
         #include <fog_fragment>

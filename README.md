@@ -73,7 +73,7 @@ The game saves in your browser every 10 seconds and when you leave. Menu → Gra
 - `draw.js`: everything you see (roads, curbs, sidewalks, markings, buildings with windows, trees, cars, people, lights)
 - `sky.js`: the sky (time of day, sunrise and sunset, clouds, stars and moon); it also lights the reflections
 - `weather.js`: the weather you see on the ground and in the air (wet roads and puddles that dry in patches, lights reflected in the wet road, spray, lightning flashes, morning fog)
-- `assets/`: grass photo; `assets/tex/` photo textures for asphalt, brick, limestone, stucco, roof shingles, gravel roofs and lawns (all from Poly Haven, CC0, shrunk for the web); `assets/fonts/` Overpass, a highway-sign style typeface (SIL Open Font License, see `LICENSE.txt`)
+- `assets/`: grass photo; `assets/tex/` photo textures for asphalt, brick, limestone, stucco, roof shingles, gravel roofs and lawns (all from Poly Haven, CC0, shrunk for the web), plus one detail picture each (`_d`: bumps and roughness together) for asphalt, sidewalks, plain concrete, brick, stone and shingle, made by `tools/textures/make_maps.py` (the two concrete ones in Blender, by `tools/textures/concrete.py`); `assets/fonts/` Overpass, a highway-sign style typeface (SIL Open Font License, see `LICENSE.txt`)
 - `tests/`: automatic checks (see below)
 
 ## Testing
@@ -901,6 +901,81 @@ When a police car, ambulance or fire truck comes through with lights and siren, 
 New test `node tests/siren.mjs` sends units across town at rush hour and checks that drivers pull over on both sides, nearest first (the wave), that queues at lights shuffle aside, that the unit yelps on a red, that everyone drives on afterwards, and that the unit doesn't drive into anyone. With the old code, the same test counted 11-14 times a unit drove through another car in 8 trips (cars pulled over only in its own lane, 50 m ahead); now it's usually none.
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
+
+### Round 64: softer puddle edges, no pale patch at the ramps, smoother windows (version 90)
+
+- **Version 90:** the game's version number and its offline cache go from 89 to 90.
+- **Puddle edges** now thin out over a shallow margin a hand's width wide instead of stopping at a hard line, so the dark puddles no longer look like stains. They are the same puddles in the same places and just as big.
+- **Pale patch where the curb drops to a ramp:** the mirrored skyline in puddles was tied to spots on the ground, so its ragged edge sat still on the road. In a gutter puddle seen at a low angle, the side of that edge showing sky reflects almost white, which made the pale patch. The skyline now follows the way you look and changes only slowly along the street, with a softer edge.
+- **Window frames** on brick and stone houses and on flats have smooth edges now (they were drawn with hard edges that the anti-aliasing doesn't reach). The line where the inner reveal meets the glass is still hard.
+- **Dotted line under the eaves:** the gutters' undersides lay exactly level with the soffit and the bottom edge of the fascia board, so the lit board showed through in dots. Gutters now reach a little under the fascia and hang about a centimetre lower. A test with the gutters taken off had no dots.
+- **Curb clean-up step** (High setting) is written over several readable lines, with the same result, and only replaces three.js's own step on the three.js version it was written for (0.160, the one packed in `lib/three`).
+- Tests: the changed files pass a syntax check; the offline test passes on version 90; stills on High of a wet road by day and by night, a wet curb at a ramp, house walls and eaves, and one wet road on Medium. Not checked: Low, phones, speed.
+
+### Round 63: darker puddles, softer reflections, clean curbs (version 89)
+
+- **Puddles** are dark, still water now. Looking across one, you see a dark line of trees and houses with the sky above it, instead of a flat pale patch.
+- **Red streaks on the wet road** are much softer. They were the reflections of two red traffic lights, drawn full width right up to the camera and nearly as strong by day as at night. Reflections now get thinner and shorter close to you, break up on the rough road, and are weaker in daylight. They had been there since round 55.
+- **Dark specks along the curbs** are gone, apart from faint grey traces when zoomed in. They weren't water: the soft shading in corners (High setting) guessed wrong on strips only a pixel or two wide and turned single dots nearly black. A clean-up step now removes lone dark dots and keeps real corner shadows. Going by the code's history, they were probably there long before the recent surface rounds.
+- **Surface picture script:** two unnamed numbers in how it finds bricks and joints are now named settings. The pictures it makes are exactly the same as before.
+- Tests: the changed files pass a syntax check; all the surface pictures came out identical; the offline test passes on version 89; daytime stills on High of a wet road, a wet curb, a stone wall and a brick wall. Not checked: reflections at night, the Medium and Low settings, phones, speed.
+
+### Round 62: rows of shingles, cleaner joints, version 88
+
+- **Version 88:** the game's version number and its offline cache go from 87 to 88, so nobody gets old surface pictures mixed with new ones.
+- **Shingles:** the rows differ a little in height now, as well as sliding along and having uneven tabs.
+- **Stone:** the bumps are a bit less steep (far fewer spots near the limit), and some short stray marks that weren't joints are gone. A few are left round the chipped stones.
+- **Brick:** the script takes a second, closer look at any brick that is still far too big and cuts in the faint joint it missed: merged bricks went from 10% of the wall to 3%.
+- **Sealed cracks in the asphalt:** looked at on a dry road, in the afternoon and in low sun. They show as thin dark lines, not wet streaks, so they stay as they are.
+- **Scripts:** laying the stone and the shingles afresh is split into small named steps. Two runs still give identical files.
+- **Tests:** stills on a computer of a dry road, a wet road, a curb, a brick wall and a shingle roof; the game starts on Low; and the slow-phone easing, forced on, drops the picture with no errors and is remembered for the next start (tried in a desktop browser acting as a phone). The offline check ran past two minutes and was stopped with no result, so it still has to be run on version 88. Nothing was timed and no real phone was used.
+
+### Round 61: whole bricks, stepped stone, uneven shingles
+
+- **Brick:** broken mortar lines are joined up, so far fewer bricks run together: bricks merged into big lumps went from 44% of the wall to 10%.
+- **Stone:** the long straight lines between rows now step up and down, and the stones differ in height, so it looks less like big brick. Most joints that were missed before are cut in now.
+- **Shingles:** every row is slid along by its own amount and its tabs are wider and narrower. For stone and shingles the photo itself is laid out again, so the colours and the bumps still match. The untouched photos are kept in `tools/textures/photos/`.
+- **Plain concrete:** the trowel arcs are much fainter, and there are sixteen small broken sweeps instead of five rings, so a long curb shouldn't show repeating circles. The sidewalk panels are the same.
+- **Asphalt:** the old limits did cut off the shiniest and the dullest spots (sealed cracks, above all in the tire paths, and the roughest patches). They now ease toward the limit instead. This wear is also put in by the same step that adds the surface detail, so the order can't go wrong.
+- **Curb tops:** the wet number was right: it's roughness, so .55 is less shiny than .35. It was called "gloss", which says the opposite; it's now `wetRough`.
+- **Slow phones:** the game eases off in the first minute from about 18 frames a second down (it was 14).
+- **Tests:** the offline check passes, all 20 lines, with the cache still `gridlock-v87`. Two still pictures of a stone shop came up with no errors, taken just before the asphalt change; they don't show a wet road up close. Nothing was timed and nothing was tried on a real phone.
+
+### Round 60: crisper brick, calmer wet roads, a safety net for slow phones
+
+- **Walls and roofs:** brick rows and mortar lines are crisp now: the mortar is found in the brick photo itself, so the bumps sit exactly on the bricks you see, and each brick has its own height, lean and shine. Stones have chisel marks and differ more from one to the next, shingle tabs and the gaps between rows vary, and plain concrete has finer, denser pits with a faint trowel swirl. The sidewalk panels keep their design. Wall and roof relief is stronger, most of all at middle zoom.
+- **Roads:** tire paths, sealed cracks, oil lines and patches now change how the asphalt shines, not only its colour. Wet parking lots lie almost flat instead of rippling, wet roads look grey rather than navy, and the far curb no longer has black specks.
+- **Phones:** the near shadows are a little softer. If the first minute is very slow, the game eases off right then (no glow, lighter edge smoothing, shadows redrawn half as often), and the next start uses the full plain picture. It doesn't switch all the way at once because every shader would have to be built again, which would freeze the game on just such a phone.
+- **Also:** road-work pieces are culled at every zoom, the loading screen uses three.js's own shader loading, and the surface pictures come out the same every time the script runs (`--size` makes them larger or smaller).
+- **Checked, left alone:** Murphy Auto Repair going from grey to stone is meant to happen: starting shops land in a different spot in each new town, and shops come in stucco or limestone.
+- **Tests:** the roundabout check passes. The offline check ran once: the three old failures (not installable, two "reached the server") are gone and the cache is `gridlock-v87`, but three new ones came up: a console warning from the new shader loading (twice) and an out-of-date Install button check. All three were fixed afterwards and only syntax-checked, as this round allowed one test run. The maps were looked at in a lit preview; the new look of roads, walls, wet weather and shadows hasn't been looked at in the game yet, and the slow-phone easing hasn't been set off in a test. Nothing was timed, and nothing has been tried on a real phone.
+
+### Round 59: real concrete, smooth wet roads, lighter work for phones
+
+Fixes from a review of round 58. Looks and speed only: the traffic and the town are untouched.
+
+- **Real concrete:** round 58 made the concrete's bumps from the stucco photo. Now there are two surfaces made in Blender: a sidewalk panel (brushed finish, smooth border, and grooves that lie exactly on the painted joints) and a plain one with small air holes for gutters, curb tops and bridges.
+- **Roughness you can see:** it ran from about .84 to .90. Now worn faces shine a little and mortar, cracks and gaps are dull: about .6 to 1.0 on brick and stone, .7 to 1.0 on asphalt and shingles, .65 to .91 on sidewalks.
+- **Wet roads are smooth:** water fills the hollows, so the bumps fade as the ground gets wet and are gone under puddles. Before, a wet road looked lumpy.
+- **Phones, same picture for less work:** bumps and roughness share one picture (6 files, not 10) and aren't looked up where they're too small to see. The two shadow maps are no longer redrawn in the same frame when zoomed out. Road-work cones and crews off screen or far away are skipped. The start-up loads the models before drawing and asks for all the shaders at once (87, not 122).
+- **Which phones get the new picture:** iPhones and iPads need iOS 17 or newer, which leaves out the iPhone X and older. The list of weak Android chips is now only a shortcut: the game also times its own first 600 or so frames of play, and if half of them are slower than 45 ms it uses the plain picture from the next start. It never changes while you play. Picking a graphics setting tries again.
+- **A fence that wore the wrong paint:** with the sharper shadows on (High, and phones), some materials could be drawn with another one's shader, depending on what loaded first. Each now has its own.
+
+Measured in software drawing on this machine, so only a rough guide: one view over a new town went from about 3.5 to 2.4 million triangles in its heaviest frame, and one finished frame from 1,609 to 1,520 ms (round 57: 1,373 ms). The frame-time spikes were too noisy to call. The title screen came up sooner (about 10 s, not 20-27 s), but the page was then still busy for a good while, so the whole start is **not** shown to be faster. None of it has been tried on a real phone, and the 45 ms limit hasn't been tuned on one. The play test's phone part still hasn't run.
+
+Tests after round 59: `rings`, `sim`, `lanes`, `rain`, `bridge` and `build` pass. The offline test passes 17 checks and fails the same 3 as in round 58.
+
+### Round 58: surfaces with relief, a better picture on phones
+
+Two things, looks only. The traffic and the town are untouched.
+
+- **Surfaces with relief:** asphalt, concrete, brick, limestone and roof shingles used to be flat photos. Each now has a bump map (bricks stand out from their mortar, each row of shingles over the one below) and a roughness map (mortar and cracks are duller than the faces), so they catch the sun as it moves. A small script, `tools/textures/make_maps.py`, works them out from the photos already in the game. All ten files together are about 456 KB. There was no concrete photo, so the concrete maps come from the stucco one. The Low setting leaves them off.
+- **Phones, on Medium (what they start on):** the picture now gets a soft glow round bright lights and the same colour grading as High. Shadows come from two shadow maps in place of one: the near one gets sharper the closer you zoom in, the other covers the rest. Together they use about the same memory as the old one.
+- **Phones that can't take it** keep the old Medium picture. The game decides once as it starts, from the graphics chip, the memory and what the browser supports, and never changes it while you play. If a phone runs out of graphics memory with the new picture on, it gets the old one from the next start. Picking a graphics setting in the menu tries again.
+
+Speed (`tests/perf.cjs phone`, before and after; this machine draws in software, so only the comparison counts): a whole frame takes about 11-14% longer to draw, and the typical frame gap while playing went from 77-84 ms to 90-94 ms. The first load has more shaders to prepare (129 instead of 118) and took about 30% longer in the one comparison made. It hasn't been tried on a real phone yet.
+
+Tests after round 58: `rings`, the settings test, the phone part of the weather test and the photo mode test (High on desktop, the new Medium picture on a phone) pass. The offline test passes 17 checks and fails 3 (installable, and "nothing reached the server" twice), and the play test times out where its phone part loads the page. Both fail the same way with round 57's code on this machine, so the play test's phone part is unchecked.
 
 ### Round 57: buildings with depth, bevelled curbs, roundabouts that flow
 

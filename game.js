@@ -37,6 +37,49 @@ const QS = {
 };
 let qName = localStorage.getItem(QKEY) || (touch ? 'medium' : 'high');
 let Q = QS[qName] || QS.high;
+// phones on the medium setting (round 58): a light picture pipeline and two sharper shadow maps, where the phone can take
+// it (decided once here at the start; while playing only fxWatch() may ease it off, once). FX_KEY = 'plain' remembers a phone that couldn't: it
+// ran out of graphics memory, or fxWatch() below timed it and it was too slow. It gets the plain medium setting from its
+// next start on (picking a setting in the menu tries again)
+const FX_KEY = 'flowtown.fx', PHONE_FX = { lite: 1, csm: 1 };
+function phoneFxOK() {
+  if (!touch || qName !== 'medium' || localStorage.getItem(FX_KEY) === 'plain') return false;
+  // Apple hides which chip an iPhone has, but iOS 17 only runs on an A12 (2018: iPhone XS, XR) or newer, so the system's
+  // version tells. (An iPad says it's a Mac; iPadOS 17 runs on some older chips too: fxWatch() catches those)
+  const ua = navigator.userAgent, ios = /iP(hone|ad|od)/.test(ua) ? /OS (\d+)_/.exec(ua) : /Macintosh/.test(ua) ? /Version\/(\d+)/.exec(ua) : null;
+  if (ios && +ios[1] < 17) return false;
+  if ((navigator.deviceMemory || 8) < 4 || (navigator.hardwareConcurrency || 8) < 4) return false;
+  const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return false;   // (a throwaway one: the game's own is set up by the answer)
+  const P = k => gl.getParameter(k); let ok = P(gl.MAX_TEXTURE_IMAGE_UNITS) >= 16 && P(gl.MAX_TEXTURE_SIZE) >= 4096 && !!gl.getExtension('EXT_color_buffer_float');
+  if (ok) {   // can it really draw into the kind of target the picture needs?
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    for (const [fmt, at] of [[gl.RGBA16F, gl.COLOR_ATTACHMENT0], [gl.DEPTH24_STENCIL8, gl.DEPTH_STENCIL_ATTACHMENT]]) { const b = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, b); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, fmt, 64, 64); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, b); }
+    ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE && !gl.getError();
+  }
+  // chips known to be old or entry-level: a shortcut only, so they needn't play a slow first game before fxWatch() finds out
+  const info = gl.getExtension('WEBGL_debug_renderer_info'), gpu = String(P(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+  return ok && !/Adreno \(TM\) ([2-5]\d\d|6[01]\d)\b|Mali-(4\d\d|T\d+|G31|G5[127])\b|PowerVR/i.test(gpu);
+}
+if (phoneFxOK()) Q = { ...Q, ...PHONE_FX };
+// how it really runs, whatever the chip is called: the time between frames over the first FX_N frames of play (after a few
+// seconds to settle). Slower than FX_SLOW ms for half of them = the plain picture from the next start. Very slow already in
+// the first minute (half the frames so far over FX_VERY ms, looked at every 60 from FX_FIRST on) = eased off straight away
+// as well: `fxEased` leaves out the glow, halves the edge smoothing and redraws the shadow maps half as often. (Not the whole
+// plain picture at once: that would mean building every shader again, seconds of standstill on just such a phone.) Once
+// only, never back up in the same game; a phone that passed isn't timed again until the next start
+const FX_N = 600, FX_SLOW = 45, FX_FIRST = 120, FX_VERY = 55; let fxT = Q.lite ? [] : null, fxSkip = 4000, fxPlay = 0, fxEased = false;
+function fxWatch(ms) {
+  if (!fxT || titleUp || !S.speed || PH.on || document.hidden) return;
+  if (ms > 1000) return;   // (the phone was doing something else)
+  if (fxSkip > 0) { fxSkip -= ms; return; }
+  fxT.push(ms); fxPlay += ms; const n = fxT.length, first = n >= FX_FIRST && n % 60 === 0 && fxPlay < 60000;
+  if (n < FX_N && !first) return;
+  const mid = [...fxT].sort((a, b) => a - b)[n >> 1], very = first && mid > FX_VERY;
+  if (very) { fxEased = true; if (POST) { POST.rt.samples = 2; POST.rt.dispose(); } }   // (the target is made again at its next use)
+  if (very || (n >= FX_N && mid > FX_SLOW)) try { localStorage.setItem(FX_KEY, 'plain'); } catch (e) { /* storage full */ }
+  if (very || n >= FX_N) fxT = null;
+}
 // player settings (round 34), kept in localStorage 'flowtown.set': traffic view at the start, edge scroll, inverted tilt,
 // 12 or 24 hour clock, mph or km/h, the colour-blind traffic palette (blue to orange). Sound, night and graphics keep their own keys.
 const SET_KEY = 'flowtown.set';
@@ -47,12 +90,13 @@ const speedTxt = v => SET.units === 'kmh' ? Math.round((v || 0) * 3.6) + ' km/h'
 
 // ---------------- renderer + scene ----------------
 const canvas = $('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !Q.lite, stencil: true, powerPreference: 'high-performance' });   // (with the phones' pipeline the smoothing is done in its own target: smoothing the canvas too would only cost memory)
 renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? Math.min(1.5, Q.pr) : Q.pr));   // (phones a little lower than a desktop; the resolution never changes during play)
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.shadowMap.enabled = Q.shadows > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = Q.shadows > 0; renderer.shadowMap.type = Q.lite ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;   // (phones: 17 look-ups a pixel, not 25; their near map is the sharper one)
+if (Q.lite) canvas.addEventListener('webglcontextlost', () => { if (document.visibilityState === 'visible') try { localStorage.setItem(FX_KEY, 'plain'); } catch (e) { /* storage full */ } });   // (one lost in the background is just the phone tidying up)
 // instanced batches that hold nothing right now (a map tile's parent once its tiles hold its instances, fleets of a kind
 // that isn't on the road) still cost a draw call's whole setup (program, uniforms) in every pass, for nothing on screen: skip them once their
 // shaders are ready (each is drawn once per material version, so a new or changed material still gets compiled up front). The same
@@ -78,7 +122,7 @@ sun.shadow.bias = -.0004; sun.shadow.normalBias = .6;
 const U = { uWind: { value: 0 }, uDry: { value: 0 }, uLeaf: { value: 0 }, uBloom: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uCloudSh: { value: 0 }, uCover: { value: .5 },
   uWet: { value: 0 }, uPud: { value: 0 }, uRainA: { value: 0 },   // (the water on the ground: weather.js)
   uSun: { value: new THREE.Vector4(0, 1, 0, 0) } };   // (toward the sun or moon, and how strong its light is: shadows inside window recesses)
-const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U);
+const M = makeMaterials(renderer.capabilities.getMaxAnisotropy(), U, qName !== 'low');
 // the sky: a dome that follows the time of day; it also lights reflections
 const sky = makeSky(renderer); scene.add(sky.mesh);
 // ---- photo mode's tilt-shift: a band across the picture stays sharp and it blurs more and more above and below it
@@ -100,6 +144,11 @@ function tiltRun(a, b) {
   tiltA.uniforms.uDir.value.set(a.height / a.width, 0); tiltB.uniforms.uDir.value.set(0, 1);
   tiltA.render(renderer, b, a); tiltB.render(renderer, a, b);
 }
+// colour grading (c = the colour, l = its brightness), shared by the high setting's pipeline and the phones'
+const GRADE = `c.rgb = mix(vec3(l), c.rgb, 1.08 - .1 * uNight);
+        float hi = smoothstep(.15, .9, l); c.rgb *= mix(vec3(.97, .99, 1.04), vec3(1.04, 1.0, .95), hi);
+        c.rgb *= mix(vec3(1.), vec3(1.1, .98, .84), uWarm * hi) * mix(vec3(1.), vec3(.9, .96, 1.1), uNight);
+        vec2 d = vUv - .5; c.rgb *= 1. - .22 * smoothstep(.35, .85, length(d * vec2(1.2, 1.)));`;
 // ---- the picture on the high setting: the scene into an HDR target, ambient occlusion from its depth (soft shade in
 // corners, under eaves, round the feet of walls and parked cars), then out to the screen with the tone mapping ----
 const POST = Q.post ? (() => {
@@ -110,6 +159,34 @@ const POST = Q.post ? (() => {
   const ao = new GTAOPass(scene, camera, w >> 1, h >> 1); ao.setGBuffer(dt);   // (the shading is worked out at half size: it's soft, so it looks the same and costs a quarter)
   ao.output = GTAOPass.OUTPUT.Default; ao.blendIntensity = 1;
   ao.updateGtaoMaterial({ radius: 4, distanceExponent: 1.6, thickness: 2.5, scale: 1.7, samples: 12, distanceFallOff: 1 }); ao.updatePdMaterial({ radius: 6, samples: 12 });
+  // the shading misjudges single pixels on strips only a pixel or two wide (the curb tops, the gutters, worn paint seen at a
+  // low angle: which way they face is guessed from the depth) and made them near black: dark specks along every curb. So a
+  // spot darker than what's round it is lifted to the darkest of its neighbours: 8 looks 3 pixels out (near) and 8 more
+  // 1.8 times as far (far), and it takes the lighter of the two rings' darkest. A dark line or corner has more dark along it
+  // in both rings, so it stays.
+  // This replaces three.js's own GTAOBlendShader (lib/three is r160, addons/shaders/GTAOShader.js): that one is only the
+  // last line's mix of white and the shading by `intensity`, with the same uniforms (intensity, tDiffuse) and varying (vUv).
+  // A newer three.js may rename them: AO_BLEND_FOR checks the version and leaves three.js's shader in place if it changed.
+  const AO_BLEND_FOR = '160';
+  if (THREE.REVISION === AO_BLEND_FOR) ao.blendMaterial.fragmentShader = `
+    uniform float intensity;
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 px = 1. / vec2(textureSize(tDiffuse, 0));
+      vec2 m = vec2(1.);   // x: the darkest of the near ring, y: of the far ring (in a row of specks the next one may lie just where the near pair looks)
+      for (int i = 0; i < 4; i++) {
+        float a = float(i) * .7854;
+        vec2 d = vec2(cos(a), sin(a)) * px * 3., e = d * 1.8;
+        float near = min(texture2D(tDiffuse, vUv + d).r, texture2D(tDiffuse, vUv - d).r);
+        float far = min(texture2D(tDiffuse, vUv + e).r, texture2D(tDiffuse, vUv - e).r);
+        m = min(m, vec2(near, far));
+      }
+      vec3 ao = max(c.rgb, vec3(max(m.x, m.y)));
+      gl_FragColor = vec4(mix(vec3(1.), ao, intensity), c.a);   // (three.js's own last line, with the cleaned shading)
+    }`;
+  else console.warn('GTAO blend: written for three.js r' + AO_BLEND_FOR + ', this is r' + THREE.REVISION + ': using three.js\'s own (curb specks may come back)');
   // bloom: lamps, headlights, lit windows and signs glow softly into the dark round them (only what's brighter than white)
   const bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), .45, .42, 1.05);
   // colour grading: a gentle warm-highlights / cool-shadows split, a touch more saturation, warmer at golden hour and
@@ -118,10 +195,7 @@ const POST = Q.post ? (() => {
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
     fragmentShader: `uniform sampler2D tDiffuse; uniform float uWarm; uniform float uNight; varying vec2 vUv;
       void main() { vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(.2126, .7152, .0722));
-        c.rgb = mix(vec3(l), c.rgb, 1.08 - .1 * uNight);
-        float hi = smoothstep(.15, .9, l); c.rgb *= mix(vec3(.97, .99, 1.04), vec3(1.04, 1.0, .95), hi);
-        c.rgb *= mix(vec3(1.), vec3(1.1, .98, .84), uWarm * hi) * mix(vec3(1.), vec3(.9, .96, 1.1), uNight);
-        vec2 d = vUv - .5; c.rgb *= 1. - .22 * smoothstep(.35, .85, length(d * vec2(1.2, 1.)));
+        ${GRADE}
         gl_FragColor = c; }` });
   const outPass = new OutputPass();
   return { rt, out, ao, bloom, grade, outPass, resize() { const w2 = Math.floor(innerWidth * renderer.getPixelRatio()), h2 = Math.floor(innerHeight * renderer.getPixelRatio()); rt.setSize(w2, h2); out.setSize(w2, h2); ao.setSize(w2 >> 1, h2 >> 1); bloom.setSize(w2 / 2, h2 / 2); },
@@ -133,7 +207,47 @@ const POST = Q.post ? (() => {
       if (TILT.amt > 0) tiltRun(rt, out);
       renderer.setRenderTarget(null); outPass.render(renderer, null, rt);
     } };
-})() : null;
+})() : Q.lite ? litePost() : null;
+// ---- the picture on phones (round 58): the scene into an HDR target, a soft glow round what's brighter than white worked
+// out at a quarter of the size, then the glow, the colour grading and the tone mapping all in one pass to the screen. No
+// ambient occlusion (too dear on a phone; the contact shadows stand in for it) ----
+function litePost() {
+  const size = () => [Math.floor(innerWidth * renderer.getPixelRatio()), Math.floor(innerHeight * renderer.getPixelRatio())], [w, h] = size(), HF = { type: THREE.HalfFloatType };
+  const rt = new THREE.WebGLRenderTarget(w, h, { ...HF, samples: 4, stencilBuffer: true });
+  const small = { ...HF, depthBuffer: false }, b1 = new THREE.WebGLRenderTarget(w >> 2, h >> 2, small), b2 = new THREE.WebGLRenderTarget(w >> 2, h >> 2, small);
+  const gl = renderer.getContext(); let ok = true;   // (a phone that can't draw into targets like these gets the plain picture)
+  for (const t of [rt, b1]) { renderer.setRenderTarget(t); ok = ok && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; } renderer.setRenderTarget(null);
+  if (!ok) { rt.dispose(); b1.dispose(); b2.dispose(); return null; }
+  const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }';
+  const bright = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uPx: { value: new THREE.Vector2() } }, vertexShader: VS,
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uPx; varying vec2 vUv;
+      vec3 b(vec2 o) { vec3 c = min(texture2D(tDiffuse, vUv + o * uPx).rgb, vec3(12.)); return c * smoothstep(1.1, 2.4, dot(c, vec3(.2126, .7152, .0722))); }
+      void main() { gl_FragColor = vec4((b(vec2(-1., -1.)) + b(vec2(1., -1.)) + b(vec2(-1., 1.)) + b(vec2(1., 1.))) * .25, 1.); }` });
+  const blur = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VS,
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uDir; varying vec2 vUv;
+      void main() { vec3 s = vec3(0.); float ws = 0.; for (int i = -5; i <= 5; i++) { float t = float(i), w = exp(-t * t * .09); s += texture2D(tDiffuse, vUv + uDir * t).rgb * w; ws += w; } gl_FragColor = vec4(s / ws, 1.); }` });
+  const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, tBloom: { value: null }, uBloom: { value: 0 }, uWarm: { value: 0 }, uNight: { value: 0 } }, vertexShader: VS,
+    fragmentShader: `uniform sampler2D tDiffuse, tBloom; uniform float uBloom, uWarm, uNight; varying vec2 vUv;
+      void main() { vec4 c = texture2D(tDiffuse, vUv); c.rgb += texture2D(tBloom, vUv).rgb * uBloom; float l = dot(c.rgb, vec3(.2126, .7152, .0722));
+        ${GRADE}
+        gl_FragColor = vec4(c.rgb, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }` });
+  grade.uniforms.tBloom.value = b1.texture; grade.renderToScreen = true;
+  const bloom = { strength: .3 }; let spare = null;   // (spare: for photo mode's tilt-shift, made when it's first used)
+  return { rt, bloom, grade, resize() { const [w2, h2] = size(); rt.setSize(w2, h2); b1.setSize(w2 >> 2, h2 >> 2); b2.setSize(w2 >> 2, h2 >> 2); if (spare) spare.setSize(w2, h2); },
+    render() {
+      renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, camera);
+      if (TILT.amt > 0) tiltRun(rt, spare || (spare = new THREE.WebGLRenderTarget(rt.width, rt.height, HF)));
+      if (!fxEased) {
+        bright.uniforms.uPx.value.set(1 / rt.width, 1 / rt.height); bright.render(renderer, b1, rt);
+        blur.uniforms.uDir.value.set(1.4 / b1.width, 0); blur.render(renderer, b2, b1);
+        blur.uniforms.uDir.value.set(0, 1.4 / b1.height); blur.render(renderer, b1, b2);
+      }
+      grade.uniforms.uBloom.value = fxEased ? 0 : bloom.strength; grade.render(renderer, null, rt);
+    } };
+}
 // shadow maps: the near ones are redrawn every frame; the far cascades (where a car is a few pixels) every second or fourth
 // frame, and the single sun shadow on lower settings every second frame when zoomed out (a car moves less than a shadow
 // texel in that time). A shadow map that isn't redrawn keeps its own matrix, so it stays exactly where it was
@@ -141,7 +255,13 @@ let shFrame = 0;
 function draw() {
   shFrame++;
   for (const G of [roadsG, cityG, sceneryG, countryG, lampsG]) freeze(G);
-  if (csm) { csmSetup(); csm.update(); csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i < 2 || (i === 2 ? shFrame % 2 === 0 : shFrame % 4 === 1); }); }
+  if (csm && Q.lite) {
+    // phones: never both maps in one frame (that made every third frame a slow one). The far map every fourth frame, when the
+    // near one rests (a car moves less than a shadow texel or so in that time, except close up: there the near one is always
+    // drawn and the far one half as often). Both at once only when the zoom has moved the split between them
+    const moved = liteZoom(), close = cam.dist < 180, far = shFrame % (close || fxEased ? 8 : 4) === 1, near = fxEased ? shFrame % 2 === 0 : close || !far;
+    csmSetup(); csm.update(); csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = moved || (i ? far : near); });
+  } else if (csm) { csmSetup(); csm.update(); csm.lights.forEach((l, i) => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = i < 2 || (i === 2 ? shFrame % 2 === 0 : shFrame % 4 === 1); }); }
   else if (sun.castShadow) { sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = cam.dist < 260 || shFrame % 2 === 0; }
   // photo mode: the game's own marks (jam rings, coins, the selection ring, tool previews, the traffic view) are left out
   const off = PH.on ? photoHidden() : null; if (off) for (const o of off) o.visible = false;
@@ -161,15 +281,25 @@ function tiltDirect() {
 }
 // ---- cascaded shadows on the high setting: several shadow maps, a fine one close to the camera and coarser ones further
 // out, so shadows stay sharp up close without losing them in the distance (the one sun light stands in on lower settings) ----
-const csm = Q.csm ? new CSM({ camera, parent: scene, cascades: 4, maxFar: 1800, mode: 'practical', shadowMapSize: 2048, lightDirection: new THREE.Vector3(-1, -1, -1).normalize(), lightIntensity: 2.6, lightNear: 1, lightFar: 5000, lightMargin: 300, shadowBias: -.0003 }) : null;
+// phones: two maps of 1536 (about the memory of the one 2048 map they replace). The near one reaches a little past what the
+// camera looks at, so it's sharper the closer you zoom in; the far one covers the rest
+let shZoom = 400;
+const liteSplit = { cascades: 2, shadowMapSize: 1536, maxFar: shZoom * 3.2, mode: 'custom', customSplitsCallback: (n, near, far, out) => out.push(Math.min(.8, Math.max(near * 1.5, shZoom * 1.3) / far), 1) };
+function liteZoom() {
+  if (Math.abs(Math.log(cam.dist / shZoom)) < .12) return false;   // (in steps, so the shadows' edges don't crawl through a zoom)
+  shZoom = cam.dist; csm.maxFar = clamp(shZoom * 3.2, 320, 1800); csm.updateFrustums(); return true;
+}
+const csm = Q.csm ? new CSM({ camera, parent: scene, cascades: 4, maxFar: 1800, mode: 'practical', shadowMapSize: 2048, lightDirection: new THREE.Vector3(-1, -1, -1).normalize(), lightIntensity: 2.6, lightNear: 1, lightFar: 5000, lightMargin: 300, shadowBias: -.0003, ...(Q.lite ? liteSplit : {}) }) : null;
 if (csm) for (const l of csm.lights) { l.shadow.normalBias = .5; }
+if (csm && Q.lite) csm.lights[0].shadow.radius = 1.7;   // (the near map's 17 look-ups spread a little wider: softer edges for nothing extra)
 const csmDone = new WeakSet();
 let csmT = 0;
 function csmSetup(force) {   // every lit material in the scene learns the cascades (once each; new ones as they appear)
   csmT -= 1; if (!force && csmT > 0) return; csmT = 60;
   scene.traverse(o => { if (!o.material) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
     if (!m || csmDone.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) continue;
-    csmDone.add(m); const old = m.onBeforeCompile; csm.setupMaterial(m); const cb = m.onBeforeCompile;
+    csmDone.add(m); const old = m.onBeforeCompile, key = m.customProgramCacheKey() + '|csm'; csm.setupMaterial(m); m.customProgramCacheKey = () => key;   // (by default three tells shaders apart by the text of onBeforeCompile, the same for all of them once wrapped below: a fence could get another material's shader)
+    const cb = m.onBeforeCompile;
     m.onBeforeCompile = function (sh, r) { if (old) old.call(this, sh, r); cb.call(this, sh, r); }; m.needsUpdate = true;
   } });
 }
@@ -292,7 +422,8 @@ const fleetFar = makeFleet(farVehicleGeos(VG), carMat, Q.maxCars + 50); for (con
 const fleetMid = makeFleet(VG, carMat, Q.maxCars + 50); for (const m of Object.values(fleetMid)) scene.add(m);
 let FAR_D = 900, NEAR_D = 90;   // (set each frame: where a car is about 7 / 60 pixels long on this screen)
 let glbReady = false;
-if (typeof fetch !== 'undefined') fetch('assets/models/vehicles.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+const modelsIn = [];   // (the loading screen waits for the models, so no picture is drawn, and no shader built, for stand-ins nobody sees)
+if (typeof fetch !== 'undefined') modelsIn[modelsIn.length] = fetch('assets/models/vehicles.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
   const G = glbVehicles(buf), near = {}, mid = {};
   for (const [k, g] of Object.entries(G)) (k.endsWith('@1') ? mid : near)[k.replace('@1', '')] = g;
   refit(fleet, near); refit(fleetMid, mid); glbReady = true; if (window.FT) window.FT.glb = Object.keys(near);
@@ -484,8 +615,9 @@ function freeze(G) {
   G.matrixWorldAutoUpdate = true; G.updateMatrixWorld(true); G.matrixWorldAutoUpdate = false; G.userData._fz = G.children.length;
 }
 function tileLOD() {   // small things: only the tiles near where the camera looks
-  const R = 220 + cam.dist * 1.2;
-  if (countryG && countryG.userData.lodTiles) for (const t of countryG.userData.lodTiles) { const c = t.boundingSphere.center; t.visible = Math.hypot(c.x - cam.x, c.z - cam.z) - t.boundingSphere.radius < R; }
+  const R0 = 220 + cam.dist * 1.2;
+  for (const G of [countryG, workG]) { const R = G === workG ? Math.min(R0, 900) : R0;   // (road works at every zoom: they aren't in the `small` lists hidden far out)
+    if (G && G.userData.lodTiles) for (const t of G.userData.lodTiles) { const c = t.boundingSphere.center; t.visible = Math.hypot(c.x - cam.x, c.z - cam.z) - t.boundingSphere.radius < R; } }
 }
 function disposeGroup(g) { if (!g) return; scene.remove(g); for (const c of g.userData.shared || []) c.dispose(); g.traverse(o => { if (o.geometry && !Object.values(parkedGeos).includes(o.geometry) && !Object.values(VG).includes(o.geometry)) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); }   // (instanced meshes keep their own buffers of positions on the GPU: free those too)
 let sigLamps = [], lampMesh = null, glowMesh = null, poolMesh = null;
@@ -509,7 +641,7 @@ const workSignMat = (() => { const c = document.createElement('canvas'); c.width
   x.fillText('ROAD', 0, -30); x.fillText('WORK', 0, 18); x.fillText('AHEAD', 0, 66);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({ map: t, roughness: .5, side: THREE.DoubleSide }); })();
 function buildWork() {
-  if (workG) { scene.remove(workG); workG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); workG = null; }
+  if (workG) { scene.remove(workG); for (const c of workG.userData.shared || []) c.dispose(); workG.traverse(o => { if (o.isInstancedMesh) o.dispose(); }); workG = null; }
   if (!S) return;
   const day = S.time / DAY, L = { cone: [], barrel: [], sign: [], crew: [] }; workUntil = -1;
   for (const e of net.edges.values()) {
@@ -532,8 +664,9 @@ function buildWork() {
     const m = new THREE.InstancedMesh(personGeo(), pedMat, L.crew.length), look = new THREE.InstancedBufferAttribute(new Float32Array(L.crew.length * 3), 3), walk = new THREE.InstancedBufferAttribute(new Float32Array(L.crew.length), 1);
     m.geometry.setAttribute('aLook', look); m.geometry.setAttribute('aWalk', walk);
     L.crew.forEach((q, i) => { dummy.position.set(q[0], .16, q[1]); dummy.rotation.set(0, q[2], 0); dummy.scale.setScalar(1); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); m.setColorAt(i, col.setRGB(1, .45, .05)); look.setXYZ(i, hsh(q[3], 3), .3 + hsh(q[3], 4) * .2, hsh(q[3], 5)); });
-    m.castShadow = Q.shadows > 1; workG.add(m);
+    m.castShadow = Q.shadows > 1; m.userData.tileAttrs = true; workG.add(m);
   }
+  tileUp(workG, () => true, () => true);   // (a new district has hundreds of cones and workers: only the ones on screen and near enough to see)
   scene.add(workG);
 }
 // ---- roads you can watch being built (round 56): a new road takes a few seconds. Graders level the ground first (dust off
@@ -1295,17 +1428,17 @@ for (const m of [sitMesh, chatMesh]) {
   look.setUsage(THREE.DynamicDrawUsage); walk.setUsage(THREE.DynamicDrawUsage); m.geometry.setAttribute('aLook', look); m.geometry.setAttribute('aWalk', walk);
   m.count = 0; m.frustumCulled = false; m.castShadow = Q.shadows > 1; m.setColorAt(0, col.setRGB(1, 1, 1)); scene.add(m);
 }
-if (typeof fetch !== 'undefined') fetch('assets/models/people.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+if (typeof fetch !== 'undefined') modelsIn[modelsIn.length] = fetch('assets/models/people.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
   const G = glbPeople(buf); if (!G.walker || !G.seated) return;
   swapGeo(pedNear, G.walker); swapGeo(chatMesh, G.walker); swapGeo(sitMesh, G.seated); seenCity = -1;   // (the road crews and crossing guards are made again with it)
   if (window.FT) window.FT.people = true;
 }).catch(e => console.warn('people models not loaded:', e));
 // street lights, power poles, hydrants, benches, bins, shelters... (assets/models/props.glb): the streets are redrawn with them
-if (typeof fetch !== 'undefined') fetch('assets/models/props.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+if (typeof fetch !== 'undefined') modelsIn[modelsIn.length] = fetch('assets/models/props.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
   setPropModels(glbProps(buf)); seenCity = -1; if (window.FT) window.FT.props = true;
 }).catch(e => console.warn('street furniture models not loaded:', e));
 // trees grown in Blender (assets/models/trees.glb): the town's own live oaks and cedars (the far woods keep their simpler crowns)
-if (typeof fetch !== 'undefined') fetch('assets/models/trees.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
+if (typeof fetch !== 'undefined') modelsIn[modelsIn.length] = fetch('assets/models/trees.glb?' + (import.meta.url.split('?')[1] || '')).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => {
   if (Object.keys(glbTrees(buf)).length < 5) return; delete M.treeGeos; seenCity = -1; if (window.FT) window.FT.trees = true;
 }).catch(e => console.warn('tree models not loaded:', e));
 function drawIdlers(t) {
@@ -2416,7 +2549,8 @@ const glints = makeGlints(Q.post ? 2600 : 1400, U); scene.add(glints.mesh);
 function tickGlints() {
   glints.begin();
   if (Math.max(WX.film, WX.pud) < .02 || cam.dist > 750) { glints.end(); return; }
-  const night = U.uNight.value, P = camera.position, R = Math.min(650, cam.dist * 2 + 80), R2 = R * R;
+  const night = U.uNight.value, day = .3 + .7 * night, P = camera.position, R =   // (by day the sky outshines a lamp's reflection)
+     Math.min(650, cam.dist * 2 + 80), R2 = R * R;
   for (const c of net.cars) {
     if (c.hide || c._df !== drawFrame || c.type === 'bike') continue;
     const dx = c.x - cam.x, dz = c.z - cam.z; if (dx * dx + dz * dz > R2) continue;
@@ -2424,15 +2558,15 @@ function tickGlints() {
     const y = c.y || 0, vx = P.x - c.x, vz = P.z - c.z, vl = Math.hypot(vx, vz) || 1, face = (c.hx * vx + c.hz * vz) / vl, h = c.len / 2, sw = c.w / 2 - .32, rx = -c.hz, rz = c.hx;
     const hk = on ? Math.max(0, face * 1.3 + .15) * (.45 + night * 1.5) : 0, tk = ((on ? .3 + night * .45 : 0) + (brake ? 1 : 0)) * Math.max(0, .2 - face * 1.2);
     for (const sd of [-1, 1]) {
-      if (hk > .01) glints.add(c.x + c.hx * h + rx * sw * sd, y + .68, c.z + c.hz * h + rz * sw * sd, y, 1, .9, .74, hk);
-      if (tk > .01) glints.add(c.x - c.hx * h + rx * sw * sd, y + .82, c.z - c.hz * h + rz * sw * sd, y, 1, .07, .03, tk);
+      if (hk > .01) glints.add(c.x + c.hx * h + rx * sw * sd, y + .68, c.z + c.hz * h + rz * sw * sd, y, 1, .9, .74, hk * day);
+      if (tk > .01) glints.add(c.x - c.hx * h + rx * sw * sd, y + .82, c.z - c.hz * h + rz * sw * sd, y, 1, .07, .03, tk * day);
     }
   }
   const H = night > .08 && lampsG && lampsG.userData.heads;
   if (H) for (const q of H) { const dx = q[0] - cam.x, dz = q[1] - cam.z; if (dx * dx + dz * dz > R2 || !inView(q[0], 3, q[1], 9)) continue; glints.add(q[0], 7.15, q[1], 0, 1, .76, .46, night * .85); }
   if (lampMesh && lampMesh.instanceColor) { const C = lampMesh.instanceColor.array;
     for (let i = 0; i < sigLamps.length; i++) { const q = sigLamps[i], r = C[i * 3], g = C[i * 3 + 1], b = C[i * 3 + 2]; if (Math.max(r, g, b) < .5) continue;
-      const dx = q.x - cam.x, dz = q.z - cam.z; if (dx * dx + dz * dz > R2 || !inView(q.x, q.y, q.z, 4)) continue; glints.add(q.x, q.y, q.z, 0, r, g, b, .55 + night * .6); } }
+      const dx = q.x - cam.x, dz = q.z - cam.z; if (dx * dx + dz * dz > R2 || !inView(q.x, q.y, q.z, 4)) continue; glints.add(q.x, q.y, q.z, 0, r, g, b, (.55 + night * .6) * day); } }
   glints.end();
 }
 // ---- birds: turkey vultures circling high over the countryside in the daytime; a flock of grackles wheeling round town that
@@ -2818,13 +2952,14 @@ function lighting(hour, t = performance.now() / 1000) {
   if (countryG && countryG.userData.hv) countryG.userData.hv.visible = cam.dist < 900;
   // level of detail: far out, simpler tree crowns, and the small things (hydrants, benches, litter, rocks, cactus, posts) left out
   { const far = cam.dist > 520, vfar = cam.dist > 700;
-    if (cityG && cityG.userData.treeLOD) { const P = camera.position;   // (and the tiles of trees well away from the camera, at any zoom)
-      for (const t of cityG.userData.treeLOD) { const b = t.m.boundingSphere, d = b ? Math.hypot(b.center.x - P.x, b.center.y - P.y, b.center.z - P.z) - b.radius : 0, want = far || d > 470 ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; } }
+    if (cityG && cityG.userData.treeLOD) { const P = camera.position, treeD = Q.lite ? 330 : 470;   // (and the tiles of trees well away from the camera, at any zoom)
+      for (const t of cityG.userData.treeLOD) { const b = t.m.boundingSphere, d = b ? Math.hypot(b.center.x - P.x, b.center.y - P.y, b.center.z - P.z) - b.radius : 0, want = far || d > treeD ? t.lite : t.full; if (t.m.geometry !== want) t.m.geometry = want; } }
     for (const G of [sceneryG, countryG]) if (G && G.userData.small) for (const m of G.userData.small) m.visible = !vfar;
     // the Blender street lights and power poles up close, the simple ones once they're only a few pixels tall
-    const pfar = cam.dist > 240;
+    const pfar = cam.dist > (Q.lite ? 160 : 240);
     for (const G of [sceneryG, lampsG]) if (G) for (const m of G.children) { const L = m.userData.lod; if (L) { const want = pfar ? L.lite : L.full; if (m.geometry !== want) m.geometry = want; } }
-    if (!vfar) tileLOD(); }
+    for (const m of reflM) m.visible = night > .08 || cam.dist < 200;   // (by day the road reflectors are too small to see from further up)
+    tileLOD(); }
   const date = dateOf(S ? S.time : 0); U.uBloom.value = date.bloom;
   U.uLeaf.value = .12 + .88 * Math.max(0, 1 - Math.abs(date.doy - 318) / 45);   // fallen leaves: some all year, most in November
   if (leafDecal) leafDecal.material.opacity = .28 + .6 * U.uLeaf.value; if (countryG && countryG.userData.bloom) countryG.userData.bloom(date.bloom);
@@ -3283,7 +3418,7 @@ function optsShow() { for (const row of document.querySelectorAll('#settings .op
 for (const row of document.querySelectorAll('#settings .opt')) for (const b of row.querySelectorAll('button')) b.onclick = () => { optSet(row.dataset.k, optVal(b)); optsShow(); };
 optsShow();
 for (const r of document.querySelectorAll('#vols input')) { r.value = Math.round((sound.vol[r.dataset.v] ?? .8) * 100); r.oninput = () => { sound.start(); sound.setVol(r.dataset.v, r.value / 100); }; }
-for (const b of document.querySelectorAll('#qRow button')) { b.classList.toggle('on', b.dataset.q === qName); b.onclick = () => { localStorage.setItem(QKEY, b.dataset.q); save(); location.reload(); }; }
+for (const b of document.querySelectorAll('#qRow button')) { b.classList.toggle('on', b.dataset.q === qName); b.onclick = () => { localStorage.setItem(QKEY, b.dataset.q); localStorage.removeItem(FX_KEY); save(); location.reload(); }; }
 $('resetBtn').onclick = () => {
   if (!confirm('Start a brand new town in this slot? ' + (S.name || 'This one') + ' will be lost.')) return;
   show('settings', false); show('menu', false); newCity();
@@ -3612,20 +3747,29 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 setInterval(() => { if (!titleUp) save(); }, 10000);
-// loading: textures and fonts first, then a couple of frames, then the title fades in (nothing pops in half-drawn)
+// every shader the first picture needs, asked for in one go behind the loading screen: the graphics driver then builds them
+// side by side on all its cores, where drawing straight away would wait for each in turn
+let booting = true;
+async function warmUp() {
+  rebuildRoads(); rebuildCity(); lighting((S.time / DAY * 24) % 24); if (csm) csmSetup(true);
+  renderer.setRenderTarget(POST ? POST.rt : null); const built = renderer.extensions.has('KHR_parallel_shader_compile') ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera); renderer.setRenderTarget(null);   // (the same target as draw(): it decides how the colours come out of the shaders; a browser that can't say when it's done has nothing to wait for)
+  await Promise.race([built, new Promise(r => setTimeout(r, 20000))]);
+}
+// loading: textures, fonts and models first, then the shaders, then a couple of frames, then the title fades in (nothing pops in half-drawn)
 {
   let total = 1, done = 0, frames = 0, ready = false;
   const bar = $('loadBar').querySelector('i'), upd = () => { bar.style.width = Math.round(100 * Math.min(1, (done + (ready ? 1 : 0)) / (total + 1))) + '%'; };
   THREE.DefaultLoadingManager.onProgress = (u, l, t) => { done = l; total = Math.max(total, t); upd(); };
   const fontsOk = document.fonts ? document.fonts.ready : Promise.resolve();
   const texOk = new Promise(r => { THREE.DefaultLoadingManager.onLoad = r; setTimeout(r, 12000); });
-  Promise.all([fontsOk, texOk]).then(() => { ready = true; upd(); const wait = () => { if (++frames > 3) { show('title', true); popTo(POP.to, true); $('boot').classList.add('gone'); setTimeout(() => show('boot', false), 700); } else requestAnimationFrame(wait); }; requestAnimationFrame(wait); });
+  const modelOk = Promise.race([Promise.all(modelsIn), new Promise(r => setTimeout(r, 12000))]);   // (a slow line: start with the stand-ins)
+  Promise.all([fontsOk, texOk, modelOk]).then(warmUp).catch(e => console.warn('warm-up:', e)).then(() => { ready = true; booting = false; last = performance.now(); upd(); const wait = () => { if (++frames > 3) { show('title', true); popTo(POP.to, true); $('boot').classList.add('gone'); setTimeout(() => show('boot', false), 700); } else requestAnimationFrame(wait); }; requestAnimationFrame(wait); });
 }
 
-let last = performance.now(), hudT = 0;
+let last = performance.now(), hudT = 1;   // (the HUD filled in on the very first frame)
 function frame(now) {
-  requestAnimationFrame(frame);
-  const rdt = Math.min(.1, (now - last) / 1000); last = now;
+  requestAnimationFrame(frame); if (booting) return;
+  fxWatch(now - last); const rdt = Math.min(.1, (now - last) / 1000); last = now;
   if (titleUp) { titleCam(rdt); popTick(); } else { keyMove(rdt); camTick(rdt); }
   goldK = titleUp ? Math.min(1, goldK + rdt / 1.2) : Math.max(0, goldK - rdt / 2.6);   // (golden hour on the title, easing to the town's own time as play starts)
   if (net.ver !== seenNet) rebuildRoads();
@@ -3675,7 +3819,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 // test hooks
 window.FT = {
   frameTris() { const I = renderer.info, up = I.update; let t = 0, c = 0; I.update = function (count, mode, inst) { c++; const k = inst === undefined ? 1 : inst; if (mode === 4 && isFinite(k) && isFinite(count)) t += k * count / 3; return up.call(this, count, mode, inst); }; for (let f = 0; f < 4; f++) FT.render(); I.update = up; return { tris: Math.round(t / 4), calls: Math.round(c / 4) }; },   // (drawn per frame, averaged over 4 frames: the far shadows are redrawn every 2nd/4th frame)
-  dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
+  dbg() { return { tris: renderer.info.render.triangles, calls: renderer.info.render.calls, shadowOn: renderer.shadowMap.enabled, sunCast: sun.castShadow, map: !!sun.shadow.map, ms: sun.shadow.mapSize.x, bg: scene.background && scene.background.isTexture, env: !!scene.environment, cam: sun.shadow.camera.right, sunPos: sun.position.toArray().map(Math.round), q: qName, lite: !!(POST && Q.lite), csm: csm ? csm.cascades : 0, prog: renderer.info.programs.length, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : 0 }; },
   get renderer() { return renderer; }, get camera() { return camera; }, get M() { return M; }, get ground() { return ground; }, draw,
   get coach() { return coach; }, coachTick, save, get slot() { return slot; }, get thumb() { return thumb; },
   get net() { return net; }, get events() { return events; }, get scene() { return scene; }, get country() { return countryG; }, get pedHeads() { return pedHeads; }, get idle() { return idleSpots; }, get WX() { return WX; }, weatherAt, get water() { return water; }, get lightning() { return lightning; }, get FOG() { return FOG; }, GF, get glints() { return glints; }, get spray() { return spray; }, get site() { return siteG; }, get scenery() { return sceneryG; }, POST, get lake() { return countryG && countryG.userData.lake; }, get rail() { return railG; }, get birdM() { return birdM; }, get flockXZ() { return [flock.x, flock.z, flock.wire ? 1 : 0, flock.birds[0].x, flock.birds[0].y, flock.birds[0].z]; }, get binM() { return binM; }, garageOpen, get dogs() { return dogs; }, hsh, get cityG() { return cityG; }, get roadsG() { return roadsG; }, along, setLv, toScreen(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; }, hover(x, z) { T.mouse = [x, z]; hoverUpdate(); }, get T() { return T; }, get PF() { return PF; }, get previewMesh() { return previewMesh; }, get snapRing() { return snapRing; }, get city() { return city; }, get S() { return S; }, hud, doIchg, unlocked, cam, placeCamera() { fly = zoomTo = coast = null; placeCamera(); }, setTool, click, setSpeed, toggleView,
