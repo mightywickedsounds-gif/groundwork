@@ -109,6 +109,56 @@ function photo(f, aniso, srgb = true) {
   const t = TL.load('assets/tex/' + f + '.jpg'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+// surface detail (round 58): <name>_d.jpg holds a surface's bumps (red, green = which way it leans) and its roughness
+// (blue) in one picture, made by tools/textures/make_maps.py. Loaded once; a material that lays it out at another size
+// gets a copy that shares the picture (and its memory on the graphics chip)
+const DETAIL = new Map();
+function detailMap(name, aniso, rx = 1, ry = rx) {
+  let d = DETAIL.get(name);
+  if (!d) { d = { copies: [], ready: false }; DETAIL.set(name, d); d.base = TL.load('assets/tex/' + name + '_d.jpg', () => { d.ready = true; for (const t of d.copies) t.needsUpdate = true; }); d.base.wrapS = d.base.wrapT = THREE.RepeatWrapping; d.base.anisotropy = aniso; }
+  if (rx === 1 && ry === 1) return d.base;
+  const t = d.base.clone(); t.repeat.set(rx, ry); if (!d.ready) { t.version = 0; d.copies.push(t); } return t;   // (a copy asks to be sent to the graphics chip straight away: not before the picture's there)
+}
+// each surface's average roughness (make_maps.py prints it): what's left of the detail once it's too far off to see
+const DETAIL_ROUGH = { asphalt: .80, brick: .83, stone: .76, shingle: .82, walk: .80, concrete: .77 };
+// detailAt = the bumps (x, y, z up) and the roughness (w) of a spot. Where a pixel covers more than ~9 of the picture's
+// own pixels there's nothing left to see: no look-up at all (most of the screen in a view over the town, the saving on
+// phones), eased in from 4 so nothing pops. dx, dy = how uv changes across a pixel, worked out by the caller outside any
+// branch (inside one a graphics chip may give garbage). lift = extra steepness, half as much again by the middle distance,
+// where the smaller copies of the picture have averaged some of it away (walls and roofs; 1 = none, for the ground)
+const DETAIL_AT = `vec4 detailAt(sampler2D t, vec2 uv, vec2 dx, vec2 dy, float avg, float lift) {
+  float px = float(textureSize(t, 0).x) * sqrt(sqrt(dot(dx, dx) * dot(dy, dy))), k = 1. - smoothstep(4., 9., px);
+  if (k <= 0.) return vec4(0., 0., 1., avg);
+  vec3 d = textureGrad(t, uv, dx, dy).xyz; vec2 n = (d.xy * 2. - 1.) * k * (lift > 1. ? lift * (1. + .5 * smoothstep(1., 4., px)) : 1.);
+  return vec4(n, sqrt(max(1. - dot(n, n), .04)), mix(avg, d.z, k));
+}
+`;
+// how much of the bumps is left on wet ground: the water fills the hollows, so a wet road or parking lot shines evenly
+// with only a trace of them left; none at all under a puddle
+const WET_FLAT = '(1. - .97 * wq.x) * (1. - wq.y)';
+// give a material the bumps and the roughness of a surface (the map holds the real roughness, so its own goes to 1).
+// uv = where to look, as GLSL, for a surface laid out in world space (its right = east, its up = south).
+// wear = GLSL that changes `roughnessFactor` by what has happened to the surface (the asphalt). It goes in here, straight
+// after the surface's own roughness and before the rain's, so it can't end up on the wrong side of either; it's put in on
+// the low setting too, which has no detail maps
+function relief(M, m, name, k = 1, rx = 1, ry = rx, uv = '', wear = '') {
+  if (!M.detail && !wear) return m;
+  if (M.detail) { m.normalMap = detailMap(name, M.detail, rx, ry); m.normalScale.set(k, k); m.roughness = 1; }
+  const before = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = function (sh, r) {
+    before.call(this, sh, r); const wet = sh.fragmentShader.includes('vec2 wq ='), RG = '#include <roughnessmap_fragment>';
+    if (!sh.fragmentShader.includes(RG)) console.error('relief ' + name + ': the roughness is already worked out, nothing to add to');
+    if (wear) sh.fragmentShader = sh.fragmentShader.replace(RG, RG + '\n' + wear);
+    if (!M.detail) return;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + DETAIL_AT)
+      .replace('#include <roughnessmap_fragment>', `vec2 dUv = ${uv || 'vNormalMapUv'}; vec4 dMap = detailAt(normalMap, dUv, dFdx(dUv), dFdy(dUv), ${DETAIL_ROUGH[name].toFixed(2)}, 1.);
+ float roughnessFactor = roughness * dMap.w;`)
+      .replace('#include <normal_fragment_maps>', `{ vec2 dn = dMap.xy * normalScale${wet ? ' * ' + WET_FLAT : ''};
+ normal = normalize(${uv ? 'normal * dMap.z + mat3(viewMatrix) * vec3(dn.x, 0., dn.y)' : 'tbn * vec3(dn, dMap.z)'}); }`);
+  };
+  m.customProgramCacheKey = () => [key, 'relief', M.detail ? name + uv : '', wear].join('|');
+  return m;
+}
 // break up the repeat of a ground texture with soft patches (world space)
 const PATCHY = `float ph1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float pn1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(ph1(i), ph1(i + vec2(1, 0)), f.x), mix(ph1(i + vec2(0, 1)), ph1(i + vec2(1, 1)), f.x), f.y); }`;
@@ -120,17 +170,28 @@ let CU = null;   // the shared uniforms (time, cloud shadow strength, how wet th
 const ZERO = { value: 0 };
 export function cloudUniforms(sh) { if (CU) { sh.uniforms.uTime = CU.uTime; sh.uniforms.uCloudSh = CU.uCloudSh; sh.uniforms.uCover = CU.uCover; sh.uniforms.uLeaf = CU.uLeaf || ZERO; sh.uniforms.uWet = CU.uWet || ZERO; sh.uniforms.uPud = CU.uPud || ZERO; sh.uniforms.uRainA = CU.uRainA || ZERO; } }
 // A ground surface in the rain (weather.js's water map): darker and glossy where it's wet, mirror-flat and darker still in
-// the puddles, with rain rings on the standing water close up. w = { dark (colour wet), pdark (in a puddle), gloss
-// (roughness wet), bias (+ dries sooner), pb (+ more puddles; -1 none) }, the last two as GLSL (they may use the shader's
+// the puddles, with rain rings on the standing water close up. w = { dark (colour wet), pdark (in a puddle), wetRough
+// (roughness when wet: lower = shinier), bias (+ dries sooner), pb (+ more puddles; -1 none) }, the last two as GLSL (they may use the shader's
 // own values). The water lies where the world-space map says, so the paint and the road under it agree.
+const SKY_SPAN = 140;   // (metres: how far along the street the mirrored skyline changes much)
 function wetCode(w) {
   return {
     col: `vec2 wq = wetAt(vPw, ${w.bias || '0.'}, ${w.pb || '0.'}); diffuseColor.rgb *= mix(1., ${(w.dark ?? .5).toFixed(2)}, wq.x) * mix(1., ${(w.pdark ?? .7).toFixed(2)}, wq.y);`,
-    rough: `roughnessFactor = mix(roughnessFactor, ${(w.gloss ?? .2).toFixed(2)}, wq.x); roughnessFactor = mix(roughnessFactor, .03, wq.y);`,
+    rough: `roughnessFactor = mix(roughnessFactor, ${(w.wetRough ?? .2).toFixed(2)}, wq.x); roughnessFactor = mix(roughnessFactor, .03, wq.y);`,
     norm: `{ float wfp = length(fwidth(vPw)); if (wq.y > 0.) { vec2 rg = uRainA > 0. ? rings(vPw, uTime) * uRainA * (1. - smoothstep(.025, .07, wfp)) : vec2(0.);
         normal = normalize(mix(normal, normalize(mat3(viewMatrix) * normalize(vec3(-rg.x * .45, 1., -rg.y * .45))), wq.y)); } }`,
     spec: `material.specularColor = mix(material.specularColor, vec3(.035), wq.y);`,
-    env: `#if defined( RE_IndirectSpecular )\n radiance *= 1. + wq.y * .7 + wq.x * .15;\n#endif`,
+    // the sky in the water, greyed a little (the film is dirty and the road under it grey: pure sky turned a wet road navy).
+    // A puddle also mirrors what stands along the street: seen at a low angle it shows the dark line of trees and houses,
+    // not the bright sky at the horizon (the reflections only hold the sky, which made puddles look like pale paint).
+    // pr = where the mirrored line of sight goes (off still water: a raindrop's ring would flick it to black), sk = how high the trees and houses stand there.
+    // The skyline goes with the way you look (pq), and only slowly with where the water is (SKY_SPAN m): with a few metres
+    // of ground in it too (round 63) the edge between mirrored sky and mirrored trees was a ragged shape fixed to the
+    // ground, which at a low angle (the sky in it near white) showed as a pale patch in the gutter where a curb drops to a ramp
+    env: `#if defined( RE_IndirectSpecular )\n radiance = mix(radiance, vec3(dot(radiance, vec3(.2126, .7152, .0722))), max(wq.x * .6, wq.y * .35)); radiance *= 1. + wq.y * .1 + wq.x * .15;
+ if (wq.y > 0.) { vec3 pr = inverseTransformDirection(-geometryViewDir, viewMatrix); pr.y = abs(pr.y); vec2 pq = pr.xz / max(length(pr.xz), 1e-3);
+  float sk = .07 + .2 * pn1(pq * 6. + vPw / ${SKY_SPAN.toFixed(1)}) + .07 * pn1(pq * 27.);
+  radiance *= mix(vec3(1.), vec3(.17, .2, .16), (1. - smoothstep(sk - .06, sk + .09, pr.y)) * wq.y); }\n#endif`,
   };
 }
 function patchy(m, amt, scale = 14, tint = '', wet = null) {
@@ -147,12 +208,12 @@ function patchy(m, amt, scale = 14, tint = '', wet = null) {
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + W.spec)
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + W.env);
   };
-  m.customProgramCacheKey = () => 'patchy' + amt + scale + tint + (wet ? JSON.stringify(wet) : '');
+  m.customProgramCacheKey = () => ['patchy', amt, scale, tint, wet ? JSON.stringify(wet) : ''].join('|');
   return m;
 }
 // how each surface takes the rain
-const WET_ROAD = { dark: .4, pdark: .55, gloss: .26 }, WET_CONC = { dark: .7, pdark: .75, gloss: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, gloss: .3, bias: '.1' };
-export function makeMaterials(maxAniso = 8, U = null) {
+const WET_ROAD = { dark: .4, pdark: .3, wetRough: .26 }, WET_CONC = { dark: .7, pdark: .75, wetRough: .32, pb: '-.12' }, WET_PAINT = { dark: .8, pdark: .7, wetRough: .3, bias: '.1' };
+export function makeMaterials(maxAniso = 8, U = null, detail = true) {   // (detail: with the normal and roughness maps; off on the low setting)
   if (U) CU = U;
   const A = Math.min(8, maxAniso);
   const asphaltMap = photo('asphalt', A), lotMap = photo('asphalt', A);
@@ -164,9 +225,9 @@ export function makeMaterials(maxAniso = 8, U = null) {
          vec2 cq = vPw / 5.3 + 2.1; float cn = pn1(cq), ce = .02;
          float cg = length(vec2(pn1(cq + vec2(ce, 0.)) - pn1(cq - vec2(ce, 0.)), pn1(cq + vec2(0., ce)) - pn1(cq - vec2(0., ce)))) / (2. * ce) / 5.3;   // slope per metre
          float cr = (1. - smoothstep(.012, .028, abs(cn - .5) / max(cg, .02))) * step(.55, pn1(vPw / 3.1 + 7.)) * step(.03, cg);   // a thin line where the noise crosses the middle, in short pieces
-         diffuseColor.rgb *= 1. - cr * zone * .3;
+         diffuseColor.rgb *= 1. - cr * zone * .3; gRgh -= cr * zone * .3;   // (the sealant is smooth tar: it shines)
          vec2 cc = floor(vPw / 13.), ff = fract(vPw / 13.); float hh = ph1(cc + 4.);
-         if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); } }`,
+         if (hh > .9) { float r = step(.12 + hh * .1, ff.x) * step(ff.x, .62 + hh * .2) * step(.2, ff.y) * step(ff.y, .55 + hh * .3); diffuseColor.rgb *= 1. - r * (.16 + (hh - .9) * 1.2); gRgh += r * .06; } }`,
       { ...WET_ROAD, bias: 'wTrk * .22' }),   // (the wheel paths dry first: the tyres wring them out)
     // sidewalks: poured concrete in 1.5 m panels (tooled joints, broom finish), each panel a slightly different shade, a little dirt
     walk: patchy(new THREE.MeshStandardMaterial({ map: walkTex(true), roughness: .93, color: 0xd6d3cc }), .16, 11,
@@ -184,6 +245,9 @@ export function makeMaterials(maxAniso = 8, U = null) {
     pole: new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: .5, metalness: .6 }),
     tex: { brick: photo('brick', A), stone: photo('stone', A), stucco: photo('stucco', A), gravel: photo('gravel', A), shingle: photo('shingle', A), lawn: photo('lawn', A) },
   };
+  M.detail = detail && TL ? A : 0;
+  relief(M, M.lot, 'asphalt', .9, 1.1); relief(M, M.walk, 'walk', .9);   // (the sidewalk's own map: its joints lie on the painted ones)
+  if (M.detail) M.tex.relief = Object.fromEntries(['brick', 'stone', 'shingle'].map(k => [k, detailMap(k, A)]));   // (walls and roofs: laid out in their own shaders)
   // road paint: its vertex colour says how worn it is (new: bright and whole; old: dimmer, chipped and worn through in places)
   const WEAR = `{ float wear = clamp((1. - vColor.r) * 3., 0., 1.); float n = pn1(vPw * 4.3) * .6 + pn1(vPw * 15.) * .4;
      float chip = smoothstep(.72 - wear * .26, .78 - wear * .26, n); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.26, .26, .27) / max(diffuseColor.rgb, vec3(.01)) * diffuseColor.rgb, chip * min(1., wear * 1.3)); }`;
@@ -196,7 +260,8 @@ export function makeMaterials(maxAniso = 8, U = null) {
       // one piece meets the next (the texture coordinates still run along and across each road, for the wear below)
       sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n diffuseColor *= texture2D(map, vPw * .085);\n#endif');
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRoad; varying vec3 vRoad;').replace('#include <uv_vertex>', '#include <uv_vertex>\n vRoad = aRoad;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoad;').replace('#include <color_fragment>', `#include <color_fragment>
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoad; float gRgh = 0.;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
         float wTrk = 0.;
         { float ageF = vRoad.x, mode = vRoad.y;
           diffuseColor.rgb *= mix(.5, 1., ageF);
@@ -207,6 +272,7 @@ export function makeMaterials(maxAniso = 8, U = null) {
             else x = mod(lat, 3.5) - 1.75;
             float wt = (1. - smoothstep(.14, .42, abs(abs(x) - .86))) * (.6 + .4 * pn1(vPw * .7)); wTrk = wt;
             float od = (1. - smoothstep(.08, .36, abs(x))) * smoothstep(.35, .75, pn1(vPw * 1.9) * .6 + pn1(vPw * 5.) * .4);
+            gRgh -= .1 * od * ageF;
             diffuseColor.rgb *= (1. - .11 * wt * (.3 + .7 * ageF)) * (1. - .2 * od * ageF) * (1. - .3 * vRoad.z * (1. - smoothstep(.3, 1.4, abs(x))) * smoothstep(.3, .7, pn1(vPw * 1.3)) * (.3 + .7 * ageF));
             // utility work: a trench cut across the road now and then (darker, newer asphalt with sealed edges), a long one
             // down beside the curb on some stretches, and on old roads the odd pothole
@@ -220,8 +286,14 @@ export function makeMaterials(maxAniso = 8, U = null) {
         }`);
     };
     M.asphalt.customProgramCacheKey = () => 'asphalt-aged'; }
+  // (its bumps lie the way the photo does). The wear: wheel paths polished by the tyres, the oil line smoother still, sealed
+  // cracks smoothest, fresh patches rough. Each takes a share of what's left rather than a fixed step, so the smoothest and
+  // the roughest spots still differ from each other: nothing is cut off at a limit (about .26 to .98)
+  relief(M, M.asphalt, 'asphalt', .9, 1, 1, 'vPw * .085',
+    '{ float g = gRgh - .16 * wTrk; roughnessFactor = g < 0. ? roughnessFactor * exp(1.5 * g) : 1. - (1. - roughnessFactor) * exp(-5. * g); }');
   // the same concrete for slabs laid out in world space (house driveways, decks), and a plain one with no joints (gutters, curbs)
   M.slab = patchy(new THREE.MeshStandardMaterial({ map: (() => { const t = M.walk.map.clone(); t.repeat.set(10 / 1.5, 10 / 1.5); t.needsUpdate = true; return t; })(), roughness: .93, color: 0xd6d3cc }), .2, 9, '', WET_CONC);
+  relief(M, M.slab, 'walk', .9, 10 / 1.5);
   M.plainMap = walkTex(false);
   // mown lawns (yards, grass strips, islands): the same grass as the fields, a little greener and finer (watered and cut)
   M.tex.grass = (() => { const t = TL.load('assets/grass.jpg'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = A; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(1.1, 1.1); return t; })();
@@ -1089,13 +1161,13 @@ function roadMats(M) {
     x.restore();
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
     return new THREE.MeshStandardMaterial({ map: t, transparent: true, alphaTest: .35, roughness: .65, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); })();
-  M.concrete = M.concrete || concreteMaterial();
+  M.concrete = M.concrete || relief(M, concreteMaterial(), 'concrete', 1, 2, 1);
   M.cutMask = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false,
     stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilFail: THREE.ReplaceStencilOp });
-  M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC);
+  M.ramp = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, roughness: .9, color: 0xd9d5cc, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .2, 4, '', WET_CONC); relief(M, M.ramp, 'walk', .9, 10 / 1.5);
   M.jointGeo = new THREE.BoxGeometry(.32, .02, 1); M.jointMat = new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: .4, metalness: .7 });
   M.parkway = patchy(new THREE.MeshStandardMaterial({ map: M.tex.grass, color: 0xb2c48a, roughness: 1 }), .22, 5);
-  M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD);
+  M.shoulder = patchy(new THREE.MeshStandardMaterial({ map: M.asphalt.map, color: 0x8a8884, roughness: .95 }), .5, 6, '', WET_ROAD); relief(M, M.shoulder, 'asphalt', .9, .85);
   M.gravelEdge = patchy(new THREE.MeshStandardMaterial({ map: M.tex.gravel, color: 0xb8ae98, roughness: 1 }), .5, 3);
   M.tactile = (() => {   // truncated domes: a grid of little bumps on yellow
     const S = 64, cv2 = document.createElement('canvas'); cv2.width = cv2.height = S; const g2 = cv2.getContext('2d'); g2.fillStyle = '#d9a514'; g2.fillRect(0, 0, S, S);
@@ -1106,10 +1178,12 @@ function roadMats(M) {
     // a soft shadow in the corner where the gutter meets the curb; fallen leaves and grit collect there (more in autumn)
     `{ float cv = clamp(vMapUv.y, 0., 1.); diffuseColor.rgb *= 1. - .38 * smoothstep(.35, 1., cv);
        vec2 lc = floor(vPw * 6.), lp = fract(vPw * 6.) - .5; float lh = ph1(lc + 1.7), dens = (.06 + uLeaf * .55) * smoothstep(.2, .95, cv) * (.35 + pn1(vPw / 5.));
-       if (lh < dens && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`,
+       float far = 1. - smoothstep(.03, .09, length(fwidth(vPw)));   // (far off a leaf is under a pixel: they'd flicker as black dots along the curb)
+       if (lh < dens * far && length(lp * vec2(1., 1.6)) < .36 + .1 * ph1(lc)) { float k = ph1(lc + 9.); diffuseColor.rgb = k < .4 ? vec3(.36, .22, .1) : k < .7 ? vec3(.55, .32, .08) : k < .88 ? vec3(.62, .5, .16) : vec3(.75, .74, .7); } }`,
     // (the rain runs off the road into the gutter: it stays wet longest there, with water standing along the curb)
-    { dark: .62, pdark: .7, gloss: .16, bias: '-.25 * clamp(vMapUv.y, 0., 1.)', pb: '.34 * smoothstep(.2, 1., clamp(vMapUv.y, 0., 1.)) - .04' });
-  M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3, '', { dark: .74, gloss: .35, pb: '-1.' });
+    { dark: .62, pdark: .7, wetRough: .16, bias: '-.25 * clamp(vMapUv.y, 0., 1.)', pb: '.34 * smoothstep(.2, 1., clamp(vMapUv.y, 0., 1.)) - .04' });
+  relief(M, M.gutter, 'concrete', .9);
+  M.curbTop = patchy(new THREE.MeshStandardMaterial({ map: M.plainMap, color: 0xe4e0d6, roughness: .85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .25, 3, '', { dark: .74, wetRough: .55, pb: '-1.' }); relief(M, M.curbTop, 'concrete', .9);
   // the grates and covers' faces
   const plateMat = draw => { const S = 64, cv = document.createElement('canvas'); cv.width = cv.height = S; draw(cv.getContext('2d'), S); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshStandardMaterial({ map: t, roughness: .55, metalness: .5, transparent: true, alphaTest: .4, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); };
@@ -1121,7 +1195,7 @@ function roadMats(M) {
        diffuseColor.rgb *= .9 + .1 * sin(c * 5.3 + pn1(vec2(a * .05, c)) * 2.);
        float tr = 1. - smoothstep(.12, .3, abs(abs(c) - 1.1 - .3 * pn1(vec2(a * .02, 3.))));
        diffuseColor.rgb *= 1. - .14 * tr * (.5 + .5 * pn1(vPw * .9)); }`,
-    { dark: .5, pdark: .6, gloss: .1, pb: '.1' });
+    { dark: .5, pdark: .6, wetRough: .1, pb: '.1' });
 }
 // cast concrete: bridges, retaining walls, barriers. Faint panel joints (the walls of Texas overpasses are built of
 // 1.5 m precast panels), streaks and grime toward the bottom
@@ -1175,9 +1249,10 @@ function buildingMaterial(U, T, interior = false) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85, metalness: 0 });
   m.onBeforeCompile = sh => {
     cloudUniforms(sh); sh.uniforms.uNight = U.uNight; sh.uniforms.uSun = U.uSun || { value: new THREE.Vector4(0, 1, 0, 0) }; sh.uniforms.tBrick = { value: T.brick }; sh.uniforms.tStone = { value: T.stone }; sh.uniforms.tStucco = { value: T.stucco }; sh.uniforms.tGravel = { value: T.gravel };
+    if (T.relief) { sh.uniforms.tBrickD = { value: T.relief.brick }; sh.uniforms.tStoneD = { value: T.relief.stone }; }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aInfo; attribute float aWall; attribute float aOpen; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vec4 wpp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vWp = wpp.xyz; vWn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal); vInfo = aInfo; vWall = aWall; vOpen = aOpen;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uSun; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom; float fRev; vec3 fRevN;\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uSun; uniform sampler2D tBrick, tStone, tStucco, tGravel; varying vec3 vWp; varying vec3 vWn; varying vec4 vInfo; varying float vWall; varying float vOpen; float fWin; float fLit; float fRoof; vec3 fRoom; float fRev; vec3 fRevN;\n#ifdef RELIEF\nuniform sampler2D tBrickD, tStoneD; vec3 fBump; float fBumpR;\n' + DETAIL_AT + '#endif\nfloat h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vWn); float st = floor(vInfo.x + .5); float H = vInfo.y;
           vec4 vI = vec4(st, H, floor(vInfo.z * 1000. + .5) / 1000., floor(vInfo.w + .5));   // (interpolation noise would scramble the hashes)
@@ -1197,18 +1272,23 @@ function buildingMaterial(U, T, interior = false) {
           float ww = st < .5 ? 1.55 : (st > 1.5 ? 3.4 : 2.9);
           vec2 cell = vec2(u / ww, (y - .9) / fh); vec2 g = fract(cell); vec2 id = floor(cell);
           float fwU = fwidth(u);   // (metres per pixel along the wall)
+          // a window's or its frame's edge, softened over about a pixel: a hard step() inside one triangle gets no help from the
+          // multisampling, so the frames' edges were jagged stairs close up. cwA = how far cell moves across a pixel (taken from
+          // cell, not g: g jumps back to 0 at each cell's edge); r = the box (x0, x1, y0, y1) in the cell
+          vec2 cwA = fwidth(cell) * .5;
+          #define BOXAA(r) (smoothstep(r.x - cwA.x, r.x + cwA.x, g.x) * (1. - smoothstep(r.y - cwA.x, r.y + cwA.x, g.x)) * smoothstep(r.z - cwA.y, r.z + cwA.y, g.y) * (1. - smoothstep(r.w - cwA.y, r.w + cwA.y, g.y)))
           // each window's opening in the wall (R: u0 to u1 along it, y0 to y1 up it) and how deep the glass sits back;
           // gl: what divides the glass (0 nothing, 1 an office ribbon's mullions, 2 a shopfront's frames and transom bar); ck: 1 a grid of windows, 2 old downtown's
           float win = 0., band = 0., trim = 0., dep = 0., gl = 0., ck = 0.; vec4 R = vec4(0.);
           if (st < .5 && vI.z < .35) { win = step(.05, g.x) * step(g.x, .95) * step(.14, g.y) * step(g.y, .93);          // glass office
                                        R = vec4((id.x + .05) * ww, (id.x + .95) * ww, .9 + (id.y + .14) * fh, .9 + (id.y + .93) * fh); dep = .07; ck = 1.; }
           else if (st < .5) { win = step(.38, g.y) * step(g.y, .84); R = vec4(u - 50., u + 50., .9 + (id.y + .38) * fh, .9 + (id.y + .84) * fh); dep = .12; gl = 1.; }   // ribbon windows
-          else if (st < 1.5) { win = step(.25, g.x) * step(g.x, .75) * step(.3, g.y) * step(g.y, .8);                   // apartments
-                               trim = step(.2, g.x) * step(g.x, .8) * step(.24, g.y) * step(g.y, .84) - win;
+          else if (st < 1.5) { win = BOXAA(vec4(.25, .75, .3, .8));                                                     // apartments
+                               trim = BOXAA(vec4(.2, .8, .24, .84)) - win;
                                R = vec4((id.x + .25) * ww, (id.x + .75) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .8) * fh); dep = .15; ck = 1.; }
           else if (st < 2.5) { float has = step(h21(id + vI.z * 13.), .62);                                          // a house: white-trimmed windows
-                               win = step(.3, g.x) * step(g.x, .7) * step(.3, g.y) * step(g.y, .78) * has;
-                               trim = (step(.26, g.x) * step(g.x, .74) * step(.25, g.y) * step(g.y, .82)) * has - win;
+                               win = BOXAA(vec4(.3, .7, .3, .78)) * has;
+                               trim = BOXAA(vec4(.26, .74, .25, .82)) * has - win;
                                R = vec4((id.x + .3) * ww, (id.x + .7) * ww, .9 + (id.y + .3) * fh, .9 + (id.y + .78) * fh); dep = .13; ck = 1.; }
           else if (st < 3.5) { float bay = fract(u / 6.);
                                win = step(.5, y) * step(y, 3.1) * step(.05, bay) * step(bay, .95);                  // shopfronts: glass between thin frames, a transom bar (at the glass)
@@ -1288,6 +1368,13 @@ function buildingMaterial(U, T, interior = false) {
               if (rev > .5 && dot(revN, L) <= 0.) sh = 0.;   // (a face turned from the sun is dark anyway)
               diffuseColor.rgb *= 1. - .5 * sh * uSun.w; } }
           fRev = rev; fRevN = revN;
+          #ifdef RELIEF
+          // bricks and stones stand out from their mortar (bare wall only: not the glass, the trim, a sign panel or the roof)
+          fBump = vec3(0.); fBumpR = -1.;
+          { bool bk = wallK < 1.5; vec2 buv = wuv / (bk ? 2.1 : 2.6), bx = dFdx(buv), by = dFdy(buv);
+            if (wallK > .5 && fRoof < .5 && open < .5 && trim < .5 && band < .5 && !(st > 2.5 && y < .45)) {
+              vec4 bd = bk ? detailAt(tBrickD, buv, bx, by, ${DETAIL_ROUGH.brick.toFixed(2)}, 1.2) : detailAt(tStoneD, buv, bx, by, ${DETAIL_ROUGH.stone.toFixed(2)}, 1.2); fBump = tg * bd.x + vec3(0., bd.y, 0.); fBumpR = bd.w; } }
+          #endif
           diffuseColor.rgb = mix(diffuseColor.rgb, st > 2.5 && st < 3.5 ? vec3(.16, .17, .18) : vec3(.86, .85, .82), trim * .9);
           float corn = (1. - fRoof) * step(st, 3.5) * step(.5, st) * step(H - .55, y) * step(st, 1.5) + (1. - fRoof) * step(2.5, st) * step(H - .5, y);   // a cornice line along the top
           diffuseColor.rgb *= 1. - corn * .28;
@@ -1312,8 +1399,8 @@ function buildingMaterial(U, T, interior = false) {
           diffuseColor.rgb = mix(diffuseColor.rgb, roofC * (.9 + .2 * h21(floor(vWp.xz * .1))), fRoof);
           float ao = clamp(y / 2.2, .62, 1.); diffuseColor.rgb *= mix(1., ao, 1. - fRoof) * (1. - csh(vWp.xz) * .4);
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .08, fWin);')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (fRev > .5) normal = normalize((viewMatrix * vec4(fRevN, 0.)).xyz);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef RELIEF\n if (fBumpR >= 0.) roughnessFactor = fBumpR;\n#endif\n roughnessFactor = mix(roughnessFactor, .08, fWin);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if (fRev > .5) normal = normalize((viewMatrix * vec4(fRevN, 0.)).xyz);\n#ifdef RELIEF\n else normal = normalize(normal + mat3(viewMatrix) * fBump);\n#endif')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, .2, fWin);')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
  { float k = h21(floor(vWp.xz * .7) + floor(vWp.y / 3.3)); vec3 lc = mix(vec3(1., .72, .42), vec3(.8, .86, 1.), step(.75, k));
@@ -1322,7 +1409,7 @@ function buildingMaterial(U, T, interior = false) {
    lc = mix(lc, vec3(.45, .6, 1.1) * fl, tv);
    totalEmissiveRadiance += lc * fLit * uNight * (.28 + .35 * k) * (.55 + fRoom * 1.1); }`);
   };
-  m.defines = interior ? { INTERIOR: '' } : {};
+  m.defines = interior ? { INTERIOR: '' } : {}; if (T.relief) m.defines.RELIEF = '';
   m.customProgramCacheKey = () => 'bld' + interior;
   return m;
 }
@@ -1330,19 +1417,25 @@ function buildingMaterial(U, T, interior = false) {
 function roofMaterial(T) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .85 });
   m.onBeforeCompile = sh => {
-    cloudUniforms(sh); sh.uniforms.tShingle = { value: T.shingle };
+    cloudUniforms(sh); sh.uniforms.tShingle = { value: T.shingle }; if (T.relief) sh.uniforms.tShingleD = { value: T.relief.shingle };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTrim; attribute vec3 aTrimC; varying vec3 vRp; varying vec3 vRn; varying float vTrim; varying vec3 vTrimC;')
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
  vec4 rp = modelMatrix * instanceMatrix * vec4(transformed, 1.0); vRp = rp.xyz; vRn = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
  vTrim = aTrim; vTrimC = aTrimC;`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tShingle; varying vec3 vRp; varying vec3 vRn; varying float vTrim; varying vec3 vTrimC;\n' + PATCHY + CLOUD)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tShingle; varying vec3 vRp; varying vec3 vRn; varying float vTrim; varying vec3 vTrimC;\n#ifdef RELIEF\nuniform sampler2D tShingleD; vec3 fBump; float fBumpR;\n' + DETAIL_AT + '#endif\n' + PATCHY + CLOUD)
       .replace('#include <color_fragment>', `#include <color_fragment>
         { vec3 n = normalize(vRn); vec3 e = normalize(vec3(-n.z, 0., n.x) + vec3(1e-4, 0., 0.)); vec3 up = cross(n, e);
           vec2 ruv = vec2(dot(vRp, e), dot(vRp, up)) / 2.6;
           vec3 tc = vTrimC * (1. - .65 * step(1.5, vTrim));   // painted trim and gutters (each house its own colour); a gutter's open top is dark inside
-          diffuseColor.rgb = mix(diffuseColor.rgb * texture2D(tShingle, ruv).rgb * 1.9, tc, step(.5, vTrim)) * (1. - csh(vRp.xz) * .45); }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .55, step(.5, vTrim));');
+          diffuseColor.rgb = mix(diffuseColor.rgb * texture2D(tShingle, ruv).rgb * 1.9, tc, step(.5, vTrim)) * (1. - csh(vRp.xz) * .45);
+          #ifdef RELIEF
+          { vec4 bd = detailAt(tShingleD, ruv, dFdx(ruv), dFdy(ruv), ${DETAIL_ROUGH.shingle.toFixed(2)}, 1.2); fBump = (e * bd.x + up * bd.y) * step(vTrim, .5); fBumpR = bd.w; }   // each course of shingles stands out over the one below
+          #endif
+        }`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef RELIEF\n normal = normalize(normal + mat3(viewMatrix) * fBump);\n#endif')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef RELIEF\n roughnessFactor = fBumpR;\n#endif\n roughnessFactor = mix(roughnessFactor, .55, step(.5, vTrim));');
   };
+  if (T.relief) m.defines = { ...m.defines, RELIEF: '' };
   return m;
 }
 // Pitched roofs are closed solids: shingled slopes on a painted fascia board round the eaves and a boxed soffit under them
@@ -1364,7 +1457,11 @@ function boxF(F, x0, x1, y0, y1, z0, z1, t, top = t) {
   quadF(F, [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], t); quadF(F, [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1], t);
   quadF(F, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], t); quadF(F, [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0], t);
 }
-const GUT = [.0075, .6];   // gutters on the fascia: how far out (share of the roof's size), how tall (share of the fascia)
+const GUT = [.0075, .6, -.004];   // gutters on the fascia: how far out (share of the roof's size), how tall (share of the fascia), where the underside is (share of the roof's height)
+// Each gutter reaches as far again in under the fascia (a box of its own, hidden there), and its underside hangs about a
+// centimetre below the soffit (GUT[2]). Flush with it, as before, the gutter's underside, the soffit and the fascia board's
+// bottom edge all lay in one plane, and where they tied in depth the fascia's lit face showed through as a row of bright dots
+// under the eaves (a test with the gutters off had none; lifting the gutter a centimetre instead showed the fascia as a line)
 // gable roof: base 1x1 at y=0, ridge the full length along x at y=1. Eaves along the long sides are boxed in
 // (soffit strips, a pocket wall inside the building), the ends are the rake: a board the deck's thickness with the
 // deck's underside behind it, so the gable wall (drawn with the walls, under the underside) shows set back under the rake.
@@ -1382,7 +1479,7 @@ function gableGeo(gutters = true) {
     [Eb(1), Bb(1), Jb(1)], [Eb(1), Jb(1), Ru(1)], [Eb(1), Ru(1), Rt(1)], [Bb(1), Ib(1), Jb(1)]];    // the rake end (+x); the other end is its mirror
   const mir = v => [-v[0], v[1], v[2]];
   for (const [a, b, c] of end) F.push([a, b, c, 1], [mir(a), mir(c), mir(b), 1]);
-  if (gutters) { const g = GUT[0], gh = GUT[1] * f; boxF(F, -.5, .5, 0, gh, -.5 - g, -.5, 1, 2); boxF(F, -.5, .5, 0, gh, .5, .5 + g, 1, 2); }   // along both eaves
+  if (gutters) { const g = GUT[0], gh = GUT[1] * f, gb = GUT[2]; boxF(F, -.5, .5, gb, gh, -.5 - g, -.5 + g, 1, 2); boxF(F, -.5, .5, gb, gh, .5 - g, .5 + g, 1, 2); }   // along both eaves
   return roofSolid(F);
 }
 function roofGeo(gutters = true) {   // hip roof: base 1x1 at y=0, short ridge along x at y=1, sloping on all four sides from the fascia's top
@@ -1392,8 +1489,8 @@ function roofGeo(gutters = true) {   // hip roof: base 1x1 at y=0, short ridge a
   F.push([E3, R0, E0, 0], [E1, R1, E2, 0]);                    // west and east hips
   quadF(F, B0, E0, E1, B1, 1); quadF(F, B2, E2, E3, B3, 1); quadF(F, B1, E1, E2, B2, 1); quadF(F, B3, E3, E0, B0, 1);   // fascia boards
   quadF(F, B0, B1, B2, B3, 1);                                 // soffit: the underside of the overhang
-  if (gutters) { const g = GUT[0], gh = GUT[1] * f;            // gutters all the way round
-    boxF(F, -.5 - g, .5 + g, 0, gh, -.5 - g, -.5, 1, 2); boxF(F, -.5 - g, .5 + g, 0, gh, .5, .5 + g, 1, 2); boxF(F, -.5 - g, -.5, 0, gh, -.5, .5, 1, 2); boxF(F, .5, .5 + g, 0, gh, -.5, .5, 1, 2); }
+  if (gutters) { const g = GUT[0], gh = GUT[1] * f, gb = GUT[2];            // gutters all the way round
+    boxF(F, -.5 - g, .5 + g, gb, gh, -.5 - g, -.5 + g, 1, 2); boxF(F, -.5 - g, .5 + g, gb, gh, .5 - g, .5 + g, 1, 2); boxF(F, -.5 - g, -.5 + g, gb, gh, -.5, .5, 1, 2); boxF(F, .5 - g, .5 + g, gb, gh, -.5, .5, 1, 2); }
   return roofSolid(F);
 }
 // many small copies of one shape (scaled, standing upright) baked into a Geo with vertex colours (linear)
@@ -2130,7 +2227,7 @@ export function buildCity(city, M, U, Q, carGeos, opt = {}) {
     stains.forEach((q, i) => { dummy.position.set(q[0], .056, q[1]); dummy.rotation.set(0, q[3], 0); dummy.scale.set(q[2] * 1.4, 1, q[2]); dummy.updateMatrix(); sm.setMatrixAt(i, dummy.matrix); });
     sm.renderOrder = 1; g.add(sm); dummy.scale.set(1, 1, 1);
   }
-  if (apron.p.length) { const m = new THREE.Mesh(apron.build(), M.apron || (M.apron = patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, color: 0xd9d4c8, roughness: .9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .35, 3))); m.receiveShadow = true; g.add(m); }
+  if (apron.p.length) { const m = new THREE.Mesh(apron.build(), M.apron || (M.apron = relief(M, patchy(new THREE.MeshStandardMaterial({ map: M.slab.map, color: 0xd9d4c8, roughness: .9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), .35, 3), 'walk', .9, 10 / 1.5))); m.receiveShadow = true; g.add(m); }
   if (joints.p.length) g.add(new THREE.Mesh(joints.build(), M.joint || (M.joint = new THREE.MeshStandardMaterial({ color: 0x8c8981, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))));
   if (blue.p.length) g.add(new THREE.Mesh(blue.build(), M.accPaint || (M.accPaint = new THREE.MeshStandardMaterial({ color: 0x1f4fa0, roughness: .7, polygonOffset: true, polygonOffsetFactor: -2 }))));
   if (islands.p.length) { const m = new THREE.Mesh(islands.build(), M.mulchIsl || (M.mulchIsl = patchy(new THREE.MeshStandardMaterial({ map: T.lawn, color: 0x7d8f52, roughness: 1 }), .4, 3))); m.receiveShadow = true; g.add(m); }

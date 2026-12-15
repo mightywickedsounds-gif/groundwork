@@ -33,10 +33,12 @@ const icons = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest')
 check('manifest icons exist and are listed', icons.every(f => fs.existsSync(path.join(ROOT, f)) && G.FILES.includes(f)));
 
 // ---- a local server; `ver` = the version it pretends to be (index.html's ?v rewritten) ----
-let ver = V; const hits = [];
+let ver = V; const hits = []; let down = false;   // (down: the server itself is off too. The browser's own check for a newer sw.js
+// goes out whatever setOffline says, so it's the one request allowed to try)
+const gameHits = () => hits.filter(h => !h.startsWith('sw.js'));
 const srv = http.createServer((q, r) => {
   const u = new URL(q.url, 'http://localhost'), f = u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname.slice(1)), fp = path.join(ROOT, f);
-  hits.push(f + u.search);
+  hits.push(f + u.search); if (down) return q.socket.destroy();
   if (!fp.startsWith(ROOT) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) { r.writeHead(404); return r.end(); }
   let body = fs.readFileSync(fp);
   if (f === 'index.html') body = body.toString().replace(new RegExp('\\?v=' + V + '\\b', 'g'), '?v=' + ver);
@@ -46,8 +48,10 @@ const srv = http.createServer((q, r) => {
 (async () => {
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
   const URLB = 'http://localhost:' + srv.address().port + '/';
-  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const ctx = await b.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  // (a profile on disk: Chromium never offers to install from the private window a plain launch gives)
+  const prof = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gridlock-'));
+  const ctx = await chromium.launchPersistentContext(prof, { executablePath: process.env.CHROME || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => addEventListener('beforeinstallprompt', () => { window.__offered = true; }));
   await ctx.addInitScript(() => { if (!localStorage.getItem('flowtown.quality')) localStorage.setItem('flowtown.quality', 'low'); localStorage.setItem('flowtown.tut', 'done'); });
   const p = await ctx.newPage(); p.setDefaultTimeout(300000);
   const errs = [];
@@ -75,30 +79,31 @@ const srv = http.createServer((q, r) => {
   check('service worker active with a full cache (v' + V + ')', s.active && s.caches['gridlock-v' + V] === LISTN + 1, JSON.stringify(s));
   const inst = await cdp.send('Page.getInstallabilityErrors').catch(e => ({ installabilityErrors: [{ errorId: 'cdp: ' + e.message }] }));
   check('Chromium finds it installable', inst.installabilityErrors.length === 0, JSON.stringify(inst.installabilityErrors));
-  check('Install button hidden until the browser offers it', !(await p.$eval('#instBtn', e => e.classList.contains('show'))));
+  const offered = await p.evaluate(() => window.__offered === true), shown = await p.$eval('#instBtn', e => e.classList.contains('show'));
+  check('Install button shows only once the browser offers it', shown === offered, 'offered ' + offered + ', shown ' + shown);
 
-  await ctx.setOffline(true); hits.length = 0; errs.length = 0;
+  await ctx.setOffline(true); down = true; hits.length = 0; errs.length = 0;
   await p.reload();
   const r1 = await play('offline v' + V);
   check('offline: shows v' + V, r1.ver === 'v' + V, r1.ver);
-  check('offline: nothing reached the server', hits.length === 0, hits.slice(0, 5).join(' '));
+  check('offline: the game asked the server for nothing', gameHits().length === 0, gameHits().slice(0, 5).join(' '));
   check('offline: no errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));
 
   // ---- 3. a new version on the server ----
-  await ctx.setOffline(false); ver = V + 1; errs.length = 0;
+  await ctx.setOffline(false); down = false; ver = V + 1; errs.length = 0;
   await p.reload(); await p.waitForSelector('#title.show');
   check('online again: the new page loads straight away', (await p.$eval('.ver', e => e.textContent)) === 'v' + ver);
   s = await waitSW(ver);
   check('new version: fresh cache, old one deleted', s.active && s.active.endsWith('v=' + ver) && JSON.stringify(Object.keys(s.caches)) === JSON.stringify(['gridlock-v' + ver]) && s.caches['gridlock-v' + ver] === LISTN + 1, JSON.stringify(s));
   check('new version: the models are cached under the new ?v', await p.evaluate(async v => !!(await caches.match('assets/models/vehicles.glb?v=' + v)) && !(await caches.match('assets/models/vehicles.glb?v=' + (v - 1))), ver));
-  await ctx.setOffline(true); hits.length = 0; errs.length = 0;
+  await ctx.setOffline(true); down = true; hits.length = 0; errs.length = 0;
   await p.reload();
   const r2 = await play('offline v' + ver);
   check('offline: shows the new v' + ver, r2.ver === 'v' + ver, r2.ver);
-  check('offline: nothing reached the server', hits.length === 0, hits.slice(0, 5).join(' '));
+  check('offline: the game asked the server for nothing', gameHits().length === 0, gameHits().slice(0, 5).join(' '));
   check('offline: no errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));
 
-  await b.close(); srv.close();
+  await ctx.close(); srv.close(); fs.rmSync(prof, { recursive: true, force: true });
   console.log(fails ? fails + ' FAILED' : 'all passed');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

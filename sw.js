@@ -27,6 +27,7 @@ const FILES = [
   'assets/fonts/overpass-400.woff2', 'assets/fonts/overpass-800.woff2', 'assets/fonts/overpass-900.woff2',
   'assets/grass.jpg',
   'assets/tex/asphalt.jpg', 'assets/tex/brick.jpg', 'assets/tex/gravel.jpg', 'assets/tex/lawn.jpg', 'assets/tex/shingle.jpg', 'assets/tex/stone.jpg', 'assets/tex/stucco.jpg',
+  ...['asphalt', 'walk', 'concrete', 'brick', 'stone', 'shingle'].map(t => 'assets/tex/' + t + '_d.jpg'),   // (surface detail: tools/textures/make_maps.py)
 ];
 const PAGE = new URL('index.html', self.registration.scope).href;
 const LIST = [...MODS, ...MODELS].map(f => f + '?v=' + V).concat(FILES);
