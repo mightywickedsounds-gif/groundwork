@@ -902,6 +902,15 @@ New test `node tests/siren.mjs` sends units across town at rush hour and checks 
 
 Tests after round 38: `siren`, `law`, `sim`, `life`, `lanes`, `rain`, `bridge`, `build` (0 crossings without a junction) pass; the browser play test (24 checks), the settings test, the offline test and the soak test (150 actions at desktop and phone size) pass. `cars` reports the same kinds of notes as the old code (it varies run to run; no sirens happen in it). The yelp was checked in a test browser: it plays for all three kinds of unit with no errors.
 
+### Round 67: puddles that read as water on Low, small daytime brake glow, shaded white panels, a garage wing that ends at the house (version 93)
+
+- **Version 93:** the game's version number and its offline cache go from 92 to 93.
+- **Puddles on Low seen from above:** they were still grey blotches darker than the road. On Low a puddle now barely darkens the asphalt, has a thin darker wet rim, and from steep views shows a soft sky-coloured sheen that fades as the view gets lower, so from above it reads lighter and smoother than the road around it. Puddles on Low's sidewalks and ramps are rougher and softer, and their wet film follows only the wide drying pattern, so the pale dry blotches on the walks are gone. Flat roofs on Low show fainter ponding stains.
+- **Brake glow in daylight:** the glow beside a braking car's lamps is now half its size and about a third as bright by day, so at midday it stays close to the lamp's size; it grows back to full size and brightness toward night.
+- **White vehicle sides:** a white body's sides (a van's box, a box truck's) were a flat blank white in daylight. They now shade a little darker low down, where road grime collects, with faint long streaks higher up, so the faces read as painted panels. Coloured bodies are unchanged.
+- **Garage wing roof:** the wing and its roof stood a few centimetres past the house's side wall, so from the side the roof's eave and gutter ran along the house wall and stopped in mid-air. The wing now sits just inside the house's side line, and its roof ends there cleanly. The house's side windows show again where the wing used to cover them; front windows round the wing are still left out.
+- Tests: the changed files pass a syntax check; the offline test passes on version 93; stills on Low of a wet road from above (round 66 and round 67), and on High of a braking van at midday and at night, a white van's side and back at midday, and a stone house's garage wing. No picture files changed.
+
 ### Round 66: lightly worn crossings, water-like puddles on Low, no midday brake smear, house windows clear of the eaves (version 92)
 
 - **Version 92:** the game's version number and its offline cache go from 91 to 92.
